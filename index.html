@@ -1,0 +1,502 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Brooklyn Blacksmiths — Cloudflare-Native Team Platform</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header style="flex-direction:column; align-items:stretch; gap:0.6rem;">
+  <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+    <div class="brand">
+      
+      <span class="brand-badge">FRC 806</span>
+      <span>The Brooklyn Blacksmiths</span>
+    </div>
+
+    <div class="edge-status">
+      <button class="btn btn-sm" id="loginBtn" onclick="openLoginModal()">Member Login</button>
+      <select id="eventChooser" class="auth-only admin-only" onchange="onEventChange()" style="display:none; width:auto; margin:0; padding:0.25rem 0.5rem; font-size:0.8rem;" title="Active TBA Event"><option value="2026nyny">2026nyny (NYC)</option><option value="2026nyli2">2026nyli2 (Long Island)</option><option value="2026nytr">2026nytr (Tech Valley)</option></select>
+      <select id="roleSelect" class="auth-only" style="display:none; width:auto; margin:0; padding:0.25rem 0.5rem; font-size:0.8rem;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="programmer">Programmer</option><option value="scout">Scout</option></select>
+      <button class="btn btn-sm auth-only" id="confirmRoleBtn" style="display:none;" onclick="renderAdmin(); renderInsights();">Confirm Role</button>
+      <span id="userBadge" class="badge badge-ok" style="display:none;">Admin</span>
+      <button class="btn btn-secondary btn-sm" id="logoutBtn" style="display:none;" onclick="logout()">Logout</button>
+    </div>
+  </div>
+
+  <nav style="flex-direction:column; gap:0.35rem; align-items:flex-start;">
+    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+      <button class="nav-btn active" onclick="switchView('public', this)">Home</button>
+      <button class="nav-btn" onclick="switchView('about', this)">About</button>
+      <button class="nav-btn" onclick="switchView('sponsors', this)">Sponsors</button>
+    </div>
+    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match', this)">Match Scouting</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pit', this)">Pit Scouting</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('schedule', this)">Scouting Schedule</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('whiteboard', this)">Strategy Whiteboard</button>
+    </div>
+    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('scoutdata', this)">Scouting Data</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('insights', this)">Team Insights</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">Scouting Scheduler</button>
+    </div>
+    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pitdisplay', this)">Pit Display</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-publish', this)">Publish</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-teams', this)">Teams</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-layout', this)">Layout</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
+    </div>
+  </nav>
+</header>
+
+<!-- Login Modal -->
+<div id="login-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:100; align-items:center; justify-content:center;">
+  <div class="card" style="width:100%; max-width:360px;">
+    <h3>🔐 Member Login (Cloudflare Access)</h3>
+    <p class="muted" style="margin-bottom:0.75rem;">
+      Demo accounts:<br/>
+      • <code>admin</code> / <code>admin</code> (Admin)<br/>
+      • <code>alex</code> / <code>scout</code> (Scout)<br/>
+      • <code>jordan</code> / <code>scout</code> (Scout)
+    </p>
+    <input type="text" id="login-user" placeholder="Username" value="admin" />
+    <input type="password" id="login-pass" placeholder="Password" value="admin" />
+    <div id="login-err" style="color:var(--red); font-size:0.85rem; margin-bottom:0.5rem; display:none;">Invalid credentials (use admin / admin)</div>
+    <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
+      <button class="btn btn-secondary" onclick="closeLoginModal()">Cancel</button>
+      <button class="btn" onclick="login()">Login</button>
+    </div>
+  </div>
+</div>
+
+<main>
+  <!-- ==================== 1. PUBLIC SITE ==================== -->
+  <section id="view-public" class="view active">
+    <div class="hero" style="justify-content:flex-start; gap:1.5rem;">
+      <img src="/assets/frc806_logo.png" alt="FRC 806 Logo" style="height:110px; width:110px; display:block; flex-shrink:0;" />
+      <div>
+        <span class="pill">FIRST Robotics Competition • Brooklyn, NY • Est. 2002</span>
+        <h1>Engineering Tomorrow's Autonomous Robots</h1>
+        <p class="muted" style="max-width: 600px;">
+          The Brooklyn Blacksmiths (FRC 806) design, machine, and program competition robots at Xaverian High School, inspiring students in STEM through hands-on engineering.
+        </p>
+      </div>
+    </div>
+
+    <div id="public-sections">
+      <div id="sec-specs" class="grid-3" style="margin-bottom: 1.5rem;">
+        <div class="card">
+          <h3>🤖 Competition Bot: "Forge-26"</h3>
+          <p class="muted">SDS MK4i swerve drive powered by Kraken X60s, CANcoders, and dual-Limelight AprilTag localization.</p>
+        </div>
+        <div class="card">
+          <h3>🛠️ Practice Bot: "Anvil"</h3>
+          <p class="muted">Full-scale testbed for autonomous pathing, flywheel tuning, and rapid intake prototyping.</p>
+        </div>
+        <div class="card">
+          <h3>⚡ Autonomous &amp; Vision</h3>
+          <p class="muted">Sub-second path-following with Choreo trajectories and real-time game piece detection.</p>
+        </div>
+      </div>
+
+      <div id="sec-resources-faq" class="grid-2" style="margin-bottom: 1.5rem;">
+        <!-- Live Resources -->
+        <div class="card">
+          <h3>📚 Team Resources &amp; CAD</h3>
+          <p class="muted" style="margin-bottom: 0.75rem;">Open-source robot CAD, wiring schematics, and sponsorship packets.</p>
+          <ul id="public-resources" style="list-style:none; display:flex; flex-direction:column; gap:0.5rem;"></ul>
+        </div>
+
+        <!-- FAQs -->
+        <div class="card">
+          <h3>❓ Frequently Asked Questions</h3>
+          <div id="public-faqs"></div>
+        </div>
+      </div>
+
+      <!-- Contact Form -->
+      <div class="card" id="sec-contact">
+        <h3>✉️ Contact &amp; Sponsorship Inquiry</h3>
+      <div class="grid-2">
+        <div>
+          <input type="text" id="c-name" placeholder="Your Name / Organization" />
+          <input type="email" id="c-email" placeholder="Email Address" />
+        </div>
+        <div>
+          <textarea id="c-msg" rows="3" placeholder="How would you like to partner with Team 806?"></textarea>
+        </div>
+      </div>
+      <div class="turnstile-box">
+        <span>🛡️ <strong>Cloudflare Turnstile</strong> — Invisible &amp; non-intrusive bot check</span>
+        <span class="badge badge-ok">Verified ✓</span>
+      </div>
+      <button class="btn" onclick="submitContact()">Send Message</button>
+      <span id="contact-status" class="muted" style="margin-left: 0.75rem;"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== ABOUT (EMPTY) ==================== -->
+  <section id="view-about" class="view">
+    <div class="card">
+      <h2>About Team 806</h2>
+      <p class="muted">This page is intentionally empty — ready for your team's story, history, and leadership.</p>
+    </div>
+  </section>
+
+  <!-- ==================== SPONSORS (EMPTY) ==================== -->
+  <section id="view-sponsors" class="view">
+    <div class="card">
+      <h2>Our Sponsors</h2>
+      <p class="muted">This page is intentionally empty — ready for your sponsor logos and tiers.</p>
+    </div>
+  </section>
+
+  <!-- ==================== 2. MATCH SCOUTING PWA ==================== -->
+  <section id="view-match" class="view">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
+      <div>
+        <h2>📱 Match Scouting PWA</h2>
+        <p class="muted">PR = Practice, Q = Qualification, P = Playoff (e.g., PR3, Q15, P7).</p>
+      </div>
+      <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+        <span class="badge badge-ok" id="scout-assignment-badge" style="display:none;"></span>
+        <select id="matchPosSelect" style="width:auto; margin:0;">
+          <option value="">Position...</option>
+          <option value="Red 1">Red 1</option>
+          <option value="Red 2">Red 2</option>
+          <option value="Red 3">Red 3</option>
+          <option value="Blue 1">Blue 1</option>
+          <option value="Blue 2">Blue 2</option>
+          <option value="Blue 3">Blue 3</option>
+        </select>
+        <input type="text" id="matchNumSelect" placeholder="Match (ex. Q15, P7)" style="width:155px; margin:0;" />
+        <select id="matchTeamSelect" style="width:auto; margin:0;">
+          <option value="254">Team 254 — The Cheesy Poofs</option>
+          <option value="1678">Team 1678 — Citrus Circuits</option>
+          <option value="806">Team 806 — The Brooklyn Blacksmiths</option>
+        </select>
+        <span class="badge badge-ok" id="queue-badge">Online</span>
+        <button class="btn btn-secondary btn-sm" onclick="importTBASchedule()">📥 Import TBA</button>
+        <button class="btn btn-sm" onclick="saveScoutEntry()">Save Match Entry</button>
+      </div>
+    </div>
+
+    <div id="match-msg" style="display:none; padding:0.75rem 1rem; border-radius:8px; margin-bottom:1rem; font-size:0.9rem;"></div>
+    <div class="card">
+      <div id="custom-scouting-metrics"></div>
+    </div>
+  </section>
+
+  <!-- ==================== 3. PIT SCOUTING PWA ==================== -->
+  <section id="view-pit" class="view">
+    <div style="display:flex; flex-direction:column; gap:0.75rem; margin-bottom:1rem;">
+      <div>
+        <h2>📋 Pit Scouting PWA</h2>
+        <p class="muted">Offline-first pit interview form.</p>
+      </div>
+      <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+        <select id="pitTeamSelect" style="width:auto; margin:0;"></select>
+        <span class="badge badge-ok" id="pit-queue-badge">Online</span>
+        <button class="btn btn-sm" onclick="savePitReport()">Save Pit Report</button>
+      </div>
+    </div>
+
+    <div class="card" style="max-width:640px; margin-bottom:1rem;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
+        <strong>📊 Pit Scouting Progress</strong>
+        <span id="pit-progress-text" class="muted" style="font-size:0.85rem;"></span>
+      </div>
+      <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:999px; height:10px; overflow:hidden; margin-bottom:0.6rem;">
+        <div id="pit-progress-bar" style="background:var(--accent); height:100%; width:0%; transition:width 0.2s;"></div>
+      </div>
+      <div id="pit-progress-list" style="display:flex; flex-wrap:wrap; gap:0.4rem;"></div>
+    </div>
+    <div id="pit-msg" style="display:none; padding:0.75rem 1rem; border-radius:8px; margin-bottom:1rem; font-size:0.9rem;"></div>
+    <div class="card" style="max-width:640px;">
+      <div id="custom-pit-metrics"></div>
+      <div style="margin-top:0.75rem;">
+        <label class="muted" style="display:block; margin-bottom:0.3rem;">📷 Robot Photo (Upload to R2)</label>
+        <input type="file" id="pit-photo-input" accept="image/*" onchange="previewPitPhoto(this)" style="margin-bottom:0.5rem;" />
+        <img id="pit-photo-preview" style="display:none; max-width:100%; max-height:180px; border-radius:8px; border:1px solid var(--border);" />
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== LIVE PIT DISPLAY ==================== -->
+  <section id="view-pitdisplay" class="view">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
+      <div>
+        <h2>📺 Live Pit Display (TBA Queue)</h2>
+        <p class="muted">Auto-refreshing pit kiosk for FRC 806 • <span id="pd-sync">TBA Sync: Live</span></p>
+      </div>
+      <button class="btn btn-secondary" onclick="document.getElementById('view-pitdisplay').requestFullscreen?.()">⛶ Fullscreen Kiosk</button>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <span class="muted">NEXT MATCH</span>
+        <h2 id="pd-match" style="font-size:2rem; margin-top:0.25rem;">Quals 14</h2>
+        <p id="pd-queue" class="muted">Est. Queue: ~12 mins</p>
+      </div>
+      <div class="card" style="border-color:var(--red);">
+        <span class="muted">ALLIANCE &amp; BUMPERS</span>
+        <h2 id="pd-alliance" style="font-size:2rem; margin-top:0.25rem; color:var(--red);">RED 2</h2>
+        <p id="pd-partners" class="muted">Partners: 254, 1678</p>
+      </div>
+      <div class="card">
+        <span class="muted">OPPONENTS</span>
+        <h2 id="pd-opponents" style="font-size:1.5rem; margin-top:0.25rem;">1114 • 2056 • 148</h2>
+        
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== 5. SCOUTING SCHEDULE (ALL MEMBERS) ==================== -->
+  <section id="view-schedule" class="view">
+    <div style="margin-bottom:1rem;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;"><h2>📅 Scouting Schedule</h2><button class="btn btn-secondary btn-sm" onclick="window.print()">🖨️ Print Schedule</button></div>
+      <p class="muted">Published shift schedule visible to all logged-in team members.</p>
+    </div>
+    <div class="card" id="published-schedule-container">
+      <p class="muted">No schedule published yet. An Admin can generate and save one in <code>/admin</code>.</p>
+    </div>
+  </section>
+
+  
+  
+  <!-- ==================== STRATEGY WHITEBOARD ==================== -->
+  <section id="view-whiteboard" class="view">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
+      <div>
+        <h2>🖊️ Interactive Match Strategy Whiteboard</h2>
+        <p class="muted">Sketch alliance plays, auto paths, and defense zones on the 2026 REBUILT field.</p>
+      </div>
+      <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+        <button class="btn btn-sm" style="background:#ef4444; color:#fff;" onclick="setWbColor('#ef4444')">Red Pen</button>
+        <button class="btn btn-sm" style="background:#3b82f6; color:#fff;" onclick="setWbColor('#3b82f6')">Blue Pen</button>
+        <button class="btn btn-sm" style="background:#eab308; color:#000;" onclick="setWbColor('#eab308')">Yellow</button>
+        <button class="btn btn-sm" style="background:#ffffff; color:#000;" onclick="setWbColor('#ffffff')">White</button>
+        <button class="btn btn-secondary btn-sm" onclick="undoWbStroke()">↩️ Undo</button>
+        <button class="btn btn-secondary btn-sm" onclick="clearWhiteboard()">Clear</button>
+      </div>
+    </div>
+    <div class="card" style="padding:0.75rem;">
+      <canvas id="wbCanvas" width="840" height="420" style="width:100%; height:auto; border:1px solid var(--border); border-radius:8px; cursor:crosshair; touch-action:none;"></canvas>
+    </div>
+  </section>
+
+  <!-- ==================== SCOUTING DATA (MATCH & PIT) ==================== -->
+  <section id="view-scoutdata" class="view">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
+      <div>
+        <h2>🗂️ Scouting Data</h2>
+        <p class="muted">All submitted Match and Pit scouting entries and who logged them.</p>
+      </div>
+      <div style="display:flex; gap:0.5rem;">
+        <button class="btn btn-sm" id="tab-data-match" onclick="switchDataTab('match')">📱 Match Entries</button>
+        <button class="btn btn-secondary btn-sm" id="tab-data-pit" onclick="switchDataTab('pit')">📋 Pit Entries</button>
+        <button class="btn btn-secondary btn-sm" style="border-color:var(--red); color:var(--red);" onclick="openDeleteAllModal()">🗑️ Delete All</button>
+      </div>
+    </div>
+    <div class="card" id="data-match-panel">
+      <div id="data-flags-banner" style="display:none; margin-bottom:0.75rem; padding:0.5rem 0.75rem; border-radius:6px; background:rgba(239,68,68,0.12); border:1px solid var(--red); color:var(--red); font-size:0.85rem;"></div>
+      <table><thead><tr><th>Match</th><th>Team</th><th>Pos</th><th>Scout</th><th>Time</th><th>Actions</th></tr></thead><tbody id="data-match-tbody"></tbody></table>
+    </div>
+    <div class="card" id="data-pit-panel" style="display:none;">
+      <table><thead><tr><th>Team</th><th>Scout</th><th>Time</th><th>Actions</th></tr></thead><tbody id="data-pit-tbody"></tbody></table>
+    </div>
+  </section>
+
+  <!-- ==================== 4. TEAM INSIGHTS (ROLE-GATED) ==================== -->
+  <section id="view-insights" class="view">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
+      <div>
+        <h2>🔍 Team Scouting Insights (Pit + Match)</h2>
+        <p class="muted">Restricted to <strong>Admin</strong>, <strong>Scouting Lead</strong>, and <strong>Programmer</strong> ranks.</p>
+      </div>
+      <select id="insightsTeamSelect" onchange="renderInsights()" style="width:auto; margin:0;">
+        <option value="254">Team 254 — The Cheesy Poofs</option>
+        <option value="1678">Team 1678 — Citrus Circuits</option>
+        <option value="806">Team 806 — The Brooklyn Blacksmiths</option>
+      </select>
+    </div>
+    <div id="insights-content"></div>
+  </section>
+
+  
+    <section id="view-admin-publish" class="view"><div class="card">
+      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
+      <h3>📤 Publish Resource / Upload to R2</h3>
+      <input type="text" id="new-res-title" placeholder="Resource Title (e.g., 2026 Drivetrain CAD)" />
+      <input type="text" id="new-res-url" placeholder="R2 Asset or Onshape URL" />
+      <button class="btn" onclick="addResource()">Publish to D1</button>
+    </div></section>
+
+   
+    <div id="admin-sub-team" class="admin-sub card" style="display:none;">
+      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
+      <h3>📊 Scouting &amp; Team Management</h3>
+      <p class="muted" style="margin-bottom:0.75rem;">Export D1 scouting tables or manage <code>team_users</code> roles.</p>
+      <button class="btn btn-secondary" onclick="this.nextElementSibling.textContent=' ✓ Exported scouting_matches.csv from D1!';">⬇️ Export Scouting CSV</button>
+      <span class="muted" style="margin-left:0.5rem; font-size:0.85rem;"></span>
+      <div id="admin-users" style="margin-top:1rem;"></div>
+    </div></section>
+
+   
+    <section id="view-admin-teams" class="view"><div class="card">
+      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
+      <h3>📋 Configure Team List</h3>
+      <div style="display:flex; gap:0.5rem; max-width:460px; margin-bottom:0.75rem;">
+        <input type="text" id="new-team-num" placeholder="Team # (e.g. 1114)" style="width:130px; margin:0;" />
+        <input type="text" id="new-team-name" placeholder="Team Name (e.g. Simbotics)" style="margin:0;" />
+        <button class="btn btn-sm" onclick="addTeam()">+ Add</button>
+      </div>
+      <div id="admin-teams-list" style="display:flex; flex-direction:column; gap:0.4rem; max-width:460px;"></div>
+    </div></section>
+
+   
+    <section id="view-admin-theme" class="view"><div class="card">
+      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
+      <h3>🎨 Theme &amp; Colors</h3>
+      <label class="muted">Accent Color</label>
+      <input type="color" id="themeColor" value="#ffffff" onchange="updateTheme(this.value)" style="height:40px; padding:2px; cursor:pointer; max-width:120px; display:block;" />
+      <label class="muted">Appearance Mode</label>
+      <select id="themeMode" onchange="toggleThemeMode(this.value)" style="max-width:260px;">
+        <option value="dark">Dark Mode (Default)</option>
+        <option value="light">Light Mode</option>
+      </select>
+    </div></section>
+
+   
+    <section id="view-admin-layout" class="view"><div class="card">
+      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
+      <h3>🧩 Public Layout &amp; Order</h3>
+      <div id="section-controls" style="display:flex; flex-direction:column; gap:0.5rem; max-width:420px;"></div>
+    </div></section>
+
+   
+    <section id="view-admin-builder" class="view"><div class="card">
+      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
+      <h3>📝 Scouting Form Builder</h3>
+      <div style="display:flex; gap:0.4rem; margin-bottom:0.5rem; flex-wrap:wrap;">
+        <select id="new-metric-target" style="width:auto; margin:0;">
+          <option value="match">Match</option>
+          <option value="pit">Pit</option>
+        </select>
+        <select id="new-metric-type" onchange="toggleBuilderInputs()" style="width:auto; margin:0;">
+          <option value="slider">Slider (1-5)</option>
+          <option value="range">Range (Min-Max)</option>
+          <option value="multi">Multiple Choice</option>
+          <option value="single">Single Choice</option>
+          <option value="field">Field Map (Canvas)</option>
+          <option value="text">Text Input</option>
+          <option value="pos_int">Positive Integer</option>
+          <option value="pos_dec">Positive Decimal</option>
+        </select>
+      </div>
+      <input type="text" id="new-metric-name" placeholder="Question / Metric Name" style="margin-bottom:0.4rem; max-width:420px;" />
+      <input type="text" id="new-metric-subtitle" placeholder="Note / Subtitle (optional)" style="margin-bottom:0.4rem; max-width:420px;" />
+      <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.85rem; margin-bottom:0.4rem; cursor:pointer;"><input type="checkbox" id="new-metric-required" checked style="width:auto; margin:0;" /> Required question</label>
+      <input type="text" id="new-metric-opts" placeholder="Options (comma-sep, e.g. Swerve,Tank)" style="display:none; margin-bottom:0.5rem; max-width:420px;" />
+      <input type="text" id="new-metric-showif" placeholder="Only show if previous answer is... (optional, e.g. Yes)" style="margin-bottom:0.5rem; max-width:420px;" />
+      <div id="new-metric-range" style="display:none; gap:0.5rem; max-width:260px; margin-bottom:0.5rem;">
+        <input type="number" id="new-metric-min" placeholder="Min (e.g. 1)" value="1" style="margin:0;" />
+        <input type="number" id="new-metric-max" placeholder="Max (e.g. 10)" value="10" style="margin:0;" />
+      </div>
+      <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap;">
+        <button class="btn btn-sm" onclick="addScoutingMetric()">+ Add Field</button>
+        <button class="btn btn-secondary btn-sm" onclick="saveScoutingForm()">Save Form</button>
+        <span id="builder-save-msg" class="muted" style="font-size:0.85rem;"></span>
+      </div>
+      <div class="grid-2" style="margin-top:0.5rem;">
+        <div>
+          <h4 style="margin-bottom:0.4rem; font-size:0.9rem;">📱 Current Match Scouting Fields</h4>
+          <div id="admin-metrics-match" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
+        </div>
+        <div>
+          <h4 style="margin-bottom:0.4rem; font-size:0.9rem;">📋 Current Pit Scouting Fields</h4>
+          <div id="admin-metrics-pit" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
+        </div>
+      </div>
+    </div></section>
+
+   
+    <section id="view-admin-audit" class="view"><div class="card">
+      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
+      <h3>📜 Admin Audit Log</h3>
+      <div id="audit-log-list" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
+    </div></section>
+
+   
+    <section id="view-admin-scheduler" class="view"><div class="card">
+      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
+      <h3>📅 Scout Shift Scheduler</h3>
+      <div class="grid-2" style="margin-bottom:1rem;">
+        <div>
+          <label class="muted">Scouts (comma-separated)</label>
+          <textarea id="sched-scouts" rows="2" placeholder="Alex, Jordan, Sam, Taylor, Casey, Riley">Alex, Jordan, Sam, Taylor, Casey, Riley</textarea>
+          <label class="muted">Shift Length</label>
+          <select id="sched-len">
+            <option value="30">30 minutes</option>
+            <option value="60" selected>1 hour (Default)</option>
+            <option value="90">1.5 hours</option>
+            <option value="120">2 hours</option>
+          </select>
+        </div>
+        <div>
+          <label class="muted">Available Time Window (Start – End)</label>
+          <div style="display:flex; gap:0.5rem;">
+            <input type="time" id="sched-start" value="08:00" />
+            <input type="time" id="sched-end" value="17:00" />
+          </div>
+          <label class="muted">Lunch Break (Start – End)</label>
+          <div style="display:flex; gap:0.5rem;">
+            <input type="time" id="sched-lunch-start" value="12:00" />
+            <input type="time" id="sched-lunch-end" value="13:00" />
+          </div>
+        </div>
+      </div>
+      <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+        <button class="btn" onclick="generateSchedule()">Generate Schedule</button>
+        <button class="btn btn-secondary" id="saveSchedBtn" style="display:none;" onclick="saveSchedule()">Save &amp; Publish Schedule</button>
+        <span id="sched-save-msg" class="muted" style="font-size:0.85rem;"></span>
+      </div>
+      <div id="sched-output" style="margin-top:1.25rem;"></div>
+    </div>
+  </section>
+
+  <section id="view-admin-backup" class="view"><div class="card">
+    <h3>💾 One-Click JSON Backup &amp; Restore</h3>
+    <p class="muted" style="margin-bottom:0.75rem;">Export or restore teams, scouting forms, entries, and schedules as JSON.</p>
+    <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+      <button class="btn btn-sm" onclick="downloadBackupJSON()">⬇️ Download JSON Backup</button>
+      <label class="btn btn-secondary btn-sm" style="cursor:pointer;">⬆️ Restore JSON <input type="file" accept=".json" onchange="restoreBackupJSON(this)" style="display:none;" /></label>
+      <span id="backup-msg" class="muted" style="font-size:0.85rem;"></span>
+    </div>
+  </div></section>
+
+</main>
+
+<!-- Delete All Confirmation Modal -->
+<div id="delete-all-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:110; align-items:center; justify-content:center;">
+  <div class="card" style="width:100%; max-width:360px; border-color:var(--red);">
+    <h3>⚠️ Are you sure?</h3>
+    <p class="muted" style="margin-bottom:1rem;">This will permanently delete all Match and Pit scouting entries.</p>
+    <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
+      <button class="btn btn-secondary btn-sm" onclick="document.getElementById('delete-all-modal').style.display='none'">Cancel</button>
+      <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="confirmDeleteAll()">Yes, Delete All</button>
+    </div>
+  </div>
+</div>
+
+
+<script src="js/app.js"></script>
+</body>
+</html>
