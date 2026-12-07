@@ -550,12 +550,17 @@ renderScoutingData();
   ];
   function renderSectionControls() {
     const container = document.getElementById('public-sections');
-    sections.forEach(s => {
-      const el = document.getElementById(s.id);
-      el.style.display = s.visible ? '' : 'none';
-      container.appendChild(el);
-    });
-    document.getElementById('section-controls').innerHTML = sections.map((s, idx) => `
+    if (container) {
+      sections.forEach(s => {
+        const el = document.getElementById(s.id);
+        if (!el) return;
+        el.style.display = s.visible ? '' : 'none';
+        container.appendChild(el);
+      });
+    }
+    const ctrlEl = document.getElementById('section-controls');
+    if (!ctrlEl) return;
+    ctrlEl.innerHTML = sections.map((s, idx) => `
       <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.4rem 0.6rem; border-radius:6px; border:1px solid var(--border);">
         <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; font-size:0.85rem;">
           <input type="checkbox" ${s.visible ? 'checked' : ''} onchange="toggleSection(${idx})" style="width:auto; margin:0;" />
