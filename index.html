@@ -17,20 +17,14 @@
     </div>
 
     <div class="edge-status">
-      <button class="btn btn-sm" id="loginBtn" onclick="openLoginModal()">Member Login</button>
       <select id="roleSelect" class="auth-only" style="display:none; width:auto; margin:0; padding:0.25rem 0.5rem; font-size:0.8rem;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="programmer">Programmer</option><option value="scout">Scout</option></select>
       <button class="btn btn-sm auth-only" id="confirmRoleBtn" style="display:none;" onclick="renderAdmin(); renderInsights();">Confirm Role</button>
-      <span id="userBadge" class="badge badge-ok" style="display:none;">Admin</span>
+      <span id="userBadge" class="badge badge-ok" style="display:none;">Signed In</span>
       <button class="btn btn-secondary btn-sm" id="logoutBtn" style="display:none;" onclick="logout()">Logout</button>
     </div>
   </div>
 
-  <nav style="flex-direction:column; gap:0.35rem; align-items:flex-start;">
-    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
-      <button class="nav-btn active" onclick="switchView('public', this)">Home</button>
-      <button class="nav-btn" onclick="switchView('about', this)">About</button>
-      <button class="nav-btn" onclick="switchView('sponsors', this)">Sponsors</button>
-    </div>
+  <nav id="mainNav" style="flex-direction:column; gap:0.35rem; align-items:flex-start; display:none;">
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match', this)">Match Scouting</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pit', this)">Pit Scouting</button>
@@ -56,101 +50,26 @@
   </nav>
 </header>
 
-<!-- Login Modal -->
-<div id="login-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.7); z-index:100; align-items:center; justify-content:center;">
-  <div class="card" style="width:100%; max-width:360px;">
-    <h3>🔐 Member Login (Cloudflare Access)</h3>
-    <p class="muted" style="margin-bottom:0.75rem;">Sign in via Cloudflare Access or enter your team credentials.</p>
-    <input type="text" id="login-user" placeholder="Username" />
-    <input type="password" id="login-pass" placeholder="Password" />
-    <div id="login-err" style="color:var(--red); font-size:0.85rem; margin-bottom:0.5rem; display:none;">Invalid credentials.</div>
-    <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
-      <button class="btn btn-secondary" onclick="closeLoginModal()">Cancel</button>
-      <button class="btn" onclick="login()">Login</button>
+<main>
+  <!-- Global Error Banner -->
+  <div id="global-error-banner" class="card" style="display:none; border-color:var(--red); background:rgba(239,68,68,0.12); margin-bottom:1rem; padding:0.75rem 1rem;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem;">
+      <span id="global-error-text" style="color:var(--red); font-size:0.9rem; font-weight:500;"></span>
+      <button class="btn btn-secondary btn-sm" onclick="clearGlobalError()">Dismiss</button>
     </div>
   </div>
-</div>
 
-<main>
-  <!-- ==================== 1. PUBLIC SITE ==================== -->
-  <section id="view-public" class="view active">
-    <div class="hero" style="justify-content:flex-start; gap:1.5rem;">
-      <img src="/assets/frc806_logo.png" alt="FRC 806 Logo" style="height:110px; width:110px; display:block; flex-shrink:0;" />
-      <div>
-        <span class="pill">FIRST Robotics Competition • Brooklyn, NY • Est. 2002</span>
-        <h1>Engineering Tomorrow's Autonomous Robots</h1>
-        <p class="muted" style="max-width: 600px;">
-          The Brooklyn Blacksmiths (FRC 806) design, machine, and program competition robots at Xaverian High School, inspiring students in STEM through hands-on engineering.
-        </p>
+  <!-- ==================== CLOUDFLARE ACCESS LOGIN GATE ==================== -->
+  <section id="view-login" class="view active">
+    <div class="card" style="max-width:440px; margin:3rem auto; text-align:center; padding:2rem;">
+      <img src="/assets/frc806_logo.png" alt="FRC 806 Logo" style="height:84px; width:84px; margin:0 auto 1rem; display:block;" />
+      <h2 style="margin-bottom:0.4rem;">FRC 806 Scouting Platform</h2>
+      <p id="auth-status-msg" class="muted" style="margin-bottom:1.25rem;">Checking Cloudflare Access session...</p>
+      <div id="auth-error-msg" style="display:none; color:var(--red); font-size:0.85rem; margin-bottom:1rem; padding:0.6rem; border:1px solid var(--red); border-radius:6px; background:rgba(239,68,68,0.08);"></div>
+      <div style="display:flex; flex-direction:column; gap:0.6rem;">
+        <a id="cf-login-btn" href="/cdn-cgi/access/login" class="btn" style="text-decoration:none; text-align:center;">Sign in with Cloudflare Access</a>
+        <button class="btn btn-secondary btn-sm" onclick="checkCloudflareAccess(true)">Retry Session Check</button>
       </div>
-    </div>
-
-    <div id="public-sections">
-      <div id="sec-specs" class="grid-3" style="margin-bottom: 1.5rem;">
-        <div class="card">
-          <h3>🤖 Competition Bot: "Forge-26"</h3>
-          <p class="muted">SDS MK4i swerve drive powered by Kraken X60s, CANcoders, and dual-Limelight AprilTag localization.</p>
-        </div>
-        <div class="card">
-          <h3>🛠️ Practice Bot: "Anvil"</h3>
-          <p class="muted">Full-scale testbed for autonomous pathing, flywheel tuning, and rapid intake prototyping.</p>
-        </div>
-        <div class="card">
-          <h3>⚡ Autonomous &amp; Vision</h3>
-          <p class="muted">Sub-second path-following with Choreo trajectories and real-time game piece detection.</p>
-        </div>
-      </div>
-
-      <div id="sec-resources-faq" class="grid-2" style="margin-bottom: 1.5rem;">
-        <!-- Live Resources -->
-        <div class="card">
-          <h3>📚 Team Resources &amp; CAD</h3>
-          <p class="muted" style="margin-bottom: 0.75rem;">Open-source robot CAD, wiring schematics, and sponsorship packets.</p>
-          <ul id="public-resources" style="list-style:none; display:flex; flex-direction:column; gap:0.5rem;"></ul>
-        </div>
-
-        <!-- FAQs -->
-        <div class="card">
-          <h3>❓ Frequently Asked Questions</h3>
-          <div id="public-faqs"></div>
-        </div>
-      </div>
-
-      <!-- Contact Form -->
-      <div class="card" id="sec-contact">
-        <h3>✉️ Contact &amp; Sponsorship Inquiry</h3>
-      <div class="grid-2">
-        <div>
-          <input type="text" id="c-name" placeholder="Your Name / Organization" />
-          <input type="email" id="c-email" placeholder="Email Address" />
-        </div>
-        <div>
-          <textarea id="c-msg" rows="3" placeholder="How would you like to partner with Team 806?"></textarea>
-        </div>
-      </div>
-      <div class="turnstile-box">
-        <span>🛡️ <strong>Cloudflare Turnstile</strong> — Invisible &amp; non-intrusive bot check</span>
-        <span class="badge badge-ok">Verified ✓</span>
-      </div>
-      <button class="btn" onclick="submitContact()">Send Message</button>
-      <span id="contact-status" class="muted" style="margin-left: 0.75rem;"></span>
-      </div>
-    </div>
-  </section>
-
-  <!-- ==================== ABOUT (EMPTY) ==================== -->
-  <section id="view-about" class="view">
-    <div class="card">
-      <h2>About Team 806</h2>
-      <p class="muted">This page is intentionally empty — ready for your team's story, history, and leadership.</p>
-    </div>
-  </section>
-
-  <!-- ==================== SPONSORS (EMPTY) ==================== -->
-  <section id="view-sponsors" class="view">
-    <div class="card">
-      <h2>Our Sponsors</h2>
-      <p class="muted">This page is intentionally empty — ready for your sponsor logos and tiers.</p>
     </div>
   </section>
 

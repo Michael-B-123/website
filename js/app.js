@@ -1,57 +1,148 @@
-// --- Navigation & Auth ---
+// --- Global Error Handling & Safe API Helper ---
+  function showGlobalError(message) {
+    const banner = document.getElementById('global-error-banner');
+    const text = document.getElementById('global-error-text');
+    if (banner && text) {
+      text.textContent = 'Error: ' + String(message || 'An unexpected error occurred.');
+      banner.style.display = 'block';
+    }
+  }
+  function clearGlobalError() {
+    const banner = document.getElementById('global-error-banner');
+    if (banner) banner.style.display = 'none';
+  }
+  window.addEventListener('error', (event) => {
+    if (event && event.message) showGlobalError(event.message);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event && event.reason;
+    const msg = reason instanceof Error ? reason.message : String(reason || 'Unhandled network or script error');
+    showGlobalError(msg);
+  });
+
+  async function apiFetch(url, options = {}) {
+    let res;
+    try {
+      res = await fetch(url, { credentials: 'same-origin', ...options });
+    } catch (err) {
+      const msg = 'Network error reaching ' + url + ': ' + (err && err.message ? err.message : 'Offline or blocked');
+      showGlobalError(msg);
+      throw new Error(msg);
+    }
+    const text = await res.text();
+    let data = null;
+    try {
+      data = text ? JSON.parse(text) : null;
+    } catch (_) {
+      data = null;
+    }
+    if (!res.ok) {
+      const msg = (data && (data.error || data.Error || data.message)) || ('Request failed (HTTP ' + res.status + ')');
+      showGlobalError(msg);
+      throw new Error(msg);
+    }
+    if (data && data.ok === false) {
+      const msg = data.error || data.Error || 'API returned an error.';
+      showGlobalError(msg);
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+// --- Navigation & Cloudflare Access Auth ---
   let isLoggedIn = false;
+  let currentUserName = '';
+  let currentUserEmail = '';
+  let currentUserRole = 'guest';
+
   function switchView(id, btn) {
+    const target = document.getElementById('view-' + id);
+    if (!target) return;
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    document.getElementById('view-' + id).classList.add('active');
+    target.classList.add('active');
     if (btn) btn.classList.add('active');
     if (id === 'whiteboard' && typeof renderWhiteboard === 'function') renderWhiteboard();
   }
 
-  function openLoginModal() {
-    document.getElementById('login-modal').style.display = 'flex';
+  function applyAuthenticatedSession(user) {
+    isLoggedIn = true;
+    currentUserEmail = user.email || '';
+    currentUserName = user.name || (user.email ? user.email.split('@')[0] : 'Member');
+    currentUserRole = user.role || 'scout';
+
+    const mainNav = document.getElementById('mainNav');
+    if (mainNav) mainNav.style.display = 'flex';
+
+    document.querySelectorAll('.auth-only').forEach(el => {
+      if (currentUserRole !== 'admin' && currentUserRole !== 'scouting_lead' && (el.classList.contains('admin-only') || el.id === 'roleSelect' || el.id === 'confirmRoleBtn')) {
+        el.style.display = 'none';
+      } else {
+        el.style.display = '';
+      }
+    });
+
+    const roleSel = document.getElementById('roleSelect');
+    if (roleSel) roleSel.value = currentUserRole;
+    const badge = document.getElementById('userBadge');
+    if (badge) {
+      badge.textContent = currentUserEmail ? (currentUserEmail + ' (' + currentUserRole + ')') : currentUserRole;
+      badge.style.display = '';
+    }
+    const logoutBtn = document.getElementById('logoutBtn');
+    if (logoutBtn) logoutBtn.style.display = '';
+
+    if (typeof renderAdmin === 'function') renderAdmin();
+    if (typeof renderInsights === 'function') renderInsights();
+    if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
+
+    const firstNav = document.querySelector('#mainNav .nav-btn');
+    switchView('match', firstNav);
   }
-  function closeLoginModal() {
-    document.getElementById('login-modal').style.display = 'none';
-    document.getElementById('login-err').style.display = 'none';
-  }
-  let currentUserName = '';
-  function login() {
-    const u = document.getElementById('login-user').value.trim().toLowerCase();
-    const p = document.getElementById('login-pass').value.trim();
-    const accounts = {};
-    const acc = accounts[u];
-    if (acc && acc.pass === p) {
-      isLoggedIn = true;
-      currentUserName = acc.name;
-      closeLoginModal();
-      document.querySelectorAll('.auth-only').forEach(el => {
-        if (acc.role === 'scout' && (el.classList.contains('admin-only') || el.id === 'roleSelect' || el.id === 'confirmRoleBtn')) {
-          el.style.display = 'none';
-        } else {
-          el.style.display = '';
-        }
-      });
-      document.getElementById('roleSelect').value = acc.role;
-      document.getElementById('loginBtn').style.display = 'none';
-      document.getElementById('userBadge').style.display = '';
-      document.getElementById('logoutBtn').style.display = '';
-      renderAdmin();
-      renderInsights();
-      updateScoutAssignment();
-    } else {
-      document.getElementById('login-err').style.display = 'block';
+
+  async function checkCloudflareAccess(isManualRetry) {
+    const statusEl = document.getElementById('auth-status-msg');
+    const errEl = document.getElementById('auth-error-msg');
+    if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+    if (statusEl) statusEl.textContent = 'Checking Cloudflare Access session...';
+
+    try {
+      const res = await fetch('/api/auth', { credentials: 'same-origin', cache: 'no-store' });
+      const text = await res.text();
+      let data = null;
+      try { data = JSON.parse(text); } catch (_) {}
+
+      if (!res.ok) {
+        throw new Error((data && (data.error || data.Error)) || ('Auth endpoint returned HTTP ' + res.status));
+      }
+      if (data && data.authenticated) {
+        applyAuthenticatedSession(data);
+        return;
+      }
+      if (statusEl) {
+        statusEl.textContent = 'Sign in with your team email through Cloudflare Access to open the scouting platform.';
+      }
+      if (isManualRetry && errEl) {
+        errEl.textContent = 'No active Cloudflare Access session detected. Click "Sign in with Cloudflare Access" above.';
+        errEl.style.display = 'block';
+      }
+    } catch (err) {
+      if (statusEl) statusEl.textContent = 'Unable to verify Cloudflare Access session.';
+      if (errEl) {
+        errEl.textContent = 'Auth check error: ' + (err && err.message ? err.message : 'Unknown error');
+        errEl.style.display = 'block';
+      }
     }
   }
+
   function logout() {
     isLoggedIn = false;
-    document.querySelectorAll('.auth-only').forEach(el => el.style.display = 'none');
-    document.getElementById('loginBtn').style.display = '';
-    document.getElementById('userBadge').style.display = 'none';
-    document.getElementById('logoutBtn').style.display = 'none';
-    document.getElementById('netLabel').style.display = 'none';
-    switchView('public', document.querySelector('.nav-btn'));
+    window.location.href = '/cdn-cgi/access/logout';
   }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    checkCloudflareAccess(false);
+  });
 
 
 // --- Offline / IndexedDB Simulation ---
@@ -280,20 +371,22 @@ renderScoutingData();
   ];
 
   function renderPublic() {
-    document.getElementById('public-resources').innerHTML = resources.map(r =>
-      `<li style="display:flex; justify-content:space-between; background:var(--surface-2); padding:0.55rem 0.8rem; border-radius:8px; border:1px solid var(--border);">
-        <span>${r.title}</span><span class="badge badge-ok">${r.type}</span>
-      </li>`
-    ).join('');
-    document.getElementById('public-faqs').innerHTML = faqs.map(f =>
-      `<details><summary>${f.q}</summary><p>${f.a}</p></details>`
-    ).join('');
+    const resEl = document.getElementById('public-resources');
+    if (resEl) {
+      resEl.innerHTML = resources.map(r =>
+        `<li style="display:flex; justify-content:space-between; background:var(--surface-2); padding:0.55rem 0.8rem; border-radius:8px; border:1px solid var(--border);">
+          <span>${r.title}</span><span class="badge badge-ok">${r.type}</span>
+        </li>`
+      ).join('');
+    }
+    const faqEl = document.getElementById('public-faqs');
+    if (faqEl) {
+      faqEl.innerHTML = faqs.map(f =>
+        `<details><summary>${f.q}</summary><p>${f.a}</p></details>`
+      ).join('');
+    }
   }
   renderPublic();
-
-  function submitContact() {
-    document.getElementById('contact-status').textContent = '✓ Verified by Turnstile & saved to D1!';
-  }
 
 
 // --- 2026 FRC REBUILT Field Map Helper ---
