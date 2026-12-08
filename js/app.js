@@ -2230,6 +2230,9 @@ setInterval(refreshPitDisplay, 30000);
     const q = getOfflineQueue();
     if (!q.length) return;
     const remaining = [];
+    let syncedMatches = 0;
+    let syncedPits = 0;
+    const syncedTeams = [];
     for (const item of q) {
       try {
         await apiFetch(item.url, {
@@ -2237,15 +2240,58 @@ setInterval(refreshPitDisplay, 30000);
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(item.body)
         });
+        if (item.url === '/api/scout') syncedMatches++;
+        else if (item.url === '/api/pit') syncedPits++;
+        if (item.body && item.body.team_num) syncedTeams.push('Team ' + item.body.team_num);
       } catch (_) {
         remaining.push(item);
       }
     }
     saveOfflineQueue(remaining);
-    if (remaining.length < q.length && typeof loadD1ScoutingData === 'function') {
-      loadD1ScoutingData();
+    const totalSynced = syncedMatches + syncedPits;
+    if (totalSynced > 0) {
+      const parts = [];
+      if (syncedMatches) parts.push(`${syncedMatches} match report(s)`);
+      if (syncedPits) parts.push(`${syncedPits} pit report(s)`);
+      const teamSummary = syncedTeams.length ? ` (${[...new Set(syncedTeams)].join(', ')})` : '';
+      const msg = `✓ Back online! Synced ${parts.join(' & ')} to D1${teamSummary}.`;
+      showSyncNotification(msg);
+      if (typeof loadD1ScoutingData === 'function') loadD1ScoutingData();
     }
   }
+
+  function showSyncNotification(message) {
+    const banner = document.getElementById('global-error-banner');
+    const text = document.getElementById('global-error-text');
+    if (banner && text) {
+      banner.style.borderColor = 'var(--green)';
+      banner.style.background = 'rgba(16,185,129,0.14)';
+      text.style.color = 'var(--green)';
+      text.textContent = message;
+      banner.style.display = 'block';
+    }
+  }
+
+  function updateNetworkStatus(offline) {
+    isOffline = Boolean(offline);
+    const qLen = getOfflineQueue().length;
+    const qb = document.getElementById('queue-badge');
+    const pb = document.getElementById('pit-queue-badge');
+    const label = isOffline
+      ? (qLen > 0 ? `Offline (Queued: ${qLen})` : 'Offline')
+      : (qLen > 0 ? `Syncing: ${qLen}` : 'Online');
+    const cls = (isOffline || qLen > 0) ? 'badge badge-warn' : 'badge badge-ok';
+    if (qb) { qb.textContent = label; qb.className = cls; }
+    if (pb) { pb.textContent = label; pb.className = cls; }
+  }
+
+  window.addEventListener('offline', () => {
+    updateNetworkStatus(true);
+  });
   window.addEventListener('online', () => {
+    updateNetworkStatus(false);
     if (isLoggedIn) syncOfflineQueue();
+  });
+  document.addEventListener('DOMContentLoaded', () => {
+    updateNetworkStatus(!navigator.onLine);
   });
