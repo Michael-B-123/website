@@ -1329,31 +1329,58 @@ async function fetchTBA(endpoint) {
     const res = await fetch('/api/tba?endpoint=' + encodeURIComponent(endpoint));
     if (res.ok) return await res.json();
   } catch (_) {}
-  // Fallback mock data until TBA_API_KEY is configured on Cloudflare
-  return {
-    nextMatch: 'Quals 14',
-    estQueue: '~12 mins',
-    alliance: 'RED 2',
-    partners: '254, 1678',
-    opponents: '1114 • 2056 • 148',
-    syncedAt: new Date().toLocaleTimeString()
-  };
+  return null;
 }
 
 async function refreshPitDisplay() {
-  const data = await fetchTBA('/team/frc806/event/2026nyny/matches/simple');
   const mEl = document.getElementById('pd-match');
   const qEl = document.getElementById('pd-queue');
   const aEl = document.getElementById('pd-alliance');
   const pEl = document.getElementById('pd-partners');
   const oEl = document.getElementById('pd-opponents');
   const sEl = document.getElementById('pd-sync');
-  if (mEl) mEl.textContent = data.nextMatch;
-  if (qEl) qEl.textContent = 'Est. Queue: ' + data.estQueue;
-  if (aEl) aEl.textContent = data.alliance;
-  if (pEl) pEl.textContent = 'Partners: ' + data.partners;
-  if (oEl) oEl.textContent = data.opponents;
-  if (sEl) sEl.textContent = 'TBA Sync: ' + data.syncedAt;
+  const ev = (document.getElementById('eventChooser')?.value || '').trim();
+  if (!ev) {
+    if (mEl) mEl.textContent = '—';
+    if (qEl) qEl.textContent = 'Est. Queue: —';
+    if (aEl) aEl.textContent = '—';
+    if (pEl) pEl.textContent = 'Partners: —';
+    if (oEl) oEl.textContent = '—';
+    if (sEl) sEl.textContent = 'No active event selected';
+    return;
+  }
+  try {
+    const res = await fetch('/api/nexus?event=' + encodeURIComponent(ev), { credentials: 'same-origin', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const nexus = await res.json();
+    const matches = Array.isArray(nexus.matches) ? nexus.matches : [];
+    const next = matches.find(m => m.status !== 'On field' && ((m.redTeams || []).includes('806') || (m.blueTeams || []).includes('806')));
+    if (next) {
+      const isRed = (next.redTeams || []).includes('806');
+      const allianceTeams = isRed ? (next.redTeams || []) : (next.blueTeams || []);
+      const oppTeams = isRed ? (next.blueTeams || []) : (next.redTeams || []);
+      const pos = allianceTeams.indexOf('806') + 1;
+      if (mEl) mEl.textContent = next.label || '—';
+      if (qEl) qEl.textContent = 'Status: ' + (next.status || 'Scheduled');
+      if (aEl) aEl.textContent = (isRed ? 'RED ' : 'BLUE ') + (pos || '');
+      if (pEl) pEl.textContent = 'Partners: ' + allianceTeams.filter(t => t !== '806').join(', ');
+      if (oEl) oEl.textContent = oppTeams.join(' • ');
+    } else {
+      if (mEl) mEl.textContent = '—';
+      if (qEl) qEl.textContent = 'No upcoming Team 806 match in Nexus';
+      if (aEl) aEl.textContent = '—';
+      if (pEl) pEl.textContent = 'Partners: —';
+      if (oEl) oEl.textContent = '—';
+    }
+    if (sEl) sEl.textContent = 'Nexus Sync (' + ev + '): ' + new Date().toLocaleTimeString();
+  } catch (_) {
+    if (mEl) mEl.textContent = '—';
+    if (qEl) qEl.textContent = 'Est. Queue: —';
+    if (aEl) aEl.textContent = '—';
+    if (pEl) pEl.textContent = 'Partners: —';
+    if (oEl) oEl.textContent = '—';
+    if (sEl) sEl.textContent = 'Nexus unavailable for ' + ev;
+  }
 }
 
 setInterval(refreshPitDisplay, 30000);
