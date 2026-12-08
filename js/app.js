@@ -238,29 +238,37 @@
       showFormMsg('match-msg', '⚠️ Duplicate blocked: ' + matchVal + ' (' + posVal + ') has already been scouted!', true);
       return;
     }
+    const autoStrokes = [];
     document.querySelectorAll('#custom-scouting-metrics canvas.field-draw-canvas').forEach(c => {
       if (c._strokes && c._strokes.length) {
+        autoStrokes.push(...c._strokes);
         if (!teamAutoHistory[team]) teamAutoHistory[team] = [];
         teamAutoHistory[team].push(...c._strokes);
       }
     });
     const details = collectFormDetails('custom-scouting-metrics');
+    if (autoStrokes.length) details._autoStrokes = autoStrokes;
+    const payload = { event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) };
     let savedId = null;
     if (isOffline) {
-      pendingQueue++;
-      document.getElementById('queue-badge').textContent = `Offline Queue: ${pendingQueue}`; document.getElementById('queue-badge').className = 'badge badge-warn';
-      showFormMsg('match-msg', `✓ Offline: Match report for Team ${team} queued in IndexedDB!`, false);
+      enqueueOfflineItem('/api/scout', payload);
+      showFormMsg('match-msg', `✓ Offline: Match report for Team ${team} queued locally for sync!`, false);
     } else {
-      const res = await apiFetch('/api/scout', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) })
-      });
-      savedId = res && res.id ? res.id : null;
-      savedCount++;
-      document.getElementById('queue-badge').textContent = 'Online';
-      document.getElementById('queue-badge').className = 'badge badge-ok';
-      showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">↩️ Undo</button>`, false);
+      try {
+        const res = await apiFetch('/api/scout', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        savedId = res && res.id ? res.id : null;
+        savedCount++;
+        const qb = document.getElementById('queue-badge');
+        if (qb) { qb.textContent = 'Online'; qb.className = 'badge badge-ok'; }
+        showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">↩️ Undo</button>`, false);
+      } catch (_) {
+        enqueueOfflineItem('/api/scout', payload);
+        showFormMsg('match-msg', `⚠️ Network unavailable — Match report for Team ${team} saved to offline queue!`, false);
+      }
     }
     matchEntries.unshift({ id: savedId, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
     renderScoutingData();
@@ -277,21 +285,28 @@
       const team = document.getElementById('pitTeamSelect').value;
       if (!team) { showFormMsg('pit-msg', '⚠️ Please select a Team before submitting.', true); return; }
       const details = collectFormDetails('custom-pit-metrics');
+      const payload = { event_key: activeEvent, team_num: team, data_json: JSON.stringify(details) };
       let savedId = null;
-      if (!isOffline) {
-        const res = await apiFetch('/api/pit', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event_key: activeEvent, team_num: team, data_json: JSON.stringify(details) })
-        });
-        savedId = res && res.id ? res.id : null;
+      if (isOffline) {
+        enqueueOfflineItem('/api/pit', payload);
+        showFormMsg('pit-msg', `✓ Offline: Pit report for Team ${team} queued locally for sync!`, false);
+      } else {
+        try {
+          const res = await apiFetch('/api/pit', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+          });
+          savedId = res && res.id ? res.id : null;
+          showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">↩️ Undo</button>`, false);
+        } catch (_) {
+          enqueueOfflineItem('/api/pit', payload);
+          showFormMsg('pit-msg', `⚠️ Network unavailable — Pit report for Team ${team} saved to offline queue!`, false);
+        }
       }
       pitEntries.unshift({ id: savedId, team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
       renderScoutingData();
-      showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">↩️ Undo</button>`, false);
       renderPitProgress();
-      const pb = document.getElementById('pit-queue-badge');
-      if (pb) { pb.textContent = isOffline ? 'Offline Queue: ' + pendingQueue : 'Online'; pb.className = isOffline ? 'badge badge-warn' : 'badge badge-ok'; }
       renderScoutingMetrics();
     } catch (err) { showFormMsg('pit-msg', '⚠️ Error: ' + err.message, true); }
   }
@@ -1964,6 +1979,7 @@ setInterval(refreshPitDisplay, 30000);
     const ev = (eventKey !== undefined ? eventKey : (document.getElementById('eventChooser')?.value || '')).trim();
     matchEntries.length = 0;
     pitEntries.length = 0;
+    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
     if (!ev) {
       if (typeof renderScoutingData === 'function') renderScoutingData();
       if (typeof renderPitProgress === 'function') renderPitProgress();
@@ -1976,6 +1992,10 @@ setInterval(refreshPitDisplay, 30000);
         mData.results.forEach(r => {
           let details = {};
           try { details = JSON.parse(r.data_json || '{}'); } catch (_) {}
+          if (Array.isArray(details._autoStrokes) && details._autoStrokes.length) {
+            if (!teamAutoHistory[r.team_num]) teamAutoHistory[r.team_num] = [];
+            teamAutoHistory[r.team_num].push(...details._autoStrokes);
+          }
           matchEntries.push({
             id: r.id,
             match: r.match_num,
@@ -2182,3 +2202,50 @@ setInterval(refreshPitDisplay, 30000);
       if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
     } catch (_) {}
   }
+
+// --- Persistent Offline Queue & Sync ---
+  function getOfflineQueue() {
+    try { return JSON.parse(localStorage.getItem('frc806_offline_queue') || '[]'); } catch (_) { return []; }
+  }
+  function saveOfflineQueue(q) {
+    try { localStorage.setItem('frc806_offline_queue', JSON.stringify(q)); } catch (_) {}
+    pendingQueue = q.length;
+    const qb = document.getElementById('queue-badge');
+    if (qb) {
+      qb.textContent = pendingQueue > 0 ? `Offline Queue: ${pendingQueue}` : 'Online';
+      qb.className = pendingQueue > 0 ? 'badge badge-warn' : 'badge badge-ok';
+    }
+    const pb = document.getElementById('pit-queue-badge');
+    if (pb) {
+      pb.textContent = pendingQueue > 0 ? `Offline Queue: ${pendingQueue}` : 'Online';
+      pb.className = pendingQueue > 0 ? 'badge badge-warn' : 'badge badge-ok';
+    }
+  }
+  function enqueueOfflineItem(url, body) {
+    const q = getOfflineQueue();
+    q.push({ url, body });
+    saveOfflineQueue(q);
+  }
+  async function syncOfflineQueue() {
+    const q = getOfflineQueue();
+    if (!q.length) return;
+    const remaining = [];
+    for (const item of q) {
+      try {
+        await apiFetch(item.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(item.body)
+        });
+      } catch (_) {
+        remaining.push(item);
+      }
+    }
+    saveOfflineQueue(remaining);
+    if (remaining.length < q.length && typeof loadD1ScoutingData === 'function') {
+      loadD1ScoutingData();
+    }
+  }
+  window.addEventListener('online', () => {
+    if (isLoggedIn) syncOfflineQueue();
+  });
