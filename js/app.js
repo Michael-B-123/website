@@ -249,7 +249,7 @@
       await apiFetch('/api/scout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) })
+        body: JSON.stringify({ event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) })
       });
       savedCount++;
       document.getElementById('queue-badge').textContent = 'Online';
@@ -275,7 +275,7 @@
         await apiFetch('/api/pit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ team_num: team, data_json: JSON.stringify(details) })
+          body: JSON.stringify({ event_key: activeEvent, team_num: team, data_json: JSON.stringify(details) })
         });
       }
       pitEntries.unshift({ team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
@@ -1495,11 +1495,47 @@ setInterval(refreshPitDisplay, 30000);
       msg.textContent = '⚠️ TBA inaccessible (no API key configured or invalid event "' + key + '").';
     }
   }
-  function onEventChange() {
-    const ev = document.getElementById('eventChooser').value;
+  async function onEventChange(skipSave) {
+    const sel = document.getElementById('eventChooser');
+    const ev = (sel?.value || '').trim();
     if (ev) localStorage.setItem('frc806_active_event', ev);
     else localStorage.removeItem('frc806_active_event');
-    if (typeof logAudit === 'function') logAudit('Switched active TBA event to ' + ev);
+
+    if (!skipSave && sel) {
+      const events = [...sel.options].filter(o => o.value).map(o => ({ key: o.value, label: o.textContent }));
+      try {
+        await apiFetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ active_event: ev, events })
+        });
+      } catch (_) {}
+    }
+
+    if (typeof tbaMatchLookup === 'object') {
+      Object.keys(tbaMatchLookup).forEach(k => delete tbaMatchLookup[k]);
+    }
+    if (ev) {
+      try {
+        const tRes = await fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=teams/simple', { credentials: 'same-origin' });
+        if (tRes.ok) {
+          const tList = await tRes.json();
+          if (Array.isArray(tList)) {
+            teams.length = 0;
+            tList.sort((a, b) => a.team_number - b.team_number).forEach(t => {
+              teams.push({ num: String(t.team_number), name: t.nickname || t.name || ('Team ' + t.team_number) });
+            });
+            if (typeof renderTeams === 'function') renderTeams();
+          }
+        }
+      } catch (_) {}
+    } else {
+      teams.length = 0;
+      if (typeof renderTeams === 'function') renderTeams();
+    }
+
+    if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
+    if (typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
     if (typeof refreshPitDisplay === 'function') refreshPitDisplay();
   }
 
@@ -1793,11 +1829,19 @@ setInterval(refreshPitDisplay, 30000);
     }
   }
 
-  async function loadD1ScoutingData() {
+  async function loadD1ScoutingData(eventKey) {
+    const ev = (eventKey !== undefined ? eventKey : (document.getElementById('eventChooser')?.value || '')).trim();
+    matchEntries.length = 0;
+    pitEntries.length = 0;
+    if (!ev) {
+      if (typeof renderScoutingData === 'function') renderScoutingData();
+      if (typeof renderPitProgress === 'function') renderPitProgress();
+      if (typeof renderInsights === 'function') renderInsights();
+      return;
+    }
     try {
-      const mData = await apiFetch('/api/scout');
+      const mData = await apiFetch('/api/scout?event=' + encodeURIComponent(ev));
       if (mData && Array.isArray(mData.results)) {
-        matchEntries.length = 0;
         mData.results.forEach(r => {
           let details = {};
           try { details = JSON.parse(r.data_json || '{}'); } catch (_) {}
@@ -1812,9 +1856,8 @@ setInterval(refreshPitDisplay, 30000);
           });
         });
       }
-      const pData = await apiFetch('/api/pit');
+      const pData = await apiFetch('/api/pit?event=' + encodeURIComponent(ev));
       if (pData && Array.isArray(pData.results)) {
-        pitEntries.length = 0;
         pData.results.forEach(r => {
           let details = {};
           try { details = JSON.parse(r.data_json || '{}'); } catch (_) {}
@@ -1834,9 +1877,35 @@ setInterval(refreshPitDisplay, 30000);
   }
 
   async function restoreActiveEvent() {
-    const saved = (localStorage.getItem('frc806_active_event') || '').trim();
-    if (!saved) return;
-    const input = document.getElementById('newEventKeyInput');
-    if (input) input.value = saved;
-    if (typeof addTBAEvent === 'function') await addTBAEvent();
+    const sel = document.getElementById('eventChooser');
+    if (!sel) return;
+    let activeEv = '';
+    try {
+      const settings = await apiFetch('/api/settings');
+      if (settings && Array.isArray(settings.events)) {
+        settings.events.forEach(evObj => {
+          const k = typeof evObj === 'string' ? evObj : evObj.key;
+          const lbl = typeof evObj === 'string' ? evObj : (evObj.label || evObj.key);
+          if (k && ![...sel.options].some(o => o.value === k)) {
+            const opt = document.createElement('option');
+            opt.value = k;
+            opt.textContent = lbl;
+            sel.appendChild(opt);
+          }
+        });
+      }
+      if (settings && settings.active_event) activeEv = settings.active_event;
+    } catch (_) {}
+
+    if (!activeEv) activeEv = (localStorage.getItem('frc806_active_event') || '').trim();
+    if (!activeEv) return;
+
+    if (![...sel.options].some(o => o.value === activeEv)) {
+      const opt = document.createElement('option');
+      opt.value = activeEv;
+      opt.textContent = activeEv;
+      sel.appendChild(opt);
+    }
+    sel.value = activeEv;
+    await onEventChange(true);
   }

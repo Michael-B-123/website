@@ -40,12 +40,15 @@ async function ensureSchema(db) {
   if (!db || schemaInitialized) return;
   await db.batch([
     db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS resources (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, url TEXT, type TEXT)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, team_num TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS inventory_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, stock INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`)
   ]);
+  try { await db.prepare(`ALTER TABLE scouting_matches ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
+  try { await db.prepare(`ALTER TABLE pit_reports ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
   schemaInitialized = true;
 }
 
@@ -119,7 +122,11 @@ async function handleNexus(url, env) {
 async function handleScout(request, url, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
   if (request.method === 'GET') {
-    const { results } = await env.DB.prepare('SELECT id, match_num, team_num, position, scout_email, data_json, created_at FROM scouting_matches ORDER BY id DESC').all();
+    const ev = (url.searchParams.get('event') || '').trim();
+    const stmt = ev
+      ? env.DB.prepare('SELECT id, event_key, match_num, team_num, position, scout_email, data_json, created_at FROM scouting_matches WHERE event_key = ? ORDER BY id DESC').bind(ev)
+      : env.DB.prepare('SELECT id, event_key, match_num, team_num, position, scout_email, data_json, created_at FROM scouting_matches ORDER BY id DESC');
+    const { results } = await stmt.all();
     return Response.json({ ok: true, results: results || [] });
   }
   const email = extractAccessEmail(request);
@@ -127,13 +134,15 @@ async function handleScout(request, url, env) {
   if (request.method === 'POST') {
     let body;
     try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const eventKey = String(body.event_key || body.event || '').trim();
     const matchNum = String(body.match_num || body.match || '').trim();
     const teamNum = String(body.team_num || body.team || '').trim();
     const position = String(body.position || '').trim();
+    if (!eventKey) return jsonErr('event_key is required.', 400);
     if (!matchNum || !teamNum) return jsonErr('match_num and team_num are required.', 400);
     const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || body);
-    const info = await env.DB.prepare('INSERT INTO scouting_matches (match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?)')
-      .bind(matchNum, teamNum, position, email, dataJson).run();
+    const info = await env.DB.prepare('INSERT INTO scouting_matches (event_key, match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
     return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
   }
   if (request.method === 'DELETE') {
@@ -148,7 +157,11 @@ async function handleScout(request, url, env) {
 async function handlePit(request, url, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
   if (request.method === 'GET') {
-    const { results } = await env.DB.prepare('SELECT id, team_num, scout_email, data_json, created_at FROM pit_reports ORDER BY id DESC').all();
+    const ev = (url.searchParams.get('event') || '').trim();
+    const stmt = ev
+      ? env.DB.prepare('SELECT id, event_key, team_num, scout_email, data_json, created_at FROM pit_reports WHERE event_key = ? ORDER BY id DESC').bind(ev)
+      : env.DB.prepare('SELECT id, event_key, team_num, scout_email, data_json, created_at FROM pit_reports ORDER BY id DESC');
+    const { results } = await stmt.all();
     return Response.json({ ok: true, results: results || [] });
   }
   const email = extractAccessEmail(request);
@@ -156,11 +169,13 @@ async function handlePit(request, url, env) {
   if (request.method === 'POST') {
     let body;
     try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const eventKey = String(body.event_key || body.event || '').trim();
     const teamNum = String(body.team_num || body.team || '').trim();
+    if (!eventKey) return jsonErr('event_key is required.', 400);
     if (!teamNum) return jsonErr('team_num is required.', 400);
     const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || body);
-    const info = await env.DB.prepare('INSERT INTO pit_reports (team_num, scout_email, data_json) VALUES (?, ?, ?)')
-      .bind(teamNum, email, dataJson).run();
+    const info = await env.DB.prepare('INSERT INTO pit_reports (event_key, team_num, scout_email, data_json) VALUES (?, ?, ?, ?)')
+      .bind(eventKey, teamNum, email, dataJson).run();
     return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
   }
   if (request.method === 'DELETE') {
@@ -295,6 +310,32 @@ export default {
 
     try {
       if (url.pathname === '/api/auth') return await handleAuth(request, env);
+      if (url.pathname === '/api/settings') {
+        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+        await ensureSchema(env.DB);
+        if (request.method === 'GET') {
+          const { results } = await env.DB.prepare('SELECT key, value FROM app_settings').all();
+          const map = {};
+          (results || []).forEach(r => { map[r.key] = r.value; });
+          let events = [];
+          try { events = JSON.parse(map.events || '[]'); } catch (_) {}
+          return Response.json({ ok: true, active_event: map.active_event || '', events }, { headers: { 'Cache-Control': 'no-store' } });
+        }
+        if (request.method === 'POST') {
+          const email = extractAccessEmail(request);
+          if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
+          let body;
+          try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+          const activeEvent = String(body.active_event || '').trim();
+          const events = Array.isArray(body.events) ? body.events : [];
+          await env.DB.batch([
+            env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('active_event', activeEvent),
+            env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('events', JSON.stringify(events))
+          ]);
+          return Response.json({ ok: true, active_event: activeEvent, events });
+        }
+        return jsonErr('Method not allowed.', 405);
+      }
       if (url.pathname === '/api/tba') return await handleTba(url, env);
       if (url.pathname === '/api/nexus') return await handleNexus(url, env);
       if (url.pathname === '/api/scout') { await ensureSchema(env.DB); return await handleScout(request, url, env); }
