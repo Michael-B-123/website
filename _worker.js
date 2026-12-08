@@ -405,20 +405,35 @@ export default {
           (results || []).forEach(r => { map[r.key] = r.value; });
           let events = [];
           try { events = JSON.parse(map.events || '[]'); } catch (_) {}
-          return Response.json({ ok: true, active_event: map.active_event || '', events }, { headers: { 'Cache-Control': 'no-store' } });
+          return Response.json({
+            ok: true,
+            active_event: map.active_event || '',
+            events,
+            theme_color: map.theme_color || '',
+            theme_mode: map.theme_mode || ''
+          }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
           const email = extractAccessEmail(request);
           if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
+          if (!(await isAdminEmail(email, env))) return jsonErr('Admin access required to update settings.', 403);
           let body;
           try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
-          const activeEvent = String(body.active_event || '').trim();
-          const events = Array.isArray(body.events) ? body.events : [];
-          await env.DB.batch([
-            env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('active_event', activeEvent),
-            env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('events', JSON.stringify(events))
-          ]);
-          return Response.json({ ok: true, active_event: activeEvent, events });
+          const stmts = [];
+          if (body.active_event !== undefined) {
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('active_event', String(body.active_event || '').trim()));
+          }
+          if (Array.isArray(body.events)) {
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('events', JSON.stringify(body.events)));
+          }
+          if (typeof body.theme_color === 'string' && body.theme_color.trim()) {
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_color', body.theme_color.trim()));
+          }
+          if (body.theme_mode === 'dark' || body.theme_mode === 'light') {
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_mode', body.theme_mode));
+          }
+          if (stmts.length) await env.DB.batch(stmts);
+          return Response.json({ ok: true });
         }
         return jsonErr('Method not allowed.', 405);
       }

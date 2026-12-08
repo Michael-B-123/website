@@ -569,15 +569,28 @@ renderScoutingData();
   }
 
   // --- 1. Theme & Color ---
-  function updateTheme(color) {
-    try { localStorage.setItem(); } catch (_) {} if (typeof logAudit === "function") logAudit("Changed accent color to " + color);
+  function updateTheme(color, skipSave) {
+    if (!color) return;
+    try { localStorage.setItem('frc806_theme_color', color); } catch (_) {}
+    if (typeof logAudit === 'function') logAudit('Changed accent color to ' + color);
     document.documentElement.style.setProperty('--accent', color);
     document.documentElement.style.setProperty('--accent-hover', color);
+    const inp = document.getElementById('themeColor');
+    if (inp) inp.value = color;
+    if (!skipSave && currentUserRole === 'admin') {
+      apiFetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme_color: color })
+      }).catch(() => {});
+    }
   }
-  function toggleThemeMode(mode) {
-    try { localStorage.setItem(); } catch (_) {} if (typeof logAudit === "function") logAudit("Switched theme to " + mode + " mode");
+  function toggleThemeMode(mode, skipSave) {
+    const m = mode === 'light' ? 'light' : 'dark';
+    try { localStorage.setItem('frc806_theme_mode', m); } catch (_) {}
+    if (typeof logAudit === 'function') logAudit('Switched theme to ' + m + ' mode');
     const r = document.documentElement.style;
-    if (mode === 'light') {
+    if (m === 'light') {
       r.setProperty('--bg', '#f8fafc');
       r.setProperty('--surface', '#ffffff');
       r.setProperty('--surface-2', '#f1f5f9');
@@ -591,6 +604,15 @@ renderScoutingData();
       r.setProperty('--border', '#2a2a2a');
       r.setProperty('--text', '#ffffff');
       r.setProperty('--muted', '#a1a1aa');
+    }
+    const sel = document.getElementById('themeMode');
+    if (sel) sel.value = m;
+    if (!skipSave && currentUserRole === 'admin') {
+      apiFetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ theme_mode: m })
+      }).catch(() => {});
     }
   }
 
@@ -1949,6 +1971,8 @@ setInterval(refreshPitDisplay, 30000);
     let activeEv = '';
     try {
       const settings = await apiFetch('/api/settings');
+      if (settings && settings.theme_color && typeof updateTheme === 'function') updateTheme(settings.theme_color, true);
+      if (settings && settings.theme_mode && typeof toggleThemeMode === 'function') toggleThemeMode(settings.theme_mode, true);
       if (settings && Array.isArray(settings.events)) {
         settings.events.forEach(evObj => {
           const k = typeof evObj === 'string' ? evObj : evObj.key;
