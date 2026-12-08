@@ -272,12 +272,17 @@
     document.getElementById('matchTeamSelect').innerHTML = teams.length ? '<option value="">Team...</option>' + opts : emptyOpt;
     document.getElementById('pitTeamSelect').innerHTML = teams.length ? opts : emptyOpt;
     document.getElementById('insightsTeamSelect').innerHTML = teams.length ? opts : emptyOpt;
-    document.getElementById('admin-teams-list').innerHTML = teams.map((t, i) => `
-      <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; font-size:0.85rem;">
-        <span><strong>Team ${t.num}</strong> — ${t.name}</span>
-        <button class="btn btn-secondary btn-sm" onclick="teams.splice(${i},1); renderTeams();">✕</button>
-      </div>
-    `).join('');
+    const evTeamsEl = document.getElementById('event-teams-readonly');
+    if (evTeamsEl) {
+      if (!teams.length) {
+        evTeamsEl.innerHTML = '<p class="muted" style="font-size:0.85rem;">No event selected yet. Add or select a TBA event above to view its teams.</p>';
+      } else {
+        evTeamsEl.innerHTML = `<div class="muted" style="font-size:0.85rem; margin-bottom:0.5rem;"><strong>Event Teams (${teams.length}):</strong></div>` +
+          '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:0.4rem;">' +
+          teams.map(t => `<div style="background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><strong>Team ${t.num}</strong> — ${t.name}</div>`).join('') +
+          '</div>';
+      }
+    }
   }
   function addTeam() {
     const num = document.getElementById('new-team-num').value.trim();

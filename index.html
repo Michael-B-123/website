@@ -42,7 +42,6 @@
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pitdisplay', this)">Pit Display</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-publish', this)">Publish</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-teams', this)">Teams</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
@@ -260,16 +259,7 @@
     </div></section>
 
    
-    <section id="view-admin-teams" class="view"><div class="card">
-      <button class="btn btn-secondary btn-sm" onclick="openAdminSub('hub')" style="margin-bottom:1rem;">← Back to Admin</button>
-      <h3>📋 Configure Team List</h3>
-      <div style="display:flex; gap:0.5rem; max-width:460px; margin-bottom:0.75rem;">
-        <input type="text" id="new-team-num" placeholder="Team # (e.g. 1114)" style="width:130px; margin:0;" />
-        <input type="text" id="new-team-name" placeholder="Team Name (e.g. Simbotics)" style="margin:0;" />
-        <button class="btn btn-sm" onclick="addTeam()">+ Add</button>
-      </div>
-      <div id="admin-teams-list" style="display:flex; flex-direction:column; gap:0.4rem; max-width:460px;"></div>
-    </div></section>
+
 
    
     <section id="view-admin-theme" class="view"><div class="card">
@@ -298,6 +288,9 @@
         <button class="btn btn-sm" onclick="addTBAEvent()">+ Add Event</button>
       </div>
       <div id="addEventMsg" style="font-size:0.85rem; color:#f87171; margin-top:0.5rem;"></div>
+      <div id="event-teams-readonly" style="margin-top:1rem;">
+        <p class="muted" style="font-size:0.85rem;">No event selected yet. Add or select a TBA event above to view its teams.</p>
+      </div>
     </div>
   </section>
 
