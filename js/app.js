@@ -220,6 +220,8 @@
   const teamAutoHistory = {};
   function saveScoutEntry() {
     try {
+    const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!activeEvent) { showFormMsg('match-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
     if (!validateScoutingForm('custom-scouting-metrics', 'match-msg')) return;
     const matchVal = document.getElementById('matchNumSelect').value.trim().toUpperCase();
     const posVal = document.getElementById('matchPosSelect').value;
@@ -252,8 +254,11 @@
   }
 
   function savePitReport() {
+    const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!activeEvent) { showFormMsg('pit-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
     if (!validateScoutingForm('custom-pit-metrics', 'pit-msg')) return;
     const team = document.getElementById('pitTeamSelect').value;
+    if (!team) { showFormMsg('pit-msg', '⚠️ Please select a Team before submitting.', true); return; }
     showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">↩️ Undo</button>`, false); renderPitProgress(); const pb=document.getElementById('pit-queue-badge'); if(pb){pb.textContent = isOffline ? 'Offline Queue: ' + pendingQueue : 'Online'; pb.className = isOffline ? 'badge badge-warn' : 'badge badge-ok';}
     renderScoutingMetrics();
   }
@@ -1505,22 +1510,47 @@ setInterval(refreshPitDisplay, 30000);
     showFormMsg('pit-msg', '↩️ Last pit submission undone.', true);
   }
   const tbaMatchLookup = {};
-  function importTBASchedule() {
+  async function importTBASchedule() {
+    const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!activeEvent) {
+      showFormMsg('match-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true);
+      return;
+    }
     const matchInput = document.getElementById('matchNumSelect');
     const pos = document.getElementById('matchPosSelect').value;
-    let mKey = matchInput.value.trim().toUpperCase(); if (!mKey || !pos) { showFormMsg('match-msg', '⚠️ Please enter both Match Number and Position to import from TBA.', true); return; } if (/^\d+$/.test(mKey)) mKey = 'Q' + mKey;
+    let mKey = matchInput.value.trim().toUpperCase();
+    if (!mKey || !pos) {
+      showFormMsg('match-msg', '⚠️ Please enter both Match Number and Position to import from TBA.', true);
+      return;
+    }
+    if (/^\d+$/.test(mKey)) mKey = 'Q' + mKey;
     matchInput.value = mKey;
+
     let row = tbaMatchLookup[mKey];
-    if (!row && /^[QP]\d+$/.test(mKey)) {
-      const n = parseInt(mKey.slice(1), 10);
-      const pool = ['254', '1678', '806'];
-      row = {
-        'Red 1': pool[n % 3], 'Red 2': pool[(n + 1) % 3], 'Red 3': pool[(n + 2) % 3],
-        'Blue 1': pool[(n + 1) % 3], 'Blue 2': pool[(n + 2) % 3], 'Blue 3': pool[n % 3]
-      };
+    if (!row) {
+      try {
+        const res = await fetch('/api/tba?event=' + encodeURIComponent(activeEvent) + '&endpoint=matches/simple', { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const matches = await res.json();
+        if (Array.isArray(matches)) {
+          matches.forEach(m => {
+            const label = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('P' + m.set_number) : ('F' + m.match_number));
+            const r = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
+            const b = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
+            tbaMatchLookup[label] = {
+              'Red 1': r[0] || '', 'Red 2': r[1] || '', 'Red 3': r[2] || '',
+              'Blue 1': b[0] || '', 'Blue 2': b[1] || '', 'Blue 3': b[2] || ''
+            };
+          });
+          row = tbaMatchLookup[mKey];
+        }
+      } catch (err) {
+        showFormMsg('match-msg', '⚠️ Failed to load TBA matches for ' + activeEvent + ': ' + err.message, true);
+        return;
+      }
     }
     if (!row || !row[pos]) {
-      showFormMsg('match-msg', '⚠️ Enter a valid match like Q15 or P7.', true);
+      showFormMsg('match-msg', '⚠️ Match ' + mKey + ' (' + pos + ') not found in TBA for ' + activeEvent + '.', true);
       return;
     }
     const teamSel = document.getElementById('matchTeamSelect');
