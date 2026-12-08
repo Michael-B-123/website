@@ -63,6 +63,7 @@
     target.classList.add('active');
     if (btn) btn.classList.add('active');
     if (id === 'whiteboard' && typeof renderWhiteboard === 'function') renderWhiteboard();
+    if (id === 'admin-users' && typeof loadAdminUsers === 'function') loadAdminUsers();
   }
 
   function applyAuthenticatedSession(user) {
@@ -1908,4 +1909,97 @@ setInterval(refreshPitDisplay, 30000);
     }
     sel.value = activeEv;
     await onEventChange(true);
+  }
+
+// --- Admin User Management ---
+  async function loadAdminUsers() {
+    const listEl = document.getElementById('admin-users-list');
+    const msgEl = document.getElementById('admin-users-msg');
+    if (!listEl) return;
+    if (msgEl) msgEl.textContent = 'Loading users from D1...';
+    try {
+      const data = await apiFetch('/api/users');
+      const users = Array.isArray(data?.users) ? data.users : [];
+      if (msgEl) msgEl.textContent = users.length + ' user(s) in D1.';
+      if (!users.length) {
+        listEl.innerHTML = '<p class="muted" style="font-size:0.85rem;">No users yet. Add an email above or wait for team members to sign in.</p>';
+        return;
+      }
+      listEl.innerHTML = users.map((u, idx) => `
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; background:var(--surface-2); padding:0.55rem 0.75rem; border-radius:8px; border:1px solid var(--border);">
+          <strong style="min-width:200px; font-size:0.85rem;">${u.email}</strong>
+          <input type="text" id="usr-name-${idx}" value="${(u.name || '').replace(/"/g, '&quot;')}" style="width:150px; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;" />
+          <select id="usr-role-${idx}" style="width:auto; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;">
+            <option value="scout" ${u.role === 'scout' ? 'selected' : ''}>Scout</option>
+            <option value="scouting_lead" ${u.role === 'scouting_lead' ? 'selected' : ''}>Scouting Lead</option>
+            <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
+          </select>
+          <select id="usr-access-${idx}" style="width:auto; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;">
+            <option value="active" ${(u.access_level || 'active') === 'active' ? 'selected' : ''}>Active</option>
+            <option value="revoked" ${u.access_level === 'revoked' ? 'selected' : ''}>Revoked</option>
+          </select>
+          <button class="btn btn-sm" onclick="saveAdminUserRow('${u.email.replace(/'/g, "\\'")}', ${idx})">Save</button>
+          <button class="btn btn-secondary btn-sm" onclick="deleteAdminUser('${u.email.replace(/'/g, "\\'")}')">Remove</button>
+        </div>
+      `).join('');
+    } catch (err) {
+      if (msgEl) msgEl.textContent = '⚠️ ' + (err && err.message ? err.message : 'Failed to load users.');
+    }
+  }
+
+  async function saveAdminUserRow(email, idx) {
+    const name = (document.getElementById('usr-name-' + idx)?.value || '').trim();
+    const role = document.getElementById('usr-role-' + idx)?.value || 'scout';
+    const access_level = document.getElementById('usr-access-' + idx)?.value || 'active';
+    const msgEl = document.getElementById('admin-users-msg');
+    try {
+      await apiFetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, name, role, access_level })
+      });
+      if (msgEl) msgEl.textContent = '✓ Updated ' + email;
+      loadAdminUsers();
+    } catch (err) {
+      if (msgEl) msgEl.textContent = '⚠️ ' + err.message;
+    }
+  }
+
+  async function addAdminUserFromForm() {
+    const emailEl = document.getElementById('new-user-email');
+    const nameEl = document.getElementById('new-user-name');
+    const role = document.getElementById('new-user-role')?.value || 'scout';
+    const access_level = document.getElementById('new-user-access')?.value || 'active';
+    const email = (emailEl?.value || '').trim().toLowerCase();
+    const name = (nameEl?.value || '').trim();
+    const msgEl = document.getElementById('admin-users-msg');
+    if (!email || !email.includes('@')) {
+      if (msgEl) msgEl.textContent = '⚠️ Enter a valid email address.';
+      return;
+    }
+    try {
+      await apiFetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, name, role, access_level })
+      });
+      if (emailEl) emailEl.value = '';
+      if (nameEl) nameEl.value = '';
+      if (msgEl) msgEl.textContent = '✓ Saved ' + email;
+      loadAdminUsers();
+    } catch (err) {
+      if (msgEl) msgEl.textContent = '⚠️ ' + err.message;
+    }
+  }
+
+  async function deleteAdminUser(email) {
+    if (!confirm('Remove ' + email + ' from D1 team_users?')) return;
+    const msgEl = document.getElementById('admin-users-msg');
+    try {
+      await apiFetch('/api/users?email=' + encodeURIComponent(email), { method: 'DELETE' });
+      if (msgEl) msgEl.textContent = '✓ Removed ' + email;
+      loadAdminUsers();
+    } catch (err) {
+      if (msgEl) msgEl.textContent = '⚠️ ' + err.message;
+    }
   }

@@ -39,7 +39,7 @@ let schemaInitialized = false;
 async function ensureSchema(db) {
   if (!db || schemaInitialized) return;
   await db.batch([
-    db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')), access_level TEXT DEFAULT 'active')`),
     db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS resources (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, url TEXT, type TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
@@ -49,7 +49,21 @@ async function ensureSchema(db) {
   ]);
   try { await db.prepare(`ALTER TABLE scouting_matches ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
   try { await db.prepare(`ALTER TABLE pit_reports ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
+  try { await db.prepare(`ALTER TABLE team_users ADD COLUMN access_level TEXT DEFAULT 'active'`).run(); } catch (_) {}
   schemaInitialized = true;
+}
+
+async function isAdminEmail(email, env) {
+  if (!email) return false;
+  const admins = (env.ADMIN_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  if (admins.includes(email)) return true;
+  if (env.DB) {
+    try {
+      const row = await env.DB.prepare('SELECT role, access_level FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      if (row && row.role === 'admin' && (row.access_level || 'active') !== 'revoked') return true;
+    } catch (_) {}
+  }
+  return false;
 }
 
 async function handleAuth(request, env) {
@@ -61,21 +75,37 @@ async function handleAuth(request, env) {
   const leads = (env.LEAD_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
   let role = 'scout';
   let name = email.split('@')[0];
+  let accessLevel = 'active';
 
   if (env.DB) {
     try {
       await ensureSchema(env.DB);
-      const row = await env.DB.prepare('SELECT name, role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      const row = await env.DB.prepare('SELECT name, role, access_level FROM team_users WHERE LOWER(email) = ?').bind(email).first();
       if (row) {
         if (row.name) name = row.name;
         if (['scout', 'scouting_lead', 'admin'].includes(row.role)) role = row.role;
+        if (row.access_level) accessLevel = row.access_level;
+      } else {
+        const initRole = admins.includes(email) ? 'admin' : (leads.includes(email) ? 'scouting_lead' : 'scout');
+        await env.DB.prepare('INSERT OR IGNORE INTO team_users (email, name, role, access_level) VALUES (?, ?, ?, ?)').bind(email, name, initRole, 'active').run();
       }
     } catch (_) {}
   }
-  if (admins.includes(email)) role = 'admin';
-  else if (leads.includes(email) && role !== 'admin') role = 'scouting_lead';
+  if (admins.includes(email)) {
+    role = 'admin';
+    accessLevel = 'active';
+  } else if (leads.includes(email) && role !== 'admin') {
+    role = 'scouting_lead';
+  }
 
-  return Response.json({ ok: true, authenticated: true, email, name, role }, { headers: { 'Cache-Control': 'no-store' } });
+  if (accessLevel === 'revoked') {
+    return Response.json(
+      { ok: true, authenticated: false, email, name, role: 'guest', error: 'Your access has been disabled by an admin.' },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
+  return Response.json({ ok: true, authenticated: true, email, name, role, access_level: accessLevel }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 async function handleTba(url, env) {
@@ -310,6 +340,37 @@ export default {
 
     try {
       if (url.pathname === '/api/auth') return await handleAuth(request, env);
+      if (url.pathname === '/api/users') {
+        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+        const caller = extractAccessEmail(request);
+        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        await ensureSchema(env.DB);
+        if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+
+        if (request.method === 'GET') {
+          const { results } = await env.DB.prepare('SELECT email, name, role, COALESCE(access_level, \'active\') AS access_level FROM team_users ORDER BY email ASC').all();
+          return Response.json({ ok: true, users: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
+        }
+        if (request.method === 'POST') {
+          let body;
+          try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+          const email = String(body.email || '').toLowerCase().trim();
+          const name = String(body.name || '').trim() || (email ? email.split('@')[0] : '');
+          const role = ['scout', 'scouting_lead', 'admin'].includes(body.role) ? body.role : 'scout';
+          const accessLevel = body.access_level === 'revoked' ? 'revoked' : 'active';
+          if (!email || !email.includes('@')) return jsonErr('Valid email is required.', 400);
+          await env.DB.prepare('INSERT OR REPLACE INTO team_users (email, name, role, access_level) VALUES (?, ?, ?, ?)')
+            .bind(email, name, role, accessLevel).run();
+          return Response.json({ ok: true, user: { email, name, role, access_level: accessLevel } });
+        }
+        if (request.method === 'DELETE') {
+          const target = (url.searchParams.get('email') || '').toLowerCase().trim();
+          if (!target) return jsonErr('Missing ?email= parameter.', 400);
+          await env.DB.prepare('DELETE FROM team_users WHERE LOWER(email) = ?').bind(target).run();
+          return Response.json({ ok: true });
+        }
+        return jsonErr('Method not allowed.', 405);
+      }
       if (url.pathname === '/api/settings') {
         if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
         await ensureSchema(env.DB);

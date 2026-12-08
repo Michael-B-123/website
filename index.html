@@ -45,6 +45,7 @@
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-users', this)">Users</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-apis', this)">Test APIs</button>
     </div>
   </nav>
@@ -393,6 +394,35 @@
       <span id="backup-msg" class="muted" style="font-size:0.85rem;"></span>
     </div>
   </div></section>
+
+  <!-- ==================== ADMIN USER MANAGEMENT ==================== -->
+  <section id="view-admin-users" class="view">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+        <div>
+          <h2>👥 User Management</h2>
+          <p class="muted" style="font-size:0.88rem;">Manage team member names, roles, and access levels stored in D1. Signed-in users appear here automatically.</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="loadAdminUsers()">↻ Refresh</button>
+      </div>
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem;">
+        <input type="email" id="new-user-email" placeholder="Email (e.g. scout@school.edu)" style="width:220px; margin:0;" />
+        <input type="text" id="new-user-name" placeholder="Full Name" style="width:170px; margin:0;" />
+        <select id="new-user-role" style="width:auto; margin:0;">
+          <option value="scout">Scout</option>
+          <option value="scouting_lead">Scouting Lead</option>
+          <option value="admin">Admin</option>
+        </select>
+        <select id="new-user-access" style="width:auto; margin:0;">
+          <option value="active">Active</option>
+          <option value="revoked">Revoked</option>
+        </select>
+        <button class="btn btn-sm" onclick="addAdminUserFromForm()">+ Save User</button>
+      </div>
+      <div id="admin-users-msg" class="muted" style="font-size:0.85rem; margin-bottom:0.5rem;"></div>
+      <div id="admin-users-list" style="display:flex; flex-direction:column; gap:0.5rem;"></div>
+    </div>
+  </section>
 
   <!-- ==================== ADMIN TEST APIS ==================== -->
   <section id="view-admin-apis" class="view">
