@@ -64,6 +64,7 @@
     if (btn) btn.classList.add('active');
     if (id === 'whiteboard' && typeof renderWhiteboard === 'function') renderWhiteboard();
     if (id === 'admin-users' && typeof loadAdminUsers === 'function') loadAdminUsers();
+    if (id === 'admin-scheduler' && typeof prefillSchedulerScouts === 'function') prefillSchedulerScouts();
   }
 
   function applyAuthenticatedSession(user) {
@@ -2061,4 +2062,16 @@ setInterval(refreshPitDisplay, 30000);
     } catch (err) {
       if (msgEl) msgEl.textContent = '⚠️ ' + err.message;
     }
+  }
+
+  async function prefillSchedulerScouts() {
+    const el = document.getElementById('sched-scouts');
+    if (!el || el.value.trim()) return;
+    try {
+      const data = await apiFetch('/api/users');
+      const names = (Array.isArray(data?.users) ? data.users : [])
+        .map(u => (u.name || (u.email ? u.email.split('@')[0] : '')).trim())
+        .filter(Boolean);
+      if (names.length) el.value = names.join(', ');
+    } catch (_) {}
   }
