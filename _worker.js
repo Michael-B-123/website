@@ -54,10 +54,30 @@ async function ensureSchema(db) {
   schemaInitialized = true;
 }
 
+function parseEmailList(raw) {
+  return (raw || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+}
+
+async function parseJsonBody(request) {
+  try { return { body: await request.json(), error: null }; }
+  catch (_) { return { body: null, error: jsonErr('Invalid JSON request body.', 400) }; }
+}
+
+async function deleteOwnedRow(table, url, email, env, label) {
+  const id = url.searchParams.get('id');
+  if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
+  if (await isLeadOrAdminEmail(email, env)) {
+    await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(Number(id)).run();
+  } else {
+    const info = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ? AND LOWER(scout_email) = ?`).bind(Number(id), email).run();
+    if (!info.meta?.changes) return jsonErr(`You can only delete your own ${label} submissions.`, 403);
+  }
+  return Response.json({ ok: true });
+}
+
 async function isAdminEmail(email, env) {
   if (!email) return false;
-  const admins = (env.ADMIN_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-  if (admins.includes(email)) return true;
+  if (parseEmailList(env.ADMIN_EMAILS).includes(email)) return true;
   if (env.DB) {
     try {
       const row = await env.DB.prepare('SELECT role, access_level FROM team_users WHERE LOWER(email) = ?').bind(email).first();
@@ -69,8 +89,7 @@ async function isAdminEmail(email, env) {
 
 async function isLeadOrAdminEmail(email, env) {
   if (await isAdminEmail(email, env)) return true;
-  const leads = (env.LEAD_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-  if (leads.includes(email)) return true;
+  if (parseEmailList(env.LEAD_EMAILS).includes(email)) return true;
   if (env.DB) {
     try {
       const row = await env.DB.prepare('SELECT role, access_level FROM team_users WHERE LOWER(email) = ?').bind(email).first();
@@ -85,8 +104,8 @@ async function handleAuth(request, env) {
   if (!email) {
     return Response.json({ ok: true, authenticated: false, email: null, name: null, role: 'guest' }, { headers: { 'Cache-Control': 'no-store' } });
   }
-  const admins = (env.ADMIN_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-  const leads = (env.LEAD_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  const admins = parseEmailList(env.ADMIN_EMAILS);
+  const leads = parseEmailList(env.LEAD_EMAILS);
   let role = 'scout';
   let name = email.split('@')[0];
   let accessLevel = 'active';
@@ -180,8 +199,8 @@ async function handleScout(request, url, env) {
   const email = extractAccessEmail(request);
   if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'POST') {
-    let body;
-    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
     const eventKey = String(body.event_key || body.event || '').trim();
     const matchNum = String(body.match_num || body.match || '').trim();
     const teamNum = String(body.team_num || body.team || '').trim();
@@ -193,18 +212,7 @@ async function handleScout(request, url, env) {
       .bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
     return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
   }
-  if (request.method === 'DELETE') {
-    const id = url.searchParams.get('id');
-    if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
-    const privileged = await isLeadOrAdminEmail(email, env);
-    if (privileged) {
-      await env.DB.prepare('DELETE FROM scouting_matches WHERE id = ?').bind(Number(id)).run();
-    } else {
-      const info = await env.DB.prepare('DELETE FROM scouting_matches WHERE id = ? AND LOWER(scout_email) = ?').bind(Number(id), email).run();
-      if (!info.meta?.changes) return jsonErr('You can only delete your own scouting submissions.', 403);
-    }
-    return Response.json({ ok: true });
-  }
+  if (request.method === 'DELETE') return deleteOwnedRow('scouting_matches', url, email, env, 'scouting');
   return jsonErr('Method not allowed.', 405);
 }
 
@@ -221,8 +229,8 @@ async function handlePit(request, url, env) {
   const email = extractAccessEmail(request);
   if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'POST') {
-    let body;
-    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
     const eventKey = String(body.event_key || body.event || '').trim();
     const teamNum = String(body.team_num || body.team || '').trim();
     if (!eventKey) return jsonErr('event_key is required.', 400);
@@ -232,18 +240,7 @@ async function handlePit(request, url, env) {
       .bind(eventKey, teamNum, email, dataJson).run();
     return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
   }
-  if (request.method === 'DELETE') {
-    const id = url.searchParams.get('id');
-    if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
-    const privileged = await isLeadOrAdminEmail(email, env);
-    if (privileged) {
-      await env.DB.prepare('DELETE FROM pit_reports WHERE id = ?').bind(Number(id)).run();
-    } else {
-      const info = await env.DB.prepare('DELETE FROM pit_reports WHERE id = ? AND LOWER(scout_email) = ?').bind(Number(id), email).run();
-      if (!info.meta?.changes) return jsonErr('You can only delete your own pit submissions.', 403);
-    }
-    return Response.json({ ok: true });
-  }
+  if (request.method === 'DELETE') return deleteOwnedRow('pit_reports', url, email, env, 'pit');
   return jsonErr('Method not allowed.', 405);
 }
 

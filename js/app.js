@@ -2215,16 +2215,7 @@ setInterval(refreshPitDisplay, 30000);
   function saveOfflineQueue(q) {
     try { localStorage.setItem('frc806_offline_queue', JSON.stringify(q)); } catch (_) {}
     pendingQueue = q.length;
-    const qb = document.getElementById('queue-badge');
-    if (qb) {
-      qb.textContent = pendingQueue > 0 ? `Offline Queue: ${pendingQueue}` : 'Online';
-      qb.className = pendingQueue > 0 ? 'badge badge-warn' : 'badge badge-ok';
-    }
-    const pb = document.getElementById('pit-queue-badge');
-    if (pb) {
-      pb.textContent = pendingQueue > 0 ? `Offline Queue: ${pendingQueue}` : 'Online';
-      pb.className = pendingQueue > 0 ? 'badge badge-warn' : 'badge badge-ok';
-    }
+    setQueueBadges(pendingQueue > 0 ? `Offline Queue: ${pendingQueue}` : 'Online', pendingQueue > 0 ? 'badge badge-warn' : 'badge badge-ok');
   }
   function enqueueOfflineItem(url, body) {
     const q = getOfflineQueue();
