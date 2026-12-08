@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS team_users (
   email TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  role TEXT NOT NULL CHECK(role IN ('scout','programmer','scouting_lead','admin'))
+  role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin'))
 );
 CREATE TABLE IF NOT EXISTS resources (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, url TEXT, type TEXT);
 CREATE TABLE IF NOT EXISTS faqs (id INTEGER PRIMARY KEY AUTOINCREMENT, question TEXT, answer TEXT);

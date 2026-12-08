@@ -10,7 +10,6 @@ export async function onRequestGet(context) {
 
     const admins = (context.env.ADMIN_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
     const leads = (context.env.LEAD_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-    const programmers = (context.env.PROGRAMMER_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
 
     let role = 'scout';
     let name = email.split('@')[0];
@@ -19,8 +18,6 @@ export async function onRequestGet(context) {
       role = 'admin';
     } else if (leads.includes(email)) {
       role = 'scouting_lead';
-    } else if (programmers.includes(email)) {
-      role = 'programmer';
     } else if (context.env.DB) {
       try {
         const row = await context.env.DB
@@ -29,7 +26,7 @@ export async function onRequestGet(context) {
           .first();
         if (row) {
           if (row.name) name = row.name;
-          if (['scout', 'programmer', 'scouting_lead', 'admin'].includes(row.role)) {
+          if (['scout', 'scouting_lead', 'admin'].includes(row.role)) {
             role = row.role;
           }
         }

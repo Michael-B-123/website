@@ -1653,3 +1653,35 @@ setInterval(refreshPitDisplay, 30000);
     const perMatch = rem > 0 ? (needed / rem).toFixed(2) : '0.00';
     res.innerHTML = 'Target Top-8 RP: <strong>' + targetRP + '</strong> → FRC 806 needs <strong>' + needed + ' RP</strong> in ' + rem + ' remaining matches (' + perMatch + ' RP/match).';
   }
+
+// --- Admin Test APIs ---
+  async function testAdminApi(kind) {
+    const statusEl = document.getElementById('api-test-status');
+    const outEl = document.getElementById('api-test-output');
+    const ev = (document.getElementById('api-test-event')?.value || '2026nyny').trim();
+    let url = '/api/auth';
+    if (kind === 'tba') url = '/api/tba?event=' + encodeURIComponent(ev);
+    else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev);
+    else if (kind === 'd1') url = '/api/scout';
+
+    if (statusEl) { statusEl.textContent = 'Testing ' + url + '...'; statusEl.style.color = ''; }
+    if (outEl) outEl.textContent = 'Loading...';
+
+    try {
+      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      const text = await res.text();
+      let formatted = text;
+      try { formatted = JSON.stringify(JSON.parse(text), null, 2); } catch (_) {}
+      if (statusEl) {
+        statusEl.textContent = (res.ok ? '✓ Success' : '✗ Error') + ' (HTTP ' + res.status + ') — ' + url;
+        statusEl.style.color = res.ok ? 'var(--green)' : 'var(--red)';
+      }
+      if (outEl) outEl.textContent = formatted || '(empty response)';
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = '✗ Network Error — ' + url;
+        statusEl.style.color = 'var(--red)';
+      }
+      if (outEl) outEl.textContent = err && err.message ? err.message : 'Unknown error';
+    }
+  }

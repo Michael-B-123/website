@@ -17,7 +17,7 @@
     </div>
 
     <div class="edge-status">
-      <select id="roleSelect" class="auth-only" style="display:none; width:auto; margin:0; padding:0.25rem 0.5rem; font-size:0.8rem;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="programmer">Programmer</option><option value="scout">Scout</option></select>
+      <select id="roleSelect" class="auth-only" style="display:none; width:auto; margin:0; padding:0.25rem 0.5rem; font-size:0.8rem;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="scout">Scout</option></select>
       <button class="btn btn-sm auth-only" id="confirmRoleBtn" style="display:none;" onclick="renderAdmin(); renderInsights();">Confirm Role</button>
       <span id="userBadge" class="badge badge-ok" style="display:none;">Signed In</span>
       <button class="btn btn-secondary btn-sm" id="logoutBtn" style="display:none;" onclick="logout()">Logout</button>
@@ -46,6 +46,7 @@
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-layout', this)">Layout</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-apis', this)">Test APIs</button>
     </div>
   </nav>
 </header>
@@ -403,6 +404,23 @@
       <span id="backup-msg" class="muted" style="font-size:0.85rem;"></span>
     </div>
   </div></section>
+
+  <!-- ==================== ADMIN TEST APIS ==================== -->
+  <section id="view-admin-apis" class="view">
+    <div class="card">
+      <h2>🔌 Test APIs &amp; Bindings</h2>
+      <p class="muted" style="margin-bottom:1rem;">Verify Cloudflare Access, The Blue Alliance, FRC Nexus, and D1 Database connectivity.</p>
+      <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:1rem;">
+        <input type="text" id="api-test-event" placeholder="TBA / Nexus Event Key (e.g. 2026nyny)" value="2026nyny" style="max-width:280px; margin:0;" />
+        <button class="btn btn-sm" onclick="testAdminApi('auth')">Test Auth (/api/auth)</button>
+        <button class="btn btn-sm" onclick="testAdminApi('tba')">Test TBA (/api/tba)</button>
+        <button class="btn btn-sm" onclick="testAdminApi('nexus')">Test Nexus (/api/nexus)</button>
+        <button class="btn btn-sm" onclick="testAdminApi('d1')">Test D1 (/api/scout)</button>
+      </div>
+      <div id="api-test-status" class="muted" style="margin-bottom:0.5rem; font-weight:600;"></div>
+      <pre id="api-test-output" style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem; font-size:0.8rem; max-height:360px; overflow:auto; white-space:pre-wrap; word-break:break-word;">Click a button above to test an endpoint.</pre>
+    </div>
+  </section>
 
 </main>
 
