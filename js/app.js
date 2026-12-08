@@ -95,6 +95,8 @@
     if (typeof renderAdmin === 'function') renderAdmin();
     if (typeof renderInsights === 'function') renderInsights();
     if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
+    if (typeof loadD1ScoutingData === 'function') loadD1ScoutingData();
+    if (typeof restoreActiveEvent === 'function') restoreActiveEvent();
 
     const firstNav = document.querySelector('#mainNav .nav-btn');
     switchView('match', firstNav);
@@ -153,11 +155,11 @@
     const dot = document.getElementById('netDot');
     const lbl = document.getElementById('netLabel');
     if (isOffline) {
-      dot.classList.add('offline');
-      lbl.textContent = 'Arena Mode: Offline (IndexedDB)';
+      if (dot) dot.classList.add('offline');
+      if (lbl) lbl.textContent = 'Arena Mode: Offline (IndexedDB)';
     } else {
-      dot.classList.remove('offline');
-      lbl.textContent = 'Cloudflare Edge: Online';
+      if (dot) dot.classList.remove('offline');
+      if (lbl) lbl.textContent = 'Cloudflare Edge: Online';
       if (pendingQueue > 0) {
         alert(`Reconnected! Synced ${pendingQueue} queued match(es) to Cloudflare D1.`);
         pendingQueue = 0;
@@ -218,7 +220,7 @@
 
   let savedCount = 0;
   const teamAutoHistory = {};
-  function saveScoutEntry() {
+  async function saveScoutEntry() {
     try {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
     if (!activeEvent) { showFormMsg('match-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
@@ -238,29 +240,52 @@
         teamAutoHistory[team].push(...c._strokes);
       }
     });
+    const details = collectFormDetails('custom-scouting-metrics');
     if (isOffline) {
       pendingQueue++;
       document.getElementById('queue-badge').textContent = `Offline Queue: ${pendingQueue}`; document.getElementById('queue-badge').className = 'badge badge-warn';
       showFormMsg('match-msg', `✓ Offline: Match report for Team ${team} queued in IndexedDB!`, false);
     } else {
+      await apiFetch('/api/scout', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) })
+      });
       savedCount++;
       document.getElementById('queue-badge').textContent = 'Online';
       document.getElementById('queue-badge').className = 'badge badge-ok';
       showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">↩️ Undo</button>`, false);
     }
-    matchEntries.unshift({ match: document.getElementById('matchNumSelect').value, team, pos: document.getElementById('matchPosSelect').value, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details: collectFormDetails('custom-scouting-metrics') }); renderScoutingData(); if (typeof renderInsights === "function") renderInsights(); clearCanvas();
-    pitEntries.unshift({ team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details: collectFormDetails('custom-pit-metrics') }); renderScoutingData(); renderScoutingMetrics();
-    } catch (err) { showFormMsg("match-msg", "⚠️ Error: " + err.message, true); }
+    matchEntries.unshift({ match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
+    renderScoutingData();
+    if (typeof renderInsights === 'function') renderInsights();
+    clearCanvas();
+    } catch (err) { showFormMsg('match-msg', '⚠️ Error: ' + err.message, true); }
   }
 
-  function savePitReport() {
-    const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
-    if (!activeEvent) { showFormMsg('pit-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
-    if (!validateScoutingForm('custom-pit-metrics', 'pit-msg')) return;
-    const team = document.getElementById('pitTeamSelect').value;
-    if (!team) { showFormMsg('pit-msg', '⚠️ Please select a Team before submitting.', true); return; }
-    showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">↩️ Undo</button>`, false); renderPitProgress(); const pb=document.getElementById('pit-queue-badge'); if(pb){pb.textContent = isOffline ? 'Offline Queue: ' + pendingQueue : 'Online'; pb.className = isOffline ? 'badge badge-warn' : 'badge badge-ok';}
-    renderScoutingMetrics();
+  async function savePitReport() {
+    try {
+      const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
+      if (!activeEvent) { showFormMsg('pit-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
+      if (!validateScoutingForm('custom-pit-metrics', 'pit-msg')) return;
+      const team = document.getElementById('pitTeamSelect').value;
+      if (!team) { showFormMsg('pit-msg', '⚠️ Please select a Team before submitting.', true); return; }
+      const details = collectFormDetails('custom-pit-metrics');
+      if (!isOffline) {
+        await apiFetch('/api/pit', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ team_num: team, data_json: JSON.stringify(details) })
+        });
+      }
+      pitEntries.unshift({ team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
+      renderScoutingData();
+      showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">↩️ Undo</button>`, false);
+      renderPitProgress();
+      const pb = document.getElementById('pit-queue-badge');
+      if (pb) { pb.textContent = isOffline ? 'Offline Queue: ' + pendingQueue : 'Online'; pb.className = isOffline ? 'badge badge-warn' : 'badge badge-ok'; }
+      renderScoutingMetrics();
+    } catch (err) { showFormMsg('pit-msg', '⚠️ Error: ' + err.message, true); }
   }
 
   // --- Shared Team List ---
@@ -1472,6 +1497,8 @@ setInterval(refreshPitDisplay, 30000);
   }
   function onEventChange() {
     const ev = document.getElementById('eventChooser').value;
+    if (ev) localStorage.setItem('frc806_active_event', ev);
+    else localStorage.removeItem('frc806_active_event');
     if (typeof logAudit === 'function') logAudit('Switched active TBA event to ' + ev);
     if (typeof refreshPitDisplay === 'function') refreshPitDisplay();
   }
@@ -1764,4 +1791,52 @@ setInterval(refreshPitDisplay, 30000);
       if (statusEl) { statusEl.textContent = '✗ Delete failed'; statusEl.style.color = 'var(--red)'; }
       if (outEl) outEl.textContent = err && err.message ? err.message : 'Unknown error';
     }
+  }
+
+  async function loadD1ScoutingData() {
+    try {
+      const mData = await apiFetch('/api/scout');
+      if (mData && Array.isArray(mData.results)) {
+        matchEntries.length = 0;
+        mData.results.forEach(r => {
+          let details = {};
+          try { details = JSON.parse(r.data_json || '{}'); } catch (_) {}
+          matchEntries.push({
+            id: r.id,
+            match: r.match_num,
+            team: r.team_num,
+            pos: r.position,
+            scout: r.scout_email || 'Scout',
+            time: r.created_at || '',
+            details
+          });
+        });
+      }
+      const pData = await apiFetch('/api/pit');
+      if (pData && Array.isArray(pData.results)) {
+        pitEntries.length = 0;
+        pData.results.forEach(r => {
+          let details = {};
+          try { details = JSON.parse(r.data_json || '{}'); } catch (_) {}
+          pitEntries.push({
+            id: r.id,
+            team: r.team_num,
+            scout: r.scout_email || 'Scout',
+            time: r.created_at || '',
+            details
+          });
+        });
+      }
+      if (typeof renderScoutingData === 'function') renderScoutingData();
+      if (typeof renderPitProgress === 'function') renderPitProgress();
+      if (typeof renderInsights === 'function') renderInsights();
+    } catch (_) {}
+  }
+
+  async function restoreActiveEvent() {
+    const saved = (localStorage.getItem('frc806_active_event') || '').trim();
+    if (!saved) return;
+    const input = document.getElementById('newEventKeyInput');
+    if (input) input.value = saved;
+    if (typeof addTBAEvent === 'function') await addTBAEvent();
   }
