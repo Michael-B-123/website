@@ -2094,6 +2094,7 @@ setInterval(refreshPitDisplay, 30000);
     try {
       const data = await apiFetch('/api/users');
       const names = (Array.isArray(data?.users) ? data.users : [])
+        .filter(u => u.role === 'scout')
         .map(u => (u.name || (u.email ? u.email.split('@')[0] : '')).trim())
         .filter(Boolean);
       if (names.length) el.value = names.join(', ');
