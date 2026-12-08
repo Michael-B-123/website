@@ -35,6 +35,20 @@ function jsonErr(message, status = 500) {
   return Response.json({ ok: false, error: message, Error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
+let schemaInitialized = false;
+async function ensureSchema(db) {
+  if (!db || schemaInitialized) return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS resources (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, url TEXT, type TEXT)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, team_num TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS inventory_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, stock INTEGER DEFAULT 0)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`)
+  ]);
+  schemaInitialized = true;
+}
+
 async function handleAuth(request, env) {
   const email = extractAccessEmail(request);
   if (!email) {
@@ -47,6 +61,7 @@ async function handleAuth(request, env) {
 
   if (env.DB) {
     try {
+      await ensureSchema(env.DB);
       const row = await env.DB.prepare('SELECT name, role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
       if (row) {
         if (row.name) name = row.name;
@@ -282,11 +297,11 @@ export default {
       if (url.pathname === '/api/auth') return await handleAuth(request, env);
       if (url.pathname === '/api/tba') return await handleTba(url, env);
       if (url.pathname === '/api/nexus') return await handleNexus(url, env);
-      if (url.pathname === '/api/scout') return await handleScout(request, url, env);
-      if (url.pathname === '/api/pit') return await handlePit(request, url, env);
-      if (url.pathname === '/api/inventory') return await handleInventory(request, env);
-      if (url.pathname === '/api/resources') return await handleResources(request, env);
-      if (url.pathname === '/api/schedule') return await handleSchedule(request, env);
+      if (url.pathname === '/api/scout') { await ensureSchema(env.DB); return await handleScout(request, url, env); }
+      if (url.pathname === '/api/pit') { await ensureSchema(env.DB); return await handlePit(request, url, env); }
+      if (url.pathname === '/api/inventory') { await ensureSchema(env.DB); return await handleInventory(request, env); }
+      if (url.pathname === '/api/resources') { await ensureSchema(env.DB); return await handleResources(request, env); }
+      if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
       if (url.pathname === '/api/media') return await handleMedia(request, url, env);
 
       return await env.ASSETS.fetch(request);
