@@ -313,11 +313,7 @@ function runAllianceSim() {
 // --- Pit Photo Storage, Super-Scout Notes & Picklist ---
 const pitPhotos = {};
 const superScoutNotes = {};
-const picklistTeams = [
-  { num: '254', epa: '84.2', opr: '61.5', tier: 'Tier 1', dnp: false },
-  { num: '1678', epa: '79.8', opr: '58.1', tier: 'Tier 1', dnp: false },
-  { num: '806', epa: '65.4', opr: '44.0', tier: 'Tier 2', dnp: false }
-];
+const picklistTeams = [];
 
 function movePick(i, dir) {
   const t = i + dir;
