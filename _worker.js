@@ -303,6 +303,29 @@ export default {
       if (url.pathname === '/api/resources') { await ensureSchema(env.DB); return await handleResources(request, env); }
       if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
       if (url.pathname === '/api/media') return await handleMedia(request, url, env);
+      if (url.pathname === '/api/reset' && request.method === 'DELETE') {
+        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+        const email = extractAccessEmail(request);
+        if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        const admins = (env.ADMIN_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+        let isAdmin = admins.includes(email);
+        if (!isAdmin) {
+          try {
+            const row = await env.DB.prepare('SELECT role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+            if (row && row.role === 'admin') isAdmin = true;
+          } catch (_) {}
+        }
+        if (!isAdmin) return jsonErr('Admin access required to delete all D1 data.', 403);
+        await ensureSchema(env.DB);
+        await env.DB.batch([
+          env.DB.prepare('DELETE FROM scouting_matches'),
+          env.DB.prepare('DELETE FROM pit_reports'),
+          env.DB.prepare('DELETE FROM inventory_items'),
+          env.DB.prepare('DELETE FROM scout_schedule'),
+          env.DB.prepare('DELETE FROM resources')
+        ]);
+        return Response.json({ ok: true, message: 'All D1 scouting data deleted.' });
+      }
 
       return await env.ASSETS.fetch(request);
     } catch (err) {

@@ -1742,3 +1742,21 @@ setInterval(refreshPitDisplay, 30000);
       if (outEl) outEl.textContent = err && err.message ? err.message : 'Unknown error';
     }
   }
+
+  async function deleteAllD1Data() {
+    if (!confirm('Permanently delete ALL D1 scouting matches, pit reports, inventory, schedule, and resources?')) return;
+    const statusEl = document.getElementById('api-test-status');
+    const outEl = document.getElementById('api-test-output');
+    try {
+      const data = await apiFetch('/api/reset', { method: 'DELETE' });
+      if (typeof matchEntries !== 'undefined') matchEntries.length = 0;
+      if (typeof pitEntries !== 'undefined') pitEntries.length = 0;
+      if (typeof renderScoutingData === 'function') renderScoutingData();
+      if (typeof renderInsights === 'function') renderInsights();
+      if (statusEl) { statusEl.textContent = '✓ All D1 data deleted.'; statusEl.style.color = 'var(--green)'; }
+      if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
+    } catch (err) {
+      if (statusEl) { statusEl.textContent = '✗ Delete failed'; statusEl.style.color = 'var(--red)'; }
+      if (outEl) outEl.textContent = err && err.message ? err.message : 'Unknown error';
+    }
+  }
