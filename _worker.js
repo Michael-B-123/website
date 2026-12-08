@@ -1,0 +1,299 @@
+function decodeJwtEmail(jwt) {
+  if (!jwt || typeof jwt !== 'string') return '';
+  const parts = jwt.split('.');
+  if (parts.length < 2) return '';
+  try {
+    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+    const payload = JSON.parse(atob(padded));
+    return (payload && payload.email ? String(payload.email) : '').toLowerCase().trim();
+  } catch (_) {
+    return '';
+  }
+}
+
+function getCookie(cookieHeader, name) {
+  if (!cookieHeader) return '';
+  for (const part of cookieHeader.split(';')) {
+    const [k, ...rest] = part.trim().split('=');
+    if (k === name) return rest.join('=').trim();
+  }
+  return '';
+}
+
+function extractAccessEmail(request) {
+  const headerEmail = (request.headers.get('Cf-Access-Authenticated-User-Email') || '').toLowerCase().trim();
+  if (headerEmail) return headerEmail;
+  const jwtEmail = decodeJwtEmail(request.headers.get('Cf-Access-Jwt-Assertion') || '');
+  if (jwtEmail) return jwtEmail;
+  const cookieEmail = decodeJwtEmail(getCookie(request.headers.get('Cookie') || '', 'CF_Authorization'));
+  if (cookieEmail) return cookieEmail;
+  return '';
+}
+
+function jsonErr(message, status = 500) {
+  return Response.json({ ok: false, error: message, Error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+async function handleAuth(request, env) {
+  const email = extractAccessEmail(request);
+  if (!email) {
+    return Response.json({ ok: true, authenticated: false, email: null, name: null, role: 'guest' }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+  const admins = (env.ADMIN_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  const leads = (env.LEAD_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  let role = 'scout';
+  let name = email.split('@')[0];
+
+  if (env.DB) {
+    try {
+      const row = await env.DB.prepare('SELECT name, role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      if (row) {
+        if (row.name) name = row.name;
+        if (['scout', 'scouting_lead', 'admin'].includes(row.role)) role = row.role;
+      }
+    } catch (_) {}
+  }
+  if (admins.includes(email)) role = 'admin';
+  else if (leads.includes(email) && role !== 'admin') role = 'scouting_lead';
+
+  return Response.json({ ok: true, authenticated: true, email, name, role }, { headers: { 'Cache-Control': 'no-store' } });
+}
+
+async function handleTba(url, env) {
+  const apiKey = env.TBA_API_KEY;
+  if (!apiKey) return jsonErr('TBA_API_KEY environment variable is not configured in Cloudflare Pages.', 500);
+  const event = (url.searchParams.get('event') || '').trim();
+  const endpoint = (url.searchParams.get('endpoint') || '').trim().replace(/^\/+/, '');
+  if (!event) return jsonErr('Missing ?event= parameter.', 400);
+  if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid TBA event key format.', 400);
+  if (endpoint && !/^[a-zA-Z0-9_/-]+$/.test(endpoint)) return jsonErr('Invalid TBA endpoint parameter.', 400);
+
+  const path = endpoint ? `/event/${encodeURIComponent(event)}/${endpoint}` : `/event/${encodeURIComponent(event)}`;
+  const res = await fetch(`https://www.thebluealliance.com/api/v3${path}`, {
+    headers: { 'X-TBA-Auth-Key': apiKey, 'Accept': 'application/json' }
+  });
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (_) {
+    return jsonErr(`TBA returned a non-JSON response (HTTP ${res.status}).`, res.ok ? 502 : res.status);
+  }
+  if (!res.ok) return jsonErr((parsed && (parsed.Error || parsed.error || parsed.message)) || `TBA API error (HTTP ${res.status})`, res.status);
+  return Response.json(parsed, { status: 200, headers: { 'Cache-Control': 'public, max-age=60' } });
+}
+
+async function handleNexus(url, env) {
+  const apiKey = env.NEXUS_API_KEY;
+  if (!apiKey) return jsonErr('NEXUS_API_KEY environment variable is not configured in Cloudflare Pages.', 500);
+  const event = (url.searchParams.get('event') || '').trim();
+  if (!event) return jsonErr('Missing ?event= parameter.', 400);
+  if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid Nexus event key format.', 400);
+
+  const res = await fetch(`https://frc.nexus/api/v1/event/${encodeURIComponent(event)}`, {
+    headers: { 'Nexus-Api-Key': apiKey, 'Accept': 'application/json' }
+  });
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (_) {
+    return jsonErr(`FRC Nexus returned a non-JSON response (HTTP ${res.status}).`, res.ok ? 502 : res.status);
+  }
+  if (!res.ok) return jsonErr((parsed && (parsed.Error || parsed.error || parsed.message)) || `FRC Nexus API error (HTTP ${res.status})`, res.status);
+  return Response.json(parsed, { status: 200, headers: { 'Cache-Control': 'no-store' } });
+}
+
+async function handleScout(request, url, env) {
+  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+  if (request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT id, match_num, team_num, position, scout_email, data_json, created_at FROM scouting_matches ORDER BY id DESC').all();
+    return Response.json({ ok: true, results: results || [] });
+  }
+  const email = extractAccessEmail(request);
+  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
+  if (request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const matchNum = String(body.match_num || body.match || '').trim();
+    const teamNum = String(body.team_num || body.team || '').trim();
+    const position = String(body.position || '').trim();
+    if (!matchNum || !teamNum) return jsonErr('match_num and team_num are required.', 400);
+    const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || body);
+    const info = await env.DB.prepare('INSERT INTO scouting_matches (match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?)')
+      .bind(matchNum, teamNum, position, email, dataJson).run();
+    return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
+  }
+  if (request.method === 'DELETE') {
+    const id = url.searchParams.get('id');
+    if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
+    await env.DB.prepare('DELETE FROM scouting_matches WHERE id = ?').bind(Number(id)).run();
+    return Response.json({ ok: true });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+async function handlePit(request, url, env) {
+  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+  if (request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT id, team_num, scout_email, data_json, created_at FROM pit_reports ORDER BY id DESC').all();
+    return Response.json({ ok: true, results: results || [] });
+  }
+  const email = extractAccessEmail(request);
+  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
+  if (request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const teamNum = String(body.team_num || body.team || '').trim();
+    if (!teamNum) return jsonErr('team_num is required.', 400);
+    const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || body);
+    const info = await env.DB.prepare('INSERT INTO pit_reports (team_num, scout_email, data_json) VALUES (?, ?, ?)')
+      .bind(teamNum, email, dataJson).run();
+    return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
+  }
+  if (request.method === 'DELETE') {
+    const id = url.searchParams.get('id');
+    if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
+    await env.DB.prepare('DELETE FROM pit_reports WHERE id = ?').bind(Number(id)).run();
+    return Response.json({ ok: true });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+async function handleInventory(request, env) {
+  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+  if (request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT id, name, stock FROM inventory_items ORDER BY id ASC').all();
+    return Response.json({ ok: true, results: results || [] });
+  }
+  if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+  if (request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const name = String(body.name || '').trim();
+    const stock = Number.isFinite(Number(body.stock)) ? Math.max(0, Math.trunc(Number(body.stock))) : 0;
+    if (!name) return jsonErr('Item name is required.', 400);
+    if (body.id && /^\d+$/.test(String(body.id))) {
+      await env.DB.prepare('UPDATE inventory_items SET name = ?, stock = ? WHERE id = ?').bind(name, stock, Number(body.id)).run();
+      return Response.json({ ok: true, id: Number(body.id) });
+    }
+    const info = await env.DB.prepare('INSERT INTO inventory_items (name, stock) VALUES (?, ?)').bind(name, stock).run();
+    return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+async function handleResources(request, env) {
+  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+  if (request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT id, title, url, type FROM resources ORDER BY id DESC').all();
+    return Response.json({ ok: true, results: results || [] });
+  }
+  if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+  if (request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const title = String(body.title || '').trim();
+    const resUrl = String(body.url || '').trim();
+    const type = String(body.type || 'link').trim();
+    if (!title || !resUrl) return jsonErr('title and url are required.', 400);
+    const info = await env.DB.prepare('INSERT INTO resources (title, url, type) VALUES (?, ?, ?)').bind(title, resUrl, type).run();
+    return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+async function handleSchedule(request, env) {
+  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+  if (request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT id, time_slot, red1, red2, red3, blue1, blue2, blue3 FROM scout_schedule ORDER BY id ASC').all();
+    return Response.json({ ok: true, results: results || [] });
+  }
+  if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+  if (request.method === 'POST') {
+    let body;
+    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const rows = Array.isArray(body.rows) ? body.rows : [];
+    const stmts = [env.DB.prepare('DELETE FROM scout_schedule')];
+    for (const r of rows) {
+      stmts.push(env.DB.prepare('INSERT INTO scout_schedule (time_slot, red1, red2, red3, blue1, blue2, blue3) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .bind(String(r.time_slot || ''), String(r.red1 || ''), String(r.red2 || ''), String(r.red3 || ''), String(r.blue1 || ''), String(r.blue2 || ''), String(r.blue3 || '')));
+    }
+    await env.DB.batch(stmts);
+    return Response.json({ ok: true, count: rows.length });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+async function handleMedia(request, url, env) {
+  if (!env.MEDIA_BUCKET) return jsonErr('R2 bucket binding (MEDIA_BUCKET) is not configured.', 503);
+  if (request.method === 'GET') {
+    const key = (url.searchParams.get('key') || '').trim();
+    if (!key) {
+      const listed = await env.MEDIA_BUCKET.list({ limit: 100 });
+      const files = (listed.objects || []).map(o => ({ key: o.key, size: o.size, uploaded: o.uploaded, url: `/api/media?key=${encodeURIComponent(o.key)}` }));
+      return Response.json({ ok: true, files });
+    }
+    const obj = await env.MEDIA_BUCKET.get(key);
+    if (!obj) return jsonErr('File not found in R2.', 404);
+    const headers = new Headers();
+    obj.writeHttpMetadata(headers);
+    headers.set('ETag', obj.httpEtag);
+    headers.set('Cache-Control', 'private, max-age=3600');
+    return new Response(obj.body, { headers });
+  }
+  const email = extractAccessEmail(request);
+  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
+  if (request.method === 'POST') {
+    const ct = request.headers.get('Content-Type') || '';
+    if (!ct.includes('multipart/form-data')) return jsonErr('Expected multipart/form-data upload.', 400);
+    const formData = await request.formData();
+    const file = formData.get('file');
+    if (!file || typeof file === 'string') return jsonErr('Missing file field in upload.', 400);
+    if (file.size > 10 * 1024 * 1024) return jsonErr('File exceeds 10 MB limit.', 413);
+    const safeName = (file.name || 'upload').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const key = `${Date.now()}-${safeName}`;
+    await env.MEDIA_BUCKET.put(key, file.stream(), {
+      httpMetadata: { contentType: file.type || 'application/octet-stream' },
+      customMetadata: { uploadedBy: email }
+    });
+    return Response.json({ ok: true, key, url: `/api/media?key=${encodeURIComponent(key)}` }, { status: 201 });
+  }
+  if (request.method === 'DELETE') {
+    const key = (url.searchParams.get('key') || '').trim();
+    if (!key) return jsonErr('Missing ?key= parameter.', 400);
+    await env.MEDIA_BUCKET.delete(key);
+    return Response.json({ ok: true });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    const isDisabled = String(env.SITE_ENABLED || '').trim().toLowerCase() === 'false';
+
+    if (isDisabled) {
+      if (url.pathname.startsWith('/api/')) return jsonErr('Site is currently unavailable.', 503);
+      return new Response(
+        `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /><title>Site Unavailable</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#94a3b8;font-family:system-ui,sans-serif}.box{text-align:center;padding:2rem}h1{color:#e2e8f0;font-size:1.25rem;margin:0 0 .5rem}</style></head><body><div class="box"><h1>Site Unavailable</h1><p>This service is currently offline.</p></div></body></html>`,
+        { status: 503, headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    try {
+      if (url.pathname === '/api/auth') return await handleAuth(request, env);
+      if (url.pathname === '/api/tba') return await handleTba(url, env);
+      if (url.pathname === '/api/nexus') return await handleNexus(url, env);
+      if (url.pathname === '/api/scout') return await handleScout(request, url, env);
+      if (url.pathname === '/api/pit') return await handlePit(request, url, env);
+      if (url.pathname === '/api/inventory') return await handleInventory(request, env);
+      if (url.pathname === '/api/resources') return await handleResources(request, env);
+      if (url.pathname === '/api/schedule') return await handleSchedule(request, env);
+      if (url.pathname === '/api/media') return await handleMedia(request, url, env);
+
+      return await env.ASSETS.fetch(request);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unexpected server error';
+      if (url.pathname.startsWith('/api/')) return jsonErr(`Server error: ${msg}`, 500);
+      return new Response(`Unexpected server error: ${msg}`, { status: 500, headers: { 'Content-Type': 'text/plain; charset=UTF-8' } });
+    }
+  }
+};
