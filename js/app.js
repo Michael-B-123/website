@@ -1327,6 +1327,11 @@ function saveScoutingForm() {
   function saveSchedule() {
     const out = document.getElementById('sched-output');
     const msg = document.getElementById('sched-save-msg');
+    const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!activeEvent) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ No active event configured. Select an event in Event Manager first.'; }
+      return;
+    }
     let hasDuplicate = false;
     out.querySelectorAll('tbody tr').forEach(tr => {
       const selects = Array.from(tr.querySelectorAll('select.sched-cell-select'));
