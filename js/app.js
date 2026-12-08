@@ -1788,27 +1788,66 @@ setInterval(refreshPitDisplay, 30000);
     let url = '/api/auth';
     if (kind === 'tba') url = '/api/tba?event=' + encodeURIComponent(ev);
     else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev);
-    else if (kind === 'd1') url = '/api/scout';
+    else if (kind === 'd1') url = '/api/scout' + (ev ? '?event=' + encodeURIComponent(ev) : '');
 
-    if (statusEl) { statusEl.textContent = 'Testing ' + url + '...'; statusEl.style.color = ''; }
-    if (outEl) outEl.textContent = 'Loading...';
+    if (statusEl) { statusEl.textContent = 'Testing ' + kind.toUpperCase() + '...'; statusEl.style.color = ''; }
+    if (outEl) outEl.textContent = 'Checking...';
 
     try {
       const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
       const text = await res.text();
-      let formatted = text;
-      try { formatted = JSON.stringify(JSON.parse(text), null, 2); } catch (_) {}
-      if (statusEl) {
-        statusEl.textContent = (res.ok ? '✓ Success' : '✗ Error') + ' (HTTP ' + res.status + ') — ' + url;
-        statusEl.style.color = res.ok ? 'var(--green)' : 'var(--red)';
+      let data = null;
+      try { data = JSON.parse(text); } catch (_) {}
+
+      let keyStatus = 'N/A';
+      let queryStatus = '';
+      if (kind === 'tba' || kind === 'nexus') {
+        if (res.status === 500) {
+          keyStatus = '✗ Not Configured (missing API key env var)';
+          queryStatus = '✗ Skipped';
+        } else if (res.status === 401 || res.status === 403) {
+          keyStatus = '✗ Invalid / Rejected API Key';
+          queryStatus = '✗ Unauthorized';
+        } else if (res.status === 404) {
+          keyStatus = '✓ Configured & Accepted';
+          queryStatus = `○ No data published for "${ev}" yet`;
+        } else if (res.ok) {
+          keyStatus = '✓ Configured & Accepted';
+          queryStatus = `✓ Event "${ev}" data loaded` + (data?.name ? ` (${data.name})` : '');
+        } else {
+          keyStatus = '✓ Configured';
+          queryStatus = '✗ ' + ((data && (data.error || data.Error)) || `HTTP ${res.status}`);
+        }
+      } else if (kind === 'auth') {
+        keyStatus = '✓ Cloudflare Access';
+        queryStatus = (data && data.authenticated)
+          ? `✓ Signed in as ${data.email} (${data.role})`
+          : '✗ Not authenticated';
+      } else if (kind === 'd1') {
+        keyStatus = res.status === 503 ? '✗ DB Binding Not Configured' : '✓ DB Binding Connected';
+        queryStatus = res.ok
+          ? `✓ Query succeeded (${Array.isArray(data?.results) ? data.results.length : 0} row(s) for "${ev || 'all'}")`
+          : '✗ ' + ((data && (data.error || data.Error)) || `HTTP ${res.status}`);
       }
-      if (outEl) outEl.textContent = formatted || '(empty response)';
+
+      if (statusEl) {
+        statusEl.textContent = `${kind.toUpperCase()} — HTTP ${res.status}`;
+        statusEl.style.color = (res.ok || res.status === 404) ? 'var(--green)' : 'var(--red)';
+      }
+      if (outEl) {
+        outEl.textContent = [
+          `Endpoint:          ${url}`,
+          `HTTP Code:         ${res.status}`,
+          `API Key / Binding: ${keyStatus}`,
+          `Query Status:      ${queryStatus}`
+        ].join('\n');
+      }
     } catch (err) {
       if (statusEl) {
-        statusEl.textContent = '✗ Network Error — ' + url;
+        statusEl.textContent = `✗ Network Error — ${url}`;
         statusEl.style.color = 'var(--red)';
       }
-      if (outEl) outEl.textContent = err && err.message ? err.message : 'Unknown error';
+      if (outEl) outEl.textContent = `HTTP Code:         Network Error\nQuery Status:      ${err && err.message ? err.message : 'Unknown error'}`;
     }
   }
 
