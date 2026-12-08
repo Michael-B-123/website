@@ -66,6 +66,19 @@ async function isAdminEmail(email, env) {
   return false;
 }
 
+async function isLeadOrAdminEmail(email, env) {
+  if (await isAdminEmail(email, env)) return true;
+  const leads = (env.LEAD_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
+  if (leads.includes(email)) return true;
+  if (env.DB) {
+    try {
+      const row = await env.DB.prepare('SELECT role, access_level FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      if (row && (row.role === 'admin' || row.role === 'scouting_lead') && (row.access_level || 'active') !== 'revoked') return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
 async function handleAuth(request, env) {
   const email = extractAccessEmail(request);
   if (!email) {
@@ -178,7 +191,13 @@ async function handleScout(request, url, env) {
   if (request.method === 'DELETE') {
     const id = url.searchParams.get('id');
     if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
-    await env.DB.prepare('DELETE FROM scouting_matches WHERE id = ?').bind(Number(id)).run();
+    const privileged = await isLeadOrAdminEmail(email, env);
+    if (privileged) {
+      await env.DB.prepare('DELETE FROM scouting_matches WHERE id = ?').bind(Number(id)).run();
+    } else {
+      const info = await env.DB.prepare('DELETE FROM scouting_matches WHERE id = ? AND LOWER(scout_email) = ?').bind(Number(id), email).run();
+      if (!info.meta?.changes) return jsonErr('You can only delete your own scouting submissions.', 403);
+    }
     return Response.json({ ok: true });
   }
   return jsonErr('Method not allowed.', 405);
@@ -211,7 +230,13 @@ async function handlePit(request, url, env) {
   if (request.method === 'DELETE') {
     const id = url.searchParams.get('id');
     if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
-    await env.DB.prepare('DELETE FROM pit_reports WHERE id = ?').bind(Number(id)).run();
+    const privileged = await isLeadOrAdminEmail(email, env);
+    if (privileged) {
+      await env.DB.prepare('DELETE FROM pit_reports WHERE id = ?').bind(Number(id)).run();
+    } else {
+      const info = await env.DB.prepare('DELETE FROM pit_reports WHERE id = ? AND LOWER(scout_email) = ?').bind(Number(id), email).run();
+      if (!info.meta?.changes) return jsonErr('You can only delete your own pit submissions.', 403);
+    }
     return Response.json({ ok: true });
   }
   return jsonErr('Method not allowed.', 405);
