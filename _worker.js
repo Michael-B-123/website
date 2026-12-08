@@ -122,45 +122,49 @@ async function handleAuth(request, env) {
   return Response.json({ ok: true, authenticated: true, email, name, role, access_level: accessLevel }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
+async function proxyJsonApi({ apiKey, missingMsg, url, headers, label, cacheControl }) {
+  if (!apiKey) return jsonErr(missingMsg, 500);
+  const res = await fetch(url, { headers: { ...headers, Accept: 'application/json' } });
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (_) {
+    return jsonErr(`${label} returned a non-JSON response (HTTP ${res.status}).`, res.ok ? 502 : res.status);
+  }
+  if (!res.ok) {
+    return jsonErr((parsed && (parsed.Error || parsed.error || parsed.message)) || `${label} API error (HTTP ${res.status})`, res.status);
+  }
+  return Response.json(parsed, { status: 200, headers: { 'Cache-Control': cacheControl } });
+}
+
 async function handleTba(url, env) {
-  const apiKey = env.TBA_API_KEY;
-  if (!apiKey) return jsonErr('TBA_API_KEY environment variable is not configured in Cloudflare Pages.', 500);
   const event = (url.searchParams.get('event') || '').trim();
   const endpoint = (url.searchParams.get('endpoint') || '').trim().replace(/^\/+/, '');
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
   if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid TBA event key format.', 400);
   if (endpoint && !/^[a-zA-Z0-9_/-]+$/.test(endpoint)) return jsonErr('Invalid TBA endpoint parameter.', 400);
-
   const path = endpoint ? `/event/${encodeURIComponent(event)}/${endpoint}` : `/event/${encodeURIComponent(event)}`;
-  const res = await fetch(`https://www.thebluealliance.com/api/v3${path}`, {
-    headers: { 'X-TBA-Auth-Key': apiKey, 'Accept': 'application/json' }
+  return proxyJsonApi({
+    apiKey: env.TBA_API_KEY,
+    missingMsg: 'TBA_API_KEY environment variable is not configured in Cloudflare Pages.',
+    url: `https://www.thebluealliance.com/api/v3${path}`,
+    headers: { 'X-TBA-Auth-Key': env.TBA_API_KEY },
+    label: 'TBA',
+    cacheControl: 'public, max-age=60'
   });
-  const text = await res.text();
-  let parsed = null;
-  try { parsed = JSON.parse(text); } catch (_) {
-    return jsonErr(`TBA returned a non-JSON response (HTTP ${res.status}).`, res.ok ? 502 : res.status);
-  }
-  if (!res.ok) return jsonErr((parsed && (parsed.Error || parsed.error || parsed.message)) || `TBA API error (HTTP ${res.status})`, res.status);
-  return Response.json(parsed, { status: 200, headers: { 'Cache-Control': 'public, max-age=60' } });
 }
 
 async function handleNexus(url, env) {
-  const apiKey = env.NEXUS_API_KEY;
-  if (!apiKey) return jsonErr('NEXUS_API_KEY environment variable is not configured in Cloudflare Pages.', 500);
   const event = (url.searchParams.get('event') || '').trim();
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
   if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid Nexus event key format.', 400);
-
-  const res = await fetch(`https://frc.nexus/api/v1/event/${encodeURIComponent(event)}`, {
-    headers: { 'Nexus-Api-Key': apiKey, 'Accept': 'application/json' }
+  return proxyJsonApi({
+    apiKey: env.NEXUS_API_KEY,
+    missingMsg: 'NEXUS_API_KEY environment variable is not configured in Cloudflare Pages.',
+    url: `https://frc.nexus/api/v1/event/${encodeURIComponent(event)}`,
+    headers: { 'Nexus-Api-Key': env.NEXUS_API_KEY },
+    label: 'FRC Nexus',
+    cacheControl: 'no-store'
   });
-  const text = await res.text();
-  let parsed = null;
-  try { parsed = JSON.parse(text); } catch (_) {
-    return jsonErr(`FRC Nexus returned a non-JSON response (HTTP ${res.status}).`, res.ok ? 502 : res.status);
-  }
-  if (!res.ok) return jsonErr((parsed && (parsed.Error || parsed.error || parsed.message)) || `FRC Nexus API error (HTTP ${res.status})`, res.status);
-  return Response.json(parsed, { status: 200, headers: { 'Cache-Control': 'no-store' } });
 }
 
 async function handleScout(request, url, env) {

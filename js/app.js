@@ -1,11 +1,16 @@
 // --- Global Error Handling & Safe API Helper ---
-  function showGlobalError(message) {
+  function showBanner(message, isError = true) {
     const banner = document.getElementById('global-error-banner');
     const text = document.getElementById('global-error-text');
-    if (banner && text) {
-      text.textContent = 'Error: ' + String(message || 'An unexpected error occurred.');
-      banner.style.display = 'block';
-    }
+    if (!banner || !text) return;
+    banner.style.borderColor = isError ? 'var(--red)' : 'var(--green)';
+    banner.style.background = isError ? 'rgba(239,68,68,0.12)' : 'rgba(16,185,129,0.14)';
+    text.style.color = isError ? 'var(--red)' : 'var(--green)';
+    text.textContent = message;
+    banner.style.display = 'block';
+  }
+  function showGlobalError(message) {
+    showBanner('Error: ' + String(message || 'An unexpected error occurred.'), true);
   }
   function clearGlobalError() {
     const banner = document.getElementById('global-error-banner');
@@ -2260,29 +2265,24 @@ setInterval(refreshPitDisplay, 30000);
     }
   }
 
+  function setQueueBadges(label, cls) {
+    ['queue-badge', 'pit-queue-badge'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) { el.textContent = label; el.className = cls; }
+    });
+  }
+
   function showSyncNotification(message) {
-    const banner = document.getElementById('global-error-banner');
-    const text = document.getElementById('global-error-text');
-    if (banner && text) {
-      banner.style.borderColor = 'var(--green)';
-      banner.style.background = 'rgba(16,185,129,0.14)';
-      text.style.color = 'var(--green)';
-      text.textContent = message;
-      banner.style.display = 'block';
-    }
+    showBanner(message, false);
   }
 
   function updateNetworkStatus(offline) {
     isOffline = Boolean(offline);
     const qLen = getOfflineQueue().length;
-    const qb = document.getElementById('queue-badge');
-    const pb = document.getElementById('pit-queue-badge');
     const label = isOffline
       ? (qLen > 0 ? `Offline (Queued: ${qLen})` : 'Offline')
       : (qLen > 0 ? `Syncing: ${qLen}` : 'Online');
-    const cls = (isOffline || qLen > 0) ? 'badge badge-warn' : 'badge badge-ok';
-    if (qb) { qb.textContent = label; qb.className = cls; }
-    if (pb) { pb.textContent = label; pb.className = cls; }
+    setQueueBadges(label, (isOffline || qLen > 0) ? 'badge badge-warn' : 'badge badge-ok');
   }
 
   window.addEventListener('offline', () => {
