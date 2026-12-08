@@ -426,13 +426,16 @@ export default {
           const map = {};
           (results || []).forEach(r => { map[r.key] = r.value; });
           let events = [];
+          let scoutingMetrics = null;
           try { events = JSON.parse(map.events || '[]'); } catch (_) {}
+          try { if (map.scouting_metrics) scoutingMetrics = JSON.parse(map.scouting_metrics); } catch (_) {}
           return Response.json({
             ok: true,
             active_event: map.active_event || '',
             events,
             theme_color: map.theme_color || '',
-            theme_mode: map.theme_mode || ''
+            theme_mode: map.theme_mode || '',
+            scouting_metrics: scoutingMetrics
           }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
@@ -453,6 +456,9 @@ export default {
           }
           if (body.theme_mode === 'dark' || body.theme_mode === 'light') {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_mode', body.theme_mode));
+          }
+          if (Array.isArray(body.scouting_metrics)) {
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics', JSON.stringify(body.scouting_metrics)));
           }
           if (stmts.length) await env.DB.batch(stmts);
           return Response.json({ ok: true });

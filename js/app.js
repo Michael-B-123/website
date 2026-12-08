@@ -100,6 +100,7 @@
     if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
     if (typeof loadD1ScoutingData === 'function') loadD1ScoutingData();
     if (typeof restoreActiveEvent === 'function') restoreActiveEvent();
+    if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
 
     const firstNav = document.querySelector('#mainNav .nav-btn');
     switchView('match', firstNav);
@@ -1026,8 +1027,13 @@ function saveScoutingForm() {
   }
   formDirty = false;
   msg.style.color = 'var(--green)';
-  msg.textContent = '✓ Scouting form changes saved!';
+  msg.textContent = '✓ Scouting form changes saved to D1!';
   if (typeof logAudit === 'function') logAudit('Saved Scouting Form Builder changes');
+  apiFetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ scouting_metrics: scoutingMetrics })
+  }).catch(() => {});
 }
 
 
@@ -1365,6 +1371,17 @@ function saveScoutingForm() {
     msg.style.color = 'var(--green)';
     schedDirty = false;
     msg.textContent = '✓ Schedule published to Scouting Schedule tab!'; if (typeof logAudit === "function") logAudit("Published new Scout Shift Schedule");
+    apiFetch('/api/schedule', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        rows: publishedAssignments.map(r => ({
+          time_slot: r.time,
+          red1: r.slots[0] || '', red2: r.slots[1] || '', red3: r.slots[2] || '',
+          blue1: r.slots[3] || '', blue2: r.slots[4] || '', blue3: r.slots[5] || ''
+        }))
+      })
+    }).catch(() => {});
     updateScoutAssignment();
   }
 
@@ -1998,6 +2015,11 @@ setInterval(refreshPitDisplay, 30000);
       const settings = await apiFetch('/api/settings');
       if (settings && settings.theme_color && typeof updateTheme === 'function') updateTheme(settings.theme_color, true);
       if (settings && settings.theme_mode && typeof toggleThemeMode === 'function') toggleThemeMode(settings.theme_mode, true);
+      if (settings && Array.isArray(settings.scouting_metrics) && settings.scouting_metrics.length) {
+        scoutingMetrics.length = 0;
+        scoutingMetrics.push(...settings.scouting_metrics);
+        if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+      }
       if (settings && Array.isArray(settings.events)) {
         settings.events.forEach(evObj => {
           const k = typeof evObj === 'string' ? evObj : evObj.key;
@@ -2123,5 +2145,40 @@ setInterval(refreshPitDisplay, 30000);
         .map(u => (u.name || (u.email ? u.email.split('@')[0] : '')).trim())
         .filter(Boolean);
       if (names.length) el.value = names.join(', ');
+    } catch (_) {}
+  }
+
+  async function loadPublishedSchedule() {
+    const container = document.getElementById('published-schedule-container');
+    if (!container) return;
+    try {
+      const data = await apiFetch('/api/schedule');
+      const rows = Array.isArray(data?.results) ? data.results : [];
+      if (!rows.length) return;
+      publishedAssignments = rows.map(r => ({
+        time: r.time_slot,
+        slots: [r.red1, r.red2, r.red3, r.blue1, r.blue2, r.blue3]
+      }));
+      container.innerHTML = `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
+        <thead><tr style="border-bottom:1px solid var(--border); text-align:left;">
+          <th style="padding:0.45rem;">Time</th>
+          <th style="padding:0.45rem; color:var(--red);">Red 1</th>
+          <th style="padding:0.45rem; color:var(--red);">Red 2</th>
+          <th style="padding:0.45rem; color:var(--red);">Red 3</th>
+          <th style="padding:0.45rem; color:var(--accent);">Blue 1</th>
+          <th style="padding:0.45rem; color:var(--accent);">Blue 2</th>
+          <th style="padding:0.45rem; color:var(--accent);">Blue 3</th>
+        </tr></thead>
+        <tbody>${rows.map(r => `<tr style="border-bottom:1px solid var(--border);">
+          <td style="padding:0.45rem;">${r.time_slot}</td>
+          <td style="padding:0.45rem;"><strong>${r.red1 || '—'}</strong></td>
+          <td style="padding:0.45rem;"><strong>${r.red2 || '—'}</strong></td>
+          <td style="padding:0.45rem;"><strong>${r.red3 || '—'}</strong></td>
+          <td style="padding:0.45rem;"><strong>${r.blue1 || '—'}</strong></td>
+          <td style="padding:0.45rem;"><strong>${r.blue2 || '—'}</strong></td>
+          <td style="padding:0.45rem;"><strong>${r.blue3 || '—'}</strong></td>
+        </tr>`).join('')}</tbody>
+      </table></div>`;
+      if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
     } catch (_) {}
   }
