@@ -1999,10 +1999,6 @@ setInterval(refreshPitDisplay, 30000);
             <option value="scouting_lead" ${u.role === 'scouting_lead' ? 'selected' : ''}>Scouting Lead</option>
             <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
           </select>
-          <select id="usr-access-${idx}" style="width:auto; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;">
-            <option value="active" ${(u.access_level || 'active') === 'active' ? 'selected' : ''}>Active</option>
-            <option value="revoked" ${u.access_level === 'revoked' ? 'selected' : ''}>Revoked</option>
-          </select>
           <button class="btn btn-sm" onclick="saveAdminUserRow('${u.email.replace(/'/g, "\\'")}', ${idx})">Save</button>
           <button class="btn btn-secondary btn-sm" onclick="deleteAdminUser('${u.email.replace(/'/g, "\\'")}')">Remove</button>
         </div>
@@ -2015,13 +2011,12 @@ setInterval(refreshPitDisplay, 30000);
   async function saveAdminUserRow(email, idx) {
     const name = (document.getElementById('usr-name-' + idx)?.value || '').trim();
     const role = document.getElementById('usr-role-' + idx)?.value || 'scout';
-    const access_level = document.getElementById('usr-access-' + idx)?.value || 'active';
     const msgEl = document.getElementById('admin-users-msg');
     try {
       await apiFetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name, role, access_level })
+        body: JSON.stringify({ email, name, role })
       });
       if (msgEl) msgEl.textContent = '✓ Updated ' + email;
       loadAdminUsers();
@@ -2034,7 +2029,6 @@ setInterval(refreshPitDisplay, 30000);
     const emailEl = document.getElementById('new-user-email');
     const nameEl = document.getElementById('new-user-name');
     const role = document.getElementById('new-user-role')?.value || 'scout';
-    const access_level = document.getElementById('new-user-access')?.value || 'active';
     const email = (emailEl?.value || '').trim().toLowerCase();
     const name = (nameEl?.value || '').trim();
     const msgEl = document.getElementById('admin-users-msg');
@@ -2046,7 +2040,7 @@ setInterval(refreshPitDisplay, 30000);
       await apiFetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name, role, access_level })
+        body: JSON.stringify({ email, name, role })
       });
       if (emailEl) emailEl.value = '';
       if (nameEl) nameEl.value = '';
