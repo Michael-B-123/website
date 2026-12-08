@@ -65,6 +65,7 @@
     if (id === 'whiteboard' && typeof renderWhiteboard === 'function') renderWhiteboard();
     if (id === 'admin-users' && typeof loadAdminUsers === 'function') loadAdminUsers();
     if (id === 'admin-scheduler' && typeof prefillSchedulerScouts === 'function') prefillSchedulerScouts();
+    if (id === 'admin-audit' && typeof loadAuditLog === 'function') loadAuditLog();
   }
 
   function applyAuthenticatedSession(user) {
@@ -976,21 +977,43 @@ renderScoutingData();
   }
   renderScoutingMetrics();
 
-// --- Audit Log ---
+// --- Audit Log (D1 Persistent) ---
 const auditLog = [];
-function logAudit(action) {
-  auditLog.unshift({ time: new Date().toLocaleTimeString(), user: currentUserName || 'Admin', action });
+function renderAuditLog() {
   const el = document.getElementById('audit-log-list');
-  if (el) {
-    el.innerHTML = auditLog.map(a => '<div style="background:var(--surface-2); padding:0.4rem 0.65rem; border-radius:6px; font-size:0.85rem;"><strong>' + a.time + '</strong> — <code>' + a.user + '</code>: ' + a.action + '</div>').join('') || '<span class="muted">No actions logged yet.</span>';
+  if (!el) return;
+  el.innerHTML = auditLog.map(a => '<div style="background:var(--surface-2); padding:0.4rem 0.65rem; border-radius:6px; font-size:0.85rem;"><strong>' + a.time + '</strong> — <code>' + a.user + '</code>: ' + a.action + '</div>').join('') || '<span class="muted">No actions logged yet.</span>';
+}
+function logAudit(action, isSystem) {
+  const actor = (isSystem || !currentUserName) ? 'System' : currentUserName;
+  auditLog.unshift({ time: new Date().toLocaleTimeString(), user: actor, action });
+  renderAuditLog();
+  if (isLoggedIn) {
+    apiFetch('/api/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actor, action, is_system: Boolean(isSystem || !currentUserName) })
+    }).catch(() => {});
   }
+}
+async function loadAuditLog() {
+  try {
+    const data = await apiFetch('/api/audit');
+    if (data && Array.isArray(data.results)) {
+      auditLog.length = 0;
+      data.results.forEach(r => {
+        auditLog.push({ time: r.created_at || '', user: r.actor || 'System', action: r.action || '' });
+      });
+      renderAuditLog();
+    }
+  } catch (_) {}
 }
 
 // --- Dark/Light Mode Persistence ---
 (function restoreTheme() {
-  let savedColor = null, savedMode = null; try { savedColor = localStorage.getItem("frc806_accent"); savedMode = localStorage.getItem("frc806_mode"); } catch (_) {}
-  if (savedColor) { updateTheme(savedColor); const c = document.getElementById('themeColor'); if (c) c.value = savedColor; }
-  if (savedMode) { toggleThemeMode(savedMode); const m = document.getElementById('themeMode'); if (m) m.value = savedMode; }
+  let savedColor = null, savedMode = null; try { savedColor = localStorage.getItem('frc806_theme_color'); savedMode = localStorage.getItem('frc806_theme_mode'); } catch (_) {}
+  if (savedColor) { updateTheme(savedColor, true); }
+  if (savedMode) { toggleThemeMode(savedMode, true); }
 })();
 
 let formDirty = false;
@@ -1339,9 +1362,6 @@ function saveScoutingForm() {
     msg.textContent = '✓ Schedule published to Scouting Schedule tab!'; if (typeof logAudit === "function") logAudit("Published new Scout Shift Schedule");
     updateScoutAssignment();
   }
-
-  generateSchedule();
-  saveSchedule();
 
 // --- Pit Photo Preview (R2) ---
 function previewPitPhoto(input) {

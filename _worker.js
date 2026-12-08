@@ -45,7 +45,8 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS inventory_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, stock INTEGER DEFAULT 0)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`)
+    db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
   ]);
   try { await db.prepare(`ALTER TABLE scouting_matches ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
   try { await db.prepare(`ALTER TABLE pit_reports ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
@@ -393,6 +394,27 @@ export default {
           if (!target) return jsonErr('Missing ?email= parameter.', 400);
           await env.DB.prepare('DELETE FROM team_users WHERE LOWER(email) = ?').bind(target).run();
           return Response.json({ ok: true });
+        }
+        return jsonErr('Method not allowed.', 405);
+      }
+      if (url.pathname === '/api/audit') {
+        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+        const caller = extractAccessEmail(request);
+        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        await ensureSchema(env.DB);
+        if (request.method === 'GET') {
+          if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+          const { results } = await env.DB.prepare('SELECT id, actor, action, created_at FROM audit_log ORDER BY id DESC LIMIT 200').all();
+          return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
+        }
+        if (request.method === 'POST') {
+          let body;
+          try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+          const action = String(body.action || '').trim();
+          if (!action) return jsonErr('action is required.', 400);
+          const actor = body.is_system ? 'System' : (String(body.actor || '').trim() || caller);
+          await env.DB.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action).run();
+          return Response.json({ ok: true }, { status: 201 });
         }
         return jsonErr('Method not allowed.', 405);
       }
