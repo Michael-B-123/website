@@ -242,22 +242,24 @@
       }
     });
     const details = collectFormDetails('custom-scouting-metrics');
+    let savedId = null;
     if (isOffline) {
       pendingQueue++;
       document.getElementById('queue-badge').textContent = `Offline Queue: ${pendingQueue}`; document.getElementById('queue-badge').className = 'badge badge-warn';
       showFormMsg('match-msg', `✓ Offline: Match report for Team ${team} queued in IndexedDB!`, false);
     } else {
-      await apiFetch('/api/scout', {
+      const res = await apiFetch('/api/scout', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) })
       });
+      savedId = res && res.id ? res.id : null;
       savedCount++;
       document.getElementById('queue-badge').textContent = 'Online';
       document.getElementById('queue-badge').className = 'badge badge-ok';
       showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">↩️ Undo</button>`, false);
     }
-    matchEntries.unshift({ match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
+    matchEntries.unshift({ id: savedId, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
     renderScoutingData();
     if (typeof renderInsights === 'function') renderInsights();
     clearCanvas();
@@ -272,14 +274,16 @@
       const team = document.getElementById('pitTeamSelect').value;
       if (!team) { showFormMsg('pit-msg', '⚠️ Please select a Team before submitting.', true); return; }
       const details = collectFormDetails('custom-pit-metrics');
+      let savedId = null;
       if (!isOffline) {
-        await apiFetch('/api/pit', {
+        const res = await apiFetch('/api/pit', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ event_key: activeEvent, team_num: team, data_json: JSON.stringify(details) })
         });
+        savedId = res && res.id ? res.id : null;
       }
-      pitEntries.unshift({ team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
+      pitEntries.unshift({ id: savedId, team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
       renderScoutingData();
       showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">↩️ Undo</button>`, false);
       renderPitProgress();
@@ -341,11 +345,20 @@ function toggleEntryDetail(id) {
   const row = document.getElementById(id);
   if (row) row.style.display = row.style.display === 'none' ? 'table-row' : 'none';
 }
-function deleteMatchEntry(i) {
+async function deleteMatchEntry(i) {
+  const entry = matchEntries[i];
+  if (entry && entry.id) {
+    try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
+  }
   matchEntries.splice(i, 1);
   renderScoutingData();
+  if (typeof renderInsights === 'function') renderInsights();
 }
-function deletePitEntry(i) {
+async function deletePitEntry(i) {
+  const entry = pitEntries[i];
+  if (entry && entry.id) {
+    try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
+  }
   pitEntries.splice(i, 1);
   renderScoutingData();
   if (typeof renderPitProgress === 'function') renderPitProgress();
@@ -353,12 +366,14 @@ function deletePitEntry(i) {
 function openDeleteAllModal() {
   document.getElementById('delete-all-modal').style.display = 'flex';
 }
-function confirmDeleteAll() {
+async function confirmDeleteAll() {
+  try { await apiFetch('/api/reset', { method: 'DELETE' }); } catch (_) {}
   matchEntries.length = 0;
   pitEntries.length = 0;
   document.getElementById('delete-all-modal').style.display = 'none';
   renderScoutingData();
   if (typeof renderPitProgress === 'function') renderPitProgress();
+  if (typeof renderInsights === 'function') renderInsights();
 }
 function renderScoutingData() {
   const mt = document.getElementById('data-match-tbody');
@@ -1567,13 +1582,24 @@ setInterval(refreshPitDisplay, 30000);
   }
 
 
-  function undoLastMatch() {
-    if (matchEntries.length > 0) matchEntries.shift();
+  async function undoLastMatch() {
+    if (matchEntries.length > 0) {
+      const entry = matchEntries.shift();
+      if (entry && entry.id) {
+        try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) {}
+      }
+    }
     renderScoutingData();
+    if (typeof renderInsights === 'function') renderInsights();
     showFormMsg('match-msg', '↩️ Last match submission undone.', true);
   }
-  function undoLastPit() {
-    if (pitEntries.length > 0) pitEntries.shift();
+  async function undoLastPit() {
+    if (pitEntries.length > 0) {
+      const entry = pitEntries.shift();
+      if (entry && entry.id) {
+        try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) {}
+      }
+    }
     renderScoutingData();
     renderPitProgress();
     showFormMsg('pit-msg', '↩️ Last pit submission undone.', true);
