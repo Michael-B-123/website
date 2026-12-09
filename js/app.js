@@ -294,7 +294,7 @@
     return true;
   }
 
-  let savedCount = 0;
+  let isOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
   const teamAutoHistory = {};
   async function saveScoutEntry() {
     try {
@@ -357,7 +357,6 @@
           body: JSON.stringify(payload)
         });
         savedId = res && res.id ? res.id : null;
-        savedCount++;
         const qb = document.getElementById('queue-badge');
         if (qb) { qb.textContent = 'Online'; qb.className = 'badge badge-ok'; }
         showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">↩️ Undo</button>`, false);
@@ -416,7 +415,6 @@
   }
 
   // --- Shared Team List ---
-  const MY_TEAM = '806';
   const teams = [];
   function renderTeams() {
     const opts = teams.map(t => `<option value="${t.num}">Team ${t.num} — ${t.name}</option>`).join('');
@@ -521,7 +519,7 @@ function renderScoutingData() {
     const isOutlier = (Number(d['Balls in auton']) || 0) > 100 || (Number(d['Balls in teleop']) || 0) > 100;
     if (isOutlier) outCount++;
     const badges = isOutlier ? '<span class="badge badge-warn" style="margin-right:0.25rem;">Outlier</span>' : '';
-    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${badges}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i}, this)">✕</button></td></tr>` +
+    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${badges}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button></td></tr>` +
            `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No match entries yet.</td></tr>';
   if (banner) {
@@ -544,36 +542,6 @@ function switchDataTab(tab) {
   document.getElementById('tab-data-pit').className = tab === 'pit' ? 'btn btn-sm' : 'btn btn-secondary btn-sm';
 }
 renderScoutingData();
-
-
-// --- Public Data (Simulated D1) ---
-  const resources = [
-    { title: '2026 Main Robot CAD (Onshape)', type: 'CAD' },
-    { title: 'Kraken X60 Swerve Wiring Diagram (R2 PDF)', type: 'R2 PDF' },
-    { title: 'Team 806 Sponsorship Packet (R2 PDF)', type: 'R2 PDF' }
-  ];
-  const faqs = [
-    { q: 'How do students join The Brooklyn Blacksmiths?', a: 'No prior experience required! Attend our fall kickoff or submit the contact form below.' },
-    { q: 'What competitions does FRC 806 attend?', a: 'We compete annually at the New York City Regional, Long Island Regional, and New York Tech Valley Regional.' }
-  ];
-
-  function renderPublic() {
-    const resEl = document.getElementById('public-resources');
-    if (resEl) {
-      resEl.innerHTML = resources.map(r =>
-        `<li style="display:flex; justify-content:space-between; background:var(--surface-2); padding:0.55rem 0.8rem; border-radius:8px; border:1px solid var(--border);">
-          <span>${r.title}</span><span class="badge badge-ok">${r.type}</span>
-        </li>`
-      ).join('');
-    }
-    const faqEl = document.getElementById('public-faqs');
-    if (faqEl) {
-      faqEl.innerHTML = faqs.map(f =>
-        `<details><summary>${f.q}</summary><p>${f.a}</p></details>`
-      ).join('');
-    }
-  }
-  renderPublic();
 
 
 // --- 2026 FRC REBUILT Field Map Helper ---
@@ -654,7 +622,7 @@ renderScoutingData();
   function toggleThemeMode(mode, skipSave) {
     const m = mode === 'light' ? 'light' : 'dark';
     try { localStorage.setItem('frc806_theme_mode', m); } catch (_) {}
-    if (typeof logAudit === 'function') logAudit('Switched theme to ' + m + ' mode');
+    if (!skipSave && typeof logAudit === 'function') logAudit('Switched theme to ' + m + ' mode');
     const r = document.documentElement.style;
     if (m === 'light') {
       r.setProperty('--bg', '#f8fafc');
@@ -681,49 +649,6 @@ renderScoutingData();
       }).catch(() => {});
     }
   }
-
-  // --- 2. Section Toggles & Order ---
-  const sections = [
-    { id: 'sec-specs', label: 'Robot Specs', visible: true },
-    { id: 'sec-resources-faq', label: 'Resources & FAQs', visible: true },
-    { id: 'sec-contact', label: 'Contact Form', visible: true }
-  ];
-  function renderSectionControls() {
-    const container = document.getElementById('public-sections');
-    if (container) {
-      sections.forEach(s => {
-        const el = document.getElementById(s.id);
-        if (!el) return;
-        el.style.display = s.visible ? '' : 'none';
-        container.appendChild(el);
-      });
-    }
-    const ctrlEl = document.getElementById('section-controls');
-    if (!ctrlEl) return;
-    ctrlEl.innerHTML = sections.map((s, idx) => `
-      <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.4rem 0.6rem; border-radius:6px; border:1px solid var(--border);">
-        <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; font-size:0.85rem;">
-          <input type="checkbox" ${s.visible ? 'checked' : ''} onchange="toggleSection(${idx})" style="width:auto; margin:0;" />
-          ${s.label}
-        </label>
-        <div style="display:flex; gap:0.25rem;">
-          <button class="btn btn-secondary btn-sm" onclick="moveSection(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
-          <button class="btn btn-secondary btn-sm" onclick="moveSection(${idx}, 1)" ${idx === sections.length - 1 ? 'disabled' : ''}>↓</button>
-        </div>
-      </div>
-    `).join('');
-  }
-  function toggleSection(idx) {
-    sections[idx].visible = !sections[idx].visible;
-    renderSectionControls();
-  }
-  function moveSection(idx, dir) {
-    const target = idx + dir;
-    if (target < 0 || target >= sections.length) return;
-    [sections[idx], sections[target]] = [sections[target], sections[idx]];
-    renderSectionControls();
-  }
-  renderSectionControls();
 
   // --- 3. Scouting Form Builder (Match + Pit) ---
   const scoutingMetrics = [
@@ -1103,17 +1028,14 @@ function saveScoutingForm() {
 
 
 // --- 4. Role-Gated Team Insights (Pit + Match) ---
-  const teamInsightsData = {};
-
-  const picklistTeams = [];
   function renderInsights() {
     const role = document.getElementById('roleSelect').value;
-    const allowed = ['admin', 'scouting_lead', 'programmer', 'scout'].includes(role);
+    const allowed = ['admin', 'scouting_lead', 'scout'].includes(role);
     const container = document.getElementById('insights-content');
     if (!allowed) {
       container.innerHTML = `<div class="card" style="border-color:var(--red);">
         <h3>🔒 Access Restricted</h3>
-        <p class="muted">Your current rank (<code>${role}</code>) does not have permission to view combined Pit &amp; Match Scouting insights. Switch to <strong>Admin</strong>, <strong>Scouting Lead</strong>, or <strong>Programmer</strong> in <code>/admin</code>.</p>
+        <p class="muted">Your current rank (<code>${role}</code>) does not have permission to view combined Pit &amp; Match Scouting insights.</p>
       </div>`;
       return;
     }
@@ -1125,12 +1047,6 @@ function saveScoutingForm() {
       : 'No match scouting reports submitted yet for Team ' + team + '.';
 
     const teamPits = pitEntries.filter(e => String(e.team) === String(team));
-    const pitSummaryHtml = teamPits.length
-      ? formatDetailsSummary(teamPits[0].details)
-      : ('No pit scouting reports submitted yet for Team ' + escHtml(team || '—') + '.');
-    const trends = {};
-    const pts = (trends[team] || []).map((v, i) => (i * 44 + 10) + ',' + (60 - v * 2.2)).join(' ');
-    const trendCard = '<div class="card" style="margin-top:1.25rem;"><h3>📈 Qualification Cycle Trend — Team ' + escHtml(team || '—') + '</h3><svg width="240" height="65" style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px;"><polyline fill="none" stroke="#ffffff" stroke-width="2.5" points="' + pts + '"/></svg><p class="muted" style="font-size:0.82rem; margin-top:0.4rem;">Quals 1 → Quals 6 (Cycles / Match)</p></div>';
     container.innerHTML = `<div class="grid-2">
       <div class="card">
         <h3>📊 Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
@@ -1146,31 +1062,20 @@ function saveScoutingForm() {
     </div>
     <div class="grid-2" style="margin-top:1.25rem;">
       <div class="card">
-        <h3>🔧 Pit Scouting Summary — Team ${escHtml(team || '—')}</h3>
-        <p>${pitSummaryHtml}</p>
-      </div>
-      <div class="card">
-        <h3>📱 Match Scouting Summary — Team ${escHtml(team || '—')}</h3>
-        <p>${scoutAvgText}</p>
-      </div>
-    </div>
-    ${trendCard}
-    <div class="grid-2" style="margin-top:1.25rem;">
-      <div class="card">
         <h3>🎯 Auto-Path Heatmap — Team ${escHtml(team || '—')}</h3>
         <canvas id="insights-heatmap" width="260" height="130" style="width:100%; max-width:300px; border:1px solid var(--border); border-radius:8px;"></canvas>
       </div>
       <div class="card">
-        <h3>🏅 Scout Reliability &amp; Outlier Scoring (vs. TBA)</h3>
-        <p class="muted" style="font-size:0.88rem;">No scout accuracy data yet. Submit match entries to compare against official TBA scores.</p>
-      </div>
-    </div>
-    <div class="card" style="margin-top:1.25rem;">
-      <h3>🏆 Alliance Picklist &amp; Draft Board</h3>
-      <div id="picklist">
-        ${picklistTeams.length
-          ? picklistTeams.map((p, idx) => '<div class="pick-item" style="' + (p.drafted ? 'opacity:0.4; text-decoration:line-through;' : '') + '"><span><strong>#' + (idx+1) + ' — Team ' + p.num + '</strong> (EPA: ' + p.epa + ' | OPR: ' + p.opr + ')</span><button class="btn btn-secondary btn-sm" onclick="toggleDrafted(' + idx + ')">' + (p.drafted ? 'Undo' : 'Drafted') + '</button></div>').join('')
-          : '<p class="muted" style="font-size:0.88rem;">No teams in picklist yet. Select an event and submit scouting reports to populate rankings.</p>'}
+        <h3>🤖 Physical Robot Properties (Pit Scouting) — Team ${escHtml(team || '—')}</h3>
+        ${(() => {
+          if (!teamPits.length) return '<p class="muted" style="font-size:0.88rem;">No pit scouting report submitted yet for Team ' + escHtml(team || '—') + '.</p>';
+          const latest = teamPits[0];
+          const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) => k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
+          if (!rows.length) return '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
+          return '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
+            rows.map(([k, v]) => `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
+            `</div><p class="muted" style="font-size:0.76rem; margin-top:0.5rem;">Latest pit report by ${escHtml(latest.scout || 'Scout')}${latest.time ? ' • ' + escHtml(latest.time) : ''}</p>`;
+        })()}
       </div>
     </div>
     <div class="card" style="margin-top:1.25rem;">
@@ -1205,18 +1110,6 @@ function saveScoutingForm() {
       </div>
       <button class="btn btn-sm" onclick="runAllianceSim()">Simulate Match</button>
       <div id="sim-result" class="muted" style="margin-top:0.75rem;"></div>
-    </div>
-    <div class="card" style="margin-top:1.25rem;">
-      <h3>🤖 Physical Robot Properties (Pit Scouting) — Team ${escHtml(team || '—')}</h3>
-      ${(() => {
-        if (!teamPits.length) return '<p class="muted" style="font-size:0.88rem;">No pit scouting report submitted yet for Team ' + escHtml(team || '—') + '.</p>';
-        const latest = teamPits[0];
-        const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) => k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
-        if (!rows.length) return '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
-        return '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
-          rows.map(([k, v]) => `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
-          `</div><p class="muted" style="font-size:0.76rem; margin-top:0.5rem;">Latest pit report by ${escHtml(latest.scout || 'Scout')}${latest.time ? ' • ' + escHtml(latest.time) : ''}</p>`;
-      })()}
     </div>`;
     drawHeatmap(team);
     if (typeof loadTBAInsightsForTeam === 'function') loadTBAInsightsForTeam(false);
@@ -1333,7 +1226,6 @@ function saveScoutingForm() {
   }
 
   function generateSchedule() {
-    schedDirty = true;
     const scouts = document.getElementById('sched-scouts').value.split(',').map(s => s.trim()).filter(Boolean);
     const len = parseInt(document.getElementById('sched-len').value, 10);
     const start = toMins(document.getElementById('sched-start').value);
@@ -1341,8 +1233,6 @@ function saveScoutingForm() {
     const lStart = toMins(document.getElementById('sched-lunch-start').value);
     const lEnd = toMins(document.getElementById('sched-lunch-end').value);
     const out = document.getElementById('sched-output');
-    const msgCheck = document.getElementById('sched-save-msg');
-    if (!schedDirty) { msgCheck.style.color = 'var(--muted)'; msgCheck.textContent = 'No changes to save.'; return; }
 
     if (scouts.length === 0 || isNaN(start) || isNaN(end) || start >= end) {
       out.innerHTML = '<p style="color:var(--red);">Please enter at least one scout and a valid Start/End time window.</p>';
@@ -1357,7 +1247,7 @@ function saveScoutingForm() {
       const slotEnd = t + len;
       const overlapsLunch = !isNaN(lStart) && !isNaN(lEnd) && lStart < lEnd && (t < lEnd && slotEnd > lStart);
       if (overlapsLunch) {
-        rows.push({ time: `${fmtTime(t)} – ${fmtTime(slotEnd)}`, isBreak: true, note: 'Break' });
+        rows.push({ time: `${fmtTime(t)} – ${fmtTime(slotEnd)}`, isBreak: true });
         lastSlotScouts = new Set();
         continue;
       }
@@ -1371,16 +1261,12 @@ function saveScoutingForm() {
       });
 
       const chosen = sorted.slice(0, needed);
-      const consecCount = chosen.filter(s => lastSlotScouts.has(s)).length;
       chosen.forEach(s => counts[s]++);
       lastSlotScouts = new Set(chosen);
 
       rows.push({
         time: `${fmtTime(t)} – ${fmtTime(slotEnd)}`,
-        slots: [0, 1, 2, 3, 4, 5].map(idx => chosen[idx] || '—'),
-        note: consecCount > 0
-          ? `<span class="badge badge-warn">${consecCount} Consec</span>`
-          : `<span class="badge badge-ok">OK</span>`
+        slots: [0, 1, 2, 3, 4, 5].map(idx => chosen[idx] || '—')
       });
     }
 
@@ -1412,7 +1298,6 @@ function saveScoutingForm() {
   }
 
   function updateRowBusyStates(tr) {
-    schedDirty = true;
     const selects = Array.from(tr.querySelectorAll('select.sched-cell-select'));
     const chosenInRow = selects.map(s => s.value);
     const rowCounts = {};
@@ -1439,7 +1324,6 @@ function saveScoutingForm() {
     });
   }
 
-  let schedDirty = true;
   let publishedAssignments = [];
   function updateScoutAssignment() {
     const badge = document.getElementById('scout-assignment-badge');
@@ -1507,8 +1391,8 @@ function saveScoutingForm() {
     });
     document.getElementById('published-schedule-container').innerHTML = clone.innerHTML;
     msg.style.color = 'var(--green)';
-    schedDirty = false;
-    msg.textContent = '✓ Schedule published to Scouting Schedule tab!'; if (typeof logAudit === "function") logAudit("Published new Scout Shift Schedule");
+    msg.textContent = '✓ Schedule published to Scouting Schedule tab!';
+    if (typeof logAudit === 'function') logAudit('Published new Scout Shift Schedule');
     apiFetch('/api/schedule', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1605,13 +1489,6 @@ setInterval(() => {
 }, 30000);
 
 
-  function toggleDrafted(i) {
-    picklistTeams[i].drafted = !picklistTeams[i].drafted;
-    renderInsights();
-  }
-
-  
-
   function drawHeatmap(team) {
     const c = document.getElementById('insights-heatmap');
     if (!c) return;
@@ -1701,7 +1578,6 @@ setInterval(() => {
       if (opt) opt.remove();
       sel.value = '';
       if (typeof tbaStatsCache !== 'undefined') delete tbaStatsCache[ev];
-      if (typeof tbaScheduleCache !== 'undefined') delete tbaScheduleCache[ev];
       await onEventChange();
       if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data.'; }
     } catch (err) {
@@ -1748,7 +1624,7 @@ setInterval(() => {
     }
 
     if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
-    if (typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
+    if (!skipSave && typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
     if (typeof refreshPitDisplay === 'function') refreshPitDisplay();
   }
 
@@ -2009,11 +1885,6 @@ setInterval(() => {
         queryStatus = (data && data.authenticated)
           ? `✓ Signed in as ${data.email} (${data.role})`
           : '✗ Not authenticated';
-      } else if (kind === 'd1') {
-        keyStatus = res.status === 503 ? '✗ DB Binding Not Configured' : '✓ DB Binding Connected';
-        queryStatus = res.ok
-          ? `✓ Query succeeded (${Array.isArray(data?.results) ? data.results.length : 0} row(s) for "${ev || 'all'}")`
-          : '✗ ' + ((data && (data.error || data.Error)) || `HTTP ${res.status}`);
       }
 
       if (statusEl) {
@@ -2038,15 +1909,18 @@ setInterval(() => {
   }
 
   async function deleteAllD1Data() {
-    if (!confirm('Permanently delete ALL D1 data for Match Scouting, Pit Scouting, Scouting Schedule, and Team Insights?')) return;
+    if (!confirm('Permanently delete ALL D1 data for Match Scouting, Pit Scouting, and Scouting Schedule?')) return;
     const statusEl = document.getElementById('api-test-status');
     const outEl = document.getElementById('api-test-output');
     try {
       const data = await apiFetch('/api/reset', { method: 'DELETE' });
-      if (typeof matchEntries !== 'undefined') matchEntries.length = 0;
-      if (typeof pitEntries !== 'undefined') pitEntries.length = 0;
-      if (typeof renderScoutingData === 'function') renderScoutingData();
+      matchEntries.length = 0;
+      pitEntries.length = 0;
+      rebuildTeamAutoHistory();
+      renderScoutingData();
+      if (typeof renderPitProgress === 'function') renderPitProgress();
       if (typeof renderInsights === 'function') renderInsights();
+      if (typeof renderLeaderboard === 'function') renderLeaderboard();
       if (statusEl) { statusEl.textContent = '✓ All D1 data deleted.'; statusEl.style.color = 'var(--green)'; }
       if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
     } catch (err) {
@@ -2335,8 +2209,8 @@ setInterval(() => {
   }
   function saveOfflineQueue(q) {
     try { localStorage.setItem('frc806_offline_queue', JSON.stringify(q)); } catch (_) {}
-    pendingQueue = q.length;
-    setQueueBadges(pendingQueue > 0 ? `Offline Queue: ${pendingQueue}` : 'Online', pendingQueue > 0 ? 'badge badge-warn' : 'badge badge-ok');
+    const count = q.length;
+    setQueueBadges(count > 0 ? `Offline Queue: ${count}` : 'Online', count > 0 ? 'badge badge-warn' : 'badge badge-ok');
   }
   function enqueueOfflineItem(url, body) {
     const q = getOfflineQueue();

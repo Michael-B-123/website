@@ -1,8 +1,0 @@
-name = "frc806-platform"
-pages_build_output_dir = "."
-compatibility_date = "2026-01-01"
-
-[[d1_databases]]
-binding = "DB"
-database_name = "robotics-db"
-database_id = "YOUR_D1_DATABASE_ID"

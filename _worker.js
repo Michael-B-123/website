@@ -39,18 +39,17 @@ let schemaInitialized = false;
 async function ensureSchema(db) {
   if (!db || schemaInitialized) return;
   await db.batch([
-    db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')), access_level TEXT DEFAULT 'active')`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS resources (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT, url TEXT, type TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS inventory_items (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, stock INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
+    db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+    db.prepare(`DROP TABLE IF EXISTS resources`),
+    db.prepare(`DROP TABLE IF EXISTS inventory_items`)
   ]);
   try { await db.prepare(`ALTER TABLE scouting_matches ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
   try { await db.prepare(`ALTER TABLE pit_reports ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
-  try { await db.prepare(`ALTER TABLE team_users ADD COLUMN access_level TEXT DEFAULT 'active'`).run(); } catch (_) {}
   schemaInitialized = true;
 }
 
@@ -94,8 +93,8 @@ async function isAdminEmail(email, env) {
   if (parseEmailList(env.ADMIN_EMAILS).includes(email)) return true;
   if (env.DB) {
     try {
-      const row = await env.DB.prepare('SELECT role, access_level FROM team_users WHERE LOWER(email) = ?').bind(email).first();
-      if (row && row.role === 'admin' && (row.access_level || 'active') !== 'revoked') return true;
+      const row = await env.DB.prepare('SELECT role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      if (row && row.role === 'admin') return true;
     } catch (_) {}
   }
   return false;
@@ -106,8 +105,8 @@ async function isLeadOrAdminEmail(email, env) {
   if (parseEmailList(env.LEAD_EMAILS).includes(email)) return true;
   if (env.DB) {
     try {
-      const row = await env.DB.prepare('SELECT role, access_level FROM team_users WHERE LOWER(email) = ?').bind(email).first();
-      if (row && (row.role === 'admin' || row.role === 'scouting_lead') && (row.access_level || 'active') !== 'revoked') return true;
+      const row = await env.DB.prepare('SELECT role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      if (row && (row.role === 'admin' || row.role === 'scouting_lead')) return true;
     } catch (_) {}
   }
   return false;
@@ -122,41 +121,30 @@ async function handleAuth(request, env) {
   const leads = parseEmailList(env.LEAD_EMAILS);
   let role = 'scout';
   let name = email.split('@')[0];
-  let accessLevel = 'active';
 
   if (env.DB) {
     try {
       await ensureSchema(env.DB);
-      const row = await env.DB.prepare('SELECT name, role, access_level FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      const row = await env.DB.prepare('SELECT name, role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
       if (row) {
         if (row.name) name = row.name;
         if (['scout', 'scouting_lead', 'admin'].includes(row.role)) role = row.role;
-        if (row.access_level) accessLevel = row.access_level;
-        if (admins.includes(email) && (row.role !== 'admin' || row.access_level === 'revoked')) {
-          await env.DB.prepare('UPDATE team_users SET role = ?, access_level = ? WHERE LOWER(email) = ?')
-            .bind('admin', 'active', email).run();
+        if (admins.includes(email) && row.role !== 'admin') {
+          await env.DB.prepare('UPDATE team_users SET role = ? WHERE LOWER(email) = ?').bind('admin', email).run();
         }
       } else {
         const initRole = admins.includes(email) ? 'admin' : (leads.includes(email) ? 'scouting_lead' : 'scout');
-        await env.DB.prepare('INSERT OR IGNORE INTO team_users (email, name, role, access_level) VALUES (?, ?, ?, ?)').bind(email, name, initRole, 'active').run();
+        await env.DB.prepare('INSERT OR IGNORE INTO team_users (email, name, role) VALUES (?, ?, ?)').bind(email, name, initRole).run();
       }
     } catch (_) {}
   }
   if (admins.includes(email)) {
     role = 'admin';
-    accessLevel = 'active';
   } else if (leads.includes(email) && role !== 'admin') {
     role = 'scouting_lead';
   }
 
-  if (accessLevel === 'revoked') {
-    return Response.json(
-      { ok: true, authenticated: false, email, name, role: 'guest', error: 'Your access has been disabled by an admin.' },
-      { headers: { 'Cache-Control': 'no-store' } }
-    );
-  }
-
-  return Response.json({ ok: true, authenticated: true, email, name, role, access_level: accessLevel }, { headers: { 'Cache-Control': 'no-store' } });
+  return Response.json({ ok: true, authenticated: true, email, name, role }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 async function proxyJsonApi({ apiKey, missingMsg, url, headers, label, cacheControl }) {
@@ -269,49 +257,6 @@ async function handlePit(request, url, env) {
   return jsonErr('Method not allowed.', 405);
 }
 
-async function handleInventory(request, env) {
-  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-  if (request.method === 'GET') {
-    const { results } = await env.DB.prepare('SELECT id, name, stock FROM inventory_items ORDER BY id ASC').all();
-    return Response.json({ ok: true, results: results || [] });
-  }
-  if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
-  if (request.method === 'POST') {
-    let body;
-    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
-    const name = String(body.name || '').trim();
-    const stock = Number.isFinite(Number(body.stock)) ? Math.max(0, Math.trunc(Number(body.stock))) : 0;
-    if (!name) return jsonErr('Item name is required.', 400);
-    if (body.id && /^\d+$/.test(String(body.id))) {
-      await env.DB.prepare('UPDATE inventory_items SET name = ?, stock = ? WHERE id = ?').bind(name, stock, Number(body.id)).run();
-      return Response.json({ ok: true, id: Number(body.id) });
-    }
-    const info = await env.DB.prepare('INSERT INTO inventory_items (name, stock) VALUES (?, ?)').bind(name, stock).run();
-    return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
-  }
-  return jsonErr('Method not allowed.', 405);
-}
-
-async function handleResources(request, env) {
-  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-  if (request.method === 'GET') {
-    const { results } = await env.DB.prepare('SELECT id, title, url, type FROM resources ORDER BY id DESC').all();
-    return Response.json({ ok: true, results: results || [] });
-  }
-  if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
-  if (request.method === 'POST') {
-    let body;
-    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
-    const title = String(body.title || '').trim();
-    const resUrl = String(body.url || '').trim();
-    const type = String(body.type || 'link').trim();
-    if (!title || !resUrl) return jsonErr('title and url are required.', 400);
-    const info = await env.DB.prepare('INSERT INTO resources (title, url, type) VALUES (?, ?, ?)').bind(title, resUrl, type).run();
-    return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
-  }
-  return jsonErr('Method not allowed.', 405);
-}
-
 async function handleSchedule(request, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
   if (request.method === 'GET') {
@@ -320,8 +265,8 @@ async function handleSchedule(request, env) {
   }
   if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'POST') {
-    let body;
-    try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
     const rows = Array.isArray(body.rows) ? body.rows : [];
     const stmts = [env.DB.prepare('DELETE FROM scout_schedule')];
     for (const r of rows) {
@@ -357,20 +302,19 @@ export default {
         if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
 
         if (request.method === 'GET') {
-          const { results } = await env.DB.prepare('SELECT email, name, role, COALESCE(access_level, \'active\') AS access_level FROM team_users ORDER BY email ASC').all();
+          const { results } = await env.DB.prepare('SELECT email, name, role FROM team_users ORDER BY email ASC').all();
           return Response.json({ ok: true, users: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
-          let body;
-          try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+          const { body, error } = await parseJsonBody(request);
+          if (error) return error;
           const email = String(body.email || '').toLowerCase().trim();
           const name = String(body.name || '').trim() || (email ? email.split('@')[0] : '');
           const role = ['scout', 'scouting_lead', 'admin'].includes(body.role) ? body.role : 'scout';
-          const accessLevel = body.access_level === 'revoked' ? 'revoked' : 'active';
           if (!email || !email.includes('@')) return jsonErr('Valid email is required.', 400);
-          await env.DB.prepare('INSERT OR REPLACE INTO team_users (email, name, role, access_level) VALUES (?, ?, ?, ?)')
-            .bind(email, name, role, accessLevel).run();
-          return Response.json({ ok: true, user: { email, name, role, access_level: accessLevel } });
+          await env.DB.prepare('INSERT OR REPLACE INTO team_users (email, name, role) VALUES (?, ?, ?)')
+            .bind(email, name, role).run();
+          return Response.json({ ok: true, user: { email, name, role } });
         }
         if (request.method === 'DELETE') {
           const target = (url.searchParams.get('email') || '').toLowerCase().trim();
@@ -392,11 +336,12 @@ export default {
           return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
-          let body;
-          try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+          const { body, error } = await parseJsonBody(request);
+          if (error) return error;
           const action = String(body.action || '').trim();
           if (!action) return jsonErr('action is required.', 400);
           const actor = body.is_system ? 'System' : (String(body.actor || '').trim() || caller);
+          await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
           await env.DB.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action).run();
           return Response.json({ ok: true }, { status: 201 });
         }
@@ -431,8 +376,8 @@ export default {
           const email = extractAccessEmail(request);
           if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
           if (!(await isAdminEmail(email, env))) return jsonErr('Admin access required to update settings.', 403);
-          let body;
-          try { body = await request.json(); } catch (_) { return jsonErr('Invalid JSON request body.', 400); }
+          const { body, error } = await parseJsonBody(request);
+          if (error) return error;
           const stmts = [];
           if (body.active_event !== undefined) {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('active_event', String(body.active_event || '').trim()));
@@ -458,8 +403,6 @@ export default {
       if (url.pathname === '/api/nexus') { await ensureSchema(env.DB); return await handleNexus(url, env); }
       if (url.pathname === '/api/scout') { await ensureSchema(env.DB); return await handleScout(request, url, env); }
       if (url.pathname === '/api/pit') { await ensureSchema(env.DB); return await handlePit(request, url, env); }
-      if (url.pathname === '/api/inventory') { await ensureSchema(env.DB); return await handleInventory(request, env); }
-      if (url.pathname === '/api/resources') { await ensureSchema(env.DB); return await handleResources(request, env); }
       if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
       if (url.pathname === '/api/d1-stats' && request.method === 'GET') {
         if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
@@ -467,7 +410,7 @@ export default {
         if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
         await ensureSchema(env.DB);
         if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
-        const tables = ['team_users', 'app_settings', 'scouting_matches', 'pit_reports', 'scout_schedule', 'inventory_items', 'resources', 'audit_log'];
+        const tables = ['team_users', 'app_settings', 'scouting_matches', 'pit_reports', 'scout_schedule', 'audit_log'];
         const counts = {};
         for (const t of tables) {
           const row = await env.DB.prepare(`SELECT COUNT(*) AS count FROM ${t}`).first();
@@ -479,16 +422,8 @@ export default {
         if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
         const email = extractAccessEmail(request);
         if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        const admins = (env.ADMIN_EMAILS || '').toLowerCase().split(',').map(s => s.trim()).filter(Boolean);
-        let isAdmin = admins.includes(email);
-        if (!isAdmin) {
-          try {
-            const row = await env.DB.prepare('SELECT role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
-            if (row && row.role === 'admin') isAdmin = true;
-          } catch (_) {}
-        }
-        if (!isAdmin) return jsonErr('Admin access required to delete all D1 data.', 403);
         await ensureSchema(env.DB);
+        if (!(await isAdminEmail(email, env))) return jsonErr('Admin access required to delete all D1 data.', 403);
         const ev = (url.searchParams.get('event') || '').trim();
         if (ev) {
           await env.DB.batch([
@@ -500,9 +435,7 @@ export default {
         await env.DB.batch([
           env.DB.prepare('DELETE FROM scouting_matches'),
           env.DB.prepare('DELETE FROM pit_reports'),
-          env.DB.prepare('DELETE FROM inventory_items'),
-          env.DB.prepare('DELETE FROM scout_schedule'),
-          env.DB.prepare('DELETE FROM resources')
+          env.DB.prepare('DELETE FROM scout_schedule')
         ]);
         return Response.json({ ok: true, message: 'All D1 scouting data deleted.' });
       }

@@ -1,5 +1,5 @@
-const CACHE = 'frc806-v3';
-const ASSETS = ['/', '/index.html', '/styles.css', '/js/app.js', '/manifest.json'];
+const CACHE = 'frc806-v4';
+const ASSETS = ['/', '/index.html', '/styles.css', '/js/app.js', '/manifest.json', '/assets/frc806_logo.png', '/assets/rebuilt_field.png'];
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));

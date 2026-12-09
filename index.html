@@ -13,7 +13,6 @@
 <header style="flex-direction:column; align-items:stretch; gap:0.6rem;">
   <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
     <div class="brand">
-      
       <span class="brand-badge">FRC 806</span>
       <span>The Brooklyn Blacksmiths</span>
     </div>
@@ -142,8 +141,8 @@
   <section id="view-pitdisplay" class="view">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
       <div>
-        <h2>📺 Live Pit Display (TBA Queue)</h2>
-        <p class="muted">Auto-refreshing pit kiosk for FRC 806 • <span id="pd-sync">TBA Sync: Live</span></p>
+        <h2>📺 Live Pit Display (Nexus Queue)</h2>
+        <p class="muted">Auto-refreshing pit kiosk for FRC 806 • <span id="pd-sync">Nexus Sync: —</span></p>
       </div>
       <button class="btn btn-secondary" onclick="document.getElementById('view-pitdisplay').requestFullscreen?.()">⛶ Fullscreen Kiosk</button>
     </div>
@@ -161,7 +160,6 @@
       <div class="card">
         <span class="muted">OPPONENTS</span>
         <h2 id="pd-opponents" style="font-size:1.5rem; margin-top:0.25rem;">—</h2>
-        
       </div>
     </div>
   </section>
@@ -173,12 +171,10 @@
       <p class="muted">Published shift schedule visible to all logged-in team members.</p>
     </div>
     <div class="card" id="published-schedule-container">
-      <p class="muted">No schedule published yet. An Admin can generate and save one in <code>/admin</code>.</p>
+      <p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>
     </div>
   </section>
 
-  
-  
   <!-- ==================== STRATEGY WHITEBOARD ==================== -->
   <section id="view-whiteboard" class="view">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
@@ -223,26 +219,19 @@
     </div>
   </section>
 
-  <!-- ==================== 4. TEAM INSIGHTS (ROLE-GATED) ==================== -->
+  <!-- ==================== 4. TEAM INSIGHTS ==================== -->
   <section id="view-insights" class="view">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
       <div>
         <h2>🔍 Team Scouting Insights (Pit + Match)</h2>
-        <p class="muted">Restricted to <strong>Admin</strong>, <strong>Scouting Lead</strong>, and <strong>Programmer</strong> ranks.</p>
+        <p class="muted">Combined Match Scouting, Pit Scouting, and official TBA statistics.</p>
       </div>
       <select id="insightsTeamSelect" onchange="renderInsights()" style="width:auto; margin:0;"><option value="">-- No Teams Loaded --</option></select>
     </div>
     <div id="insights-content"></div>
   </section>
 
-  
-
-
-   
-
-
-   
-    <section id="view-admin-theme" class="view"><div class="card">
+  <section id="view-admin-theme" class="view"><div class="card">
       <h3>🎨 Theme &amp; Colors</h3>
       <label class="muted">Accent Color</label>
       <input type="color" id="themeColor" value="#ffffff" onchange="updateTheme(this.value)" style="height:40px; padding:2px; cursor:pointer; max-width:120px; display:block;" />
@@ -333,7 +322,6 @@
       </div>
     </div></section>
 
-   
     <section id="view-admin-audit" class="view"><div class="card">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
         <h3 style="margin:0;">📜 Admin Audit Log</h3>
@@ -342,7 +330,6 @@
       <div id="audit-log-list" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
     </div></section>
 
-   
     <section id="view-admin-scheduler" class="view"><div class="card">
       <h3>📅 Scout Shift Scheduler</h3>
       <div class="grid-2" style="margin-bottom:1rem;">
@@ -395,7 +382,7 @@
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
         <div>
           <h2>👥 User Management</h2>
-          <p class="muted" style="font-size:0.88rem;">Manage team member names, roles, and access levels stored in D1. Signed-in users appear here automatically.</p>
+          <p class="muted" style="font-size:0.88rem;">Manage team member names and roles stored in D1. Signed-in users appear here automatically.</p>
         </div>
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
           <button class="btn btn-sm" onclick="saveAllAdminUsers()">💾 Save All Changes</button>

@@ -88,12 +88,6 @@
       color: var(--muted);
       font-family: var(--mono);
     }
-    .dot {
-      width: 8px; height: 8px; border-radius: 50%;
-      background: var(--green);
-      box-shadow: 0 0 8px var(--green);
-    }
-    .dot.offline { background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
 
     /* Main Container */
     main {
@@ -116,32 +110,6 @@
     }
     .card h2, .card h3 { margin-bottom: 0.75rem; font-weight: 600; }
     .muted { color: var(--muted); font-size: 0.9rem; }
-
-    /* Hero */
-    .hero {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 2.25rem 2rem;
-      margin-bottom: 1.5rem;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 1.5rem;
-    }
-    .hero h1 { font-size: 2rem; line-height: 1.2; margin-bottom: 0.5rem; }
-    .pill {
-      display: inline-block;
-      font-size: 0.75rem;
-      font-family: var(--mono);
-      padding: 0.2rem 0.55rem;
-      border-radius: 999px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: var(--cyan);
-      margin-bottom: 0.6rem;
-    }
 
     /* Buttons & Inputs */
     .btn {
@@ -180,56 +148,13 @@
       border-color: var(--accent);
     }
 
-    /* Turnstile Mock */
-    .turnstile-box {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      padding: 0.65rem 0.9rem;
-      border-radius: 8px;
-      margin-bottom: 0.9rem;
-      font-size: 0.85rem;
-    }
-
     /* Canvas Scouting */
-    .canvas-wrap {
-      position: relative;
-      background: #0d131d;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      overflow: hidden;
-    }
     canvas {
       display: block;
       width: 100%;
       height: auto;
       cursor: crosshair;
       touch-action: none;
-    }
-    .toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 0.5rem;
-      margin-bottom: 0.75rem;
-    }
-    .mode-btn.active {
-      border-color: var(--cyan);
-      color: var(--cyan);
-      background: rgba(6, 182, 212, 0.12);
-    }
-
-    pre.json-box {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 0.75rem;
-      font-family: var(--mono);
-      font-size: 0.78rem;
-      color: var(--cyan);
-      max-height: 150px;
-      overflow-y: auto;
     }
 
     /* Tables */
@@ -247,38 +172,11 @@
       font-family: var(--mono);
     }
     .badge-ok { background: rgba(16,185,129,0.16); color: var(--green); border: 1px solid rgba(16,185,129,0.3); }
-    .badge-low { background: rgba(239,68,68,0.15); color: var(--red); border: 1px solid rgba(239,68,68,0.3); }
     .badge-warn { background: rgba(245,158,11,0.15); color: var(--yellow); border: 1px solid rgba(245,158,11,0.3); }
-
-    /* Picklist */
-    .pick-item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      padding: 0.6rem 0.85rem;
-      border-radius: 8px;
-      margin-bottom: 0.5rem;
-      cursor: grab;
-    }
-
-    /* FAQ Accordion */
-    details {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 0.75rem 1rem;
-      margin-bottom: 0.6rem;
-    }
-    summary { cursor: pointer; font-weight: 600; }
-    details p { margin-top: 0.5rem; color: var(--muted); font-size: 0.9rem; }
-
 
     @media (max-width: 640px) {
       header { padding: 0.65rem 0.9rem; }
       main { padding: 0.9rem; }
-      .hero { flex-direction: column; text-align: center; padding: 1.5rem 1rem; }
       .grid-2, .grid-3 { grid-template-columns: 1fr; }
       table { display: block; overflow-x: auto; white-space: nowrap; }
       .nav-btn { padding: 0.35rem 0.6rem; font-size: 0.82rem; }
