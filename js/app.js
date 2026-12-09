@@ -660,7 +660,7 @@ renderScoutingData();
     { target: 'match', name: 'Problems', subtitle: "broke = couldn't drive", type: 'multi', opts: ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Major part fell off', 'Something fell off', 'Stuttered (kept moving and stopping)', 'Other'], showIf: 'Yes', required: true },
     { target: 'pit', name: 'Drivetrain Type', type: 'single', opts: ['Swerve', 'Tank', 'Mecanum'], required: true },
     { target: 'pit', name: 'Max Climb Level', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], required: true },
-    { target: 'pit', name: 'Scoring Capabilities', type: 'multi', opts: ['Speaker', 'Amp', 'Trap', 'Climb'], required: true },
+    { target: 'pit', name: 'Scoring Capabilities', type: 'multi', opts: ['Shooting', 'Level 1 Climb', 'Level 2 Climb', 'Level 3 Climb', 'None'], required: true },
     { target: 'match', name: 'General Comments', type: 'text', required: false },
     { target: 'pit', name: 'General Comments', type: 'text', required: false }
   ];
@@ -1161,6 +1161,10 @@ function saveScoutingForm() {
     if (!thead || !tbody) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprData = tbaStatsCache[ev]?.oprs || {};
+    if (ev && !tbaStatsCache[ev]?.oprs && !renderLeaderboard._fetching && typeof loadTBAInsightsForTeam === 'function') {
+      renderLeaderboard._fetching = true;
+      loadTBAInsightsForTeam(false).finally(() => { renderLeaderboard._fetching = false; renderLeaderboard(); });
+    }
     const cols = [
       { key: 'num', label: 'Team #' },
       { key: 'name', label: 'Name' },
@@ -2163,10 +2167,12 @@ setInterval(refreshPitDisplay, 30000);
         const name = (parts[1] || '').trim();
         if (i === 0 && email === 'email') continue;
         if (!email || !email.includes('@')) { skipped++; continue; }
+        const existing = adminUsersSnapshot.find(u => u.email.toLowerCase() === email);
+        const role = existing ? existing.role : 'scout';
         await apiFetch('/api/users', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, name, role: 'scout' })
+          body: JSON.stringify({ email, name, role })
         });
         imported++;
       }
