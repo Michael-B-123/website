@@ -582,13 +582,13 @@ renderScoutingData();
 // --- Admin RBAC ---
   
   function applyRolePermissions(role) {
-    const scoutAllowed = new Set(['match', 'pit', 'schedule', 'whiteboard', 'scoutdata', 'insights']);
+    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'schedule', 'whiteboard', 'scoutdata', 'insights']);
     const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder']);
     document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
       const view = m ? m[1] : '';
       if (!isLoggedIn) { btn.style.display = 'none'; return; }
-      if (role === 'admin' || role === 'programmer') btn.style.display = '';
+      if (role === 'admin') btn.style.display = '';
       else if (role === 'scouting_lead') btn.style.display = leadAllowed.has(view) ? '' : 'none';
       else btn.style.display = scoutAllowed.has(view) ? '' : 'none';
     });
@@ -596,25 +596,13 @@ renderScoutingData();
 
   function renderAdmin() {
     const role = document.getElementById('roleSelect').value;
-    document.getElementById('userBadge').textContent = role.replace('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
-    applyRolePermissions(role);
-    const adminUsers = document.getElementById('admin-users');
-    if (adminUsers) {
-      adminUsers.innerHTML = role === 'admin'
-        ? '<span class="badge badge-ok">Admin Permission: Can promote/add team_users in D1</span>'
-        : `<span class="badge badge-warn">Role "${role}": User management restricted to Admin</span>`;
+    const badge = document.getElementById('userBadge');
+    if (badge && isLoggedIn) {
+      badge.textContent = currentUserEmail ? `${currentUserEmail} (${role})` : role;
     }
+    applyRolePermissions(role);
   }
   renderAdmin();
-
-  function addResource() {
-    const t = document.getElementById('new-res-title').value;
-    if (!t) return;
-    resources.unshift({ title: t, type: 'D1 + R2' });
-    renderPublic();
-    document.getElementById('new-res-title').value = '';
-    alert('Published to D1! Check the Public Site tab.');
-  }
 
   // --- 1. Theme & Color ---
   function updateTheme(color, skipSave) {
@@ -2394,4 +2382,39 @@ setInterval(refreshPitDisplay, 30000);
     </div>
     ${coprItems ? `<div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.35rem;">${coprItems}</div>` : ''}
     <div class="muted" style="font-size:0.76rem;">Cached for 5 mins • Last synced: ${syncedAt}</div>`;
+  }
+
+// --- Register Service Worker for Offline App Shell ---
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => {});
+    });
+  }
+
+// --- Export Scouting Data to CSV ---
+  function exportScoutingCSV() {
+    const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
+    const isPit = document.getElementById('data-pit-panel')?.style.display !== 'none';
+    const rows = isPit ? pitEntries : matchEntries;
+    if (!rows.length) {
+      showGlobalError('No ' + (isPit ? 'pit' : 'match') + ' entries to export.');
+      return;
+    }
+    const keys = Array.from(new Set(rows.flatMap(r => Object.keys(r.details || {}).filter(k => k !== '_autoStrokes'))));
+    const headers = isPit ? ['Team', 'Scout', 'Time', ...keys] : ['Match', 'Team', 'Position', 'Scout', 'Time', ...keys];
+    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = [headers.map(escCsv).join(',')];
+    rows.forEach(r => {
+      const base = isPit ? [r.team, r.scout, r.time] : [r.match, r.team, r.pos, r.scout, r.time];
+      const vals = keys.map(k => {
+        const v = r.details ? r.details[k] : '';
+        return Array.isArray(v) ? v.join('; ') : v;
+      });
+      lines.push([...base, ...vals].map(escCsv).join(','));
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `frc806_${ev}_${isPit ? 'pit' : 'match'}.csv`;
+    a.click();
   }

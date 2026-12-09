@@ -210,9 +210,10 @@
         <h2>🗂️ Scouting Data</h2>
         <p class="muted">All submitted Match and Pit scouting entries and who logged them.</p>
       </div>
-      <div style="display:flex; gap:0.5rem;">
+      <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
         <button class="btn btn-sm" id="tab-data-match" onclick="switchDataTab('match')">📱 Match Entries</button>
         <button class="btn btn-secondary btn-sm" id="tab-data-pit" onclick="switchDataTab('pit')">📋 Pit Entries</button>
+        <button class="btn btn-secondary btn-sm" onclick="exportScoutingCSV()">⬇️ Export CSV</button>
         <button class="btn btn-secondary btn-sm" style="border-color:var(--red); color:var(--red);" onclick="openDeleteAllModal()">🗑️ Delete All</button>
       </div>
     </div>
