@@ -269,6 +269,7 @@
         <select id="eventChooser" onchange="onEventChange()" style="width:auto; margin:0; padding:0.4rem 0.6rem;" title="Active TBA Event"><option value="">-- No Event Selected --</option></select>
         <input id="newEventKeyInput" type="text" placeholder="Exact TBA key (e.g. 2026nytr)" style="width:220px; margin:0; padding:0.4rem 0.6rem;">
         <button class="btn btn-sm" onclick="addTBAEvent()">+ Add Event</button>
+        <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteSelectedEvent()">🗑️ Delete Event</button>
       </div>
       <div id="addEventMsg" style="font-size:0.85rem; color:#f87171; margin-top:0.5rem;"></div>
       <div id="event-teams-readonly" style="margin-top:1rem;">

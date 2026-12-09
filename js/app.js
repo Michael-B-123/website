@@ -1487,6 +1487,28 @@ setInterval(refreshPitDisplay, 30000);
       msg.textContent = '⚠️ TBA inaccessible (no API key configured or invalid event "' + key + '").';
     }
   }
+  async function deleteSelectedEvent() {
+    const sel = document.getElementById('eventChooser');
+    const msg = document.getElementById('addEventMsg');
+    const ev = (sel?.value || '').trim();
+    if (!ev) {
+      if (msg) { msg.style.color = '#f87171'; msg.textContent = '⚠️ Select an event first to delete.'; }
+      return;
+    }
+    if (!confirm('Permanently delete event "' + ev + '" and ALL of its Match Scouting and Pit Scouting data from D1?')) return;
+    try {
+      await apiFetch('/api/reset?event=' + encodeURIComponent(ev), { method: 'DELETE' });
+      const opt = [...sel.options].find(o => o.value === ev);
+      if (opt) opt.remove();
+      sel.value = '';
+      if (typeof tbaStatsCache !== 'undefined') delete tbaStatsCache[ev];
+      if (typeof tbaScheduleCache !== 'undefined') delete tbaScheduleCache[ev];
+      await onEventChange();
+      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data.'; }
+    } catch (err) {
+      if (msg) { msg.style.color = '#f87171'; msg.textContent = '⚠️ ' + err.message; }
+    }
+  }
   async function onEventChange(skipSave) {
     const sel = document.getElementById('eventChooser');
     const ev = (sel?.value || '').trim();

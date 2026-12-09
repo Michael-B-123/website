@@ -527,6 +527,14 @@ export default {
         }
         if (!isAdmin) return jsonErr('Admin access required to delete all D1 data.', 403);
         await ensureSchema(env.DB);
+        const ev = (url.searchParams.get('event') || '').trim();
+        if (ev) {
+          await env.DB.batch([
+            env.DB.prepare('DELETE FROM scouting_matches WHERE event_key = ?').bind(ev),
+            env.DB.prepare('DELETE FROM pit_reports WHERE event_key = ?').bind(ev)
+          ]);
+          return jsonOk({ ok: true, deletedEvent: ev });
+        }
         await env.DB.batch([
           env.DB.prepare('DELETE FROM scouting_matches'),
           env.DB.prepare('DELETE FROM pit_reports'),
