@@ -1993,7 +1993,7 @@ setInterval(refreshPitDisplay, 30000);
   }
 
   async function deleteAllD1Data() {
-    if (!confirm('Permanently delete ALL D1 scouting matches, pit reports, inventory, schedule, and resources?')) return;
+    if (!confirm('Permanently delete ALL D1 data for Match Scouting, Pit Scouting, Scouting Schedule, and Team Insights?')) return;
     const statusEl = document.getElementById('api-test-status');
     const outEl = document.getElementById('api-test-output');
     try {
