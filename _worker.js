@@ -416,6 +416,11 @@ export default {
           await env.DB.prepare('DELETE FROM team_users WHERE LOWER(email) = ?').bind(target).run();
           return Response.json({ ok: true });
         }
+        if (request.method === 'DELETE') {
+          if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+          await env.DB.prepare('DELETE FROM audit_log').run();
+          return Response.json({ ok: true });
+        }
         return jsonErr('Method not allowed.', 405);
       }
       if (url.pathname === '/api/audit') {

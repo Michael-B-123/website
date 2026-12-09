@@ -1060,6 +1060,14 @@ async function loadAuditLog() {
     }
   } catch (_) {}
 }
+async function clearAuditLog() {
+  if (!confirm('Permanently delete all Admin Audit Log entries from D1?')) return;
+  try {
+    await apiFetch('/api/audit', { method: 'DELETE' });
+    auditLog.length = 0;
+    renderAuditLog();
+  } catch (_) {}
+}
 
 // --- Dark/Light Mode Persistence ---
 (function restoreTheme() {

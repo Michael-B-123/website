@@ -321,7 +321,10 @@
 
    
     <section id="view-admin-audit" class="view"><div class="card">
-      <h3>📜 Admin Audit Log</h3>
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+        <h3 style="margin:0;">📜 Admin Audit Log</h3>
+        <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="clearAuditLog()">🗑️ Delete All Logs</button>
+      </div>
       <div id="audit-log-list" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
     </div></section>
 
