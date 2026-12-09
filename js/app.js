@@ -382,6 +382,10 @@
       if (!validateScoutingForm('custom-pit-metrics', 'pit-msg')) return;
       const team = document.getElementById('pitTeamSelect').value;
       if (!team) { showFormMsg('pit-msg', '⚠️ Please select a Team before submitting.', true); return; }
+      if (pitEntries.some(e => String(e.team) === String(team))) {
+        showFormMsg('pit-msg', `⚠️ Duplicate blocked: Team ${team} already has a pit report!`, true);
+        return;
+      }
       const details = collectFormDetails('custom-pit-metrics');
       const payload = { event_key: activeEvent, team_num: team, data_json: JSON.stringify(details) };
       let savedId = null;
