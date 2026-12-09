@@ -75,6 +75,19 @@ async function deleteOwnedRow(table, url, email, env, label) {
   return Response.json({ ok: true });
 }
 
+async function recordAudit(env, email, action, isSystem = false) {
+  if (!env.DB || !action) return;
+  try {
+    let actor = 'System';
+    if (!isSystem && email) {
+      actor = email.split('@')[0];
+      const row = await env.DB.prepare('SELECT name FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      if (row && row.name) actor = row.name;
+    }
+    await env.DB.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action).run();
+  } catch (_) {}
+}
+
 async function isAdminEmail(email, env) {
   if (!email) return false;
   if (parseEmailList(env.ADMIN_EMAILS).includes(email)) return true;
@@ -155,13 +168,15 @@ async function proxyJsonApi({ apiKey, missingMsg, url, headers, label, cacheCont
   return Response.json(parsed, { status: 200, headers: { 'Cache-Control': cacheControl } });
 }
 
-async function handleTba(url, env) {
+async function handleTba(request, url, env) {
   const event = (url.searchParams.get('event') || '').trim();
   const endpoint = (url.searchParams.get('endpoint') || '').trim().replace(/^\/+/, '');
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
   if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid TBA event key format.', 400);
   if (endpoint && !/^[a-zA-Z0-9_/-]+$/.test(endpoint)) return jsonErr('Invalid TBA endpoint parameter.', 400);
   const path = endpoint ? `/event/${encodeURIComponent(event)}/${endpoint}` : `/event/${encodeURIComponent(event)}`;
+  const email = extractAccessEmail(request);
+  await recordAudit(env, email, `TBA fetch: ${event}${endpoint ? '/' + endpoint : ''}`, !email);
   return proxyJsonApi({
     apiKey: env.TBA_API_KEY,
     missingMsg: 'TBA_API_KEY environment variable is not configured in Cloudflare Pages.',
@@ -176,6 +191,7 @@ async function handleNexus(url, env) {
   const event = (url.searchParams.get('event') || '').trim();
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
   if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid Nexus event key format.', 400);
+  await recordAudit(env, '', `Nexus live update: ${event}`, true);
   return proxyJsonApi({
     apiKey: env.NEXUS_API_KEY,
     missingMsg: 'NEXUS_API_KEY environment variable is not configured in Cloudflare Pages.',
@@ -466,8 +482,8 @@ export default {
         }
         return jsonErr('Method not allowed.', 405);
       }
-      if (url.pathname === '/api/tba') return await handleTba(url, env);
-      if (url.pathname === '/api/nexus') return await handleNexus(url, env);
+      if (url.pathname === '/api/tba') { await ensureSchema(env.DB); return await handleTba(request, url, env); }
+      if (url.pathname === '/api/nexus') { await ensureSchema(env.DB); return await handleNexus(url, env); }
       if (url.pathname === '/api/scout') { await ensureSchema(env.DB); return await handleScout(request, url, env); }
       if (url.pathname === '/api/pit') { await ensureSchema(env.DB); return await handlePit(request, url, env); }
       if (url.pathname === '/api/inventory') { await ensureSchema(env.DB); return await handleInventory(request, env); }

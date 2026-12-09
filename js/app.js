@@ -71,6 +71,7 @@
     if (id === 'admin-users' && typeof loadAdminUsers === 'function') loadAdminUsers();
     if (id === 'admin-scheduler' && typeof prefillSchedulerScouts === 'function') prefillSchedulerScouts();
     if (id === 'admin-audit' && typeof loadAuditLog === 'function') loadAuditLog();
+    if (id === 'pitdisplay' && typeof refreshPitDisplay === 'function') refreshPitDisplay();
   }
 
   function applyAuthenticatedSession(user) {
