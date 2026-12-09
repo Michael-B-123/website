@@ -225,6 +225,16 @@ async function handleScout(request, url, env) {
       .bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
     return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
   }
+  if (request.method === 'PUT') {
+    if (!(await isLeadOrAdminEmail(email, env))) return jsonErr('Scouting Lead or Admin access required to edit entries.', 403);
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
+    const id = body.id;
+    if (!id || !/^\d+$/.test(String(id))) return jsonErr('Valid numeric id is required.', 400);
+    const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || {});
+    await env.DB.prepare('UPDATE scouting_matches SET data_json = ? WHERE id = ?').bind(dataJson, Number(id)).run();
+    return Response.json({ ok: true });
+  }
   if (request.method === 'DELETE') return deleteOwnedRow('scouting_matches', url, email, env, 'scouting');
   return jsonErr('Method not allowed.', 405);
 }
@@ -248,10 +258,22 @@ async function handlePit(request, url, env) {
     const teamNum = String(body.team_num || body.team || '').trim();
     if (!eventKey) return jsonErr('event_key is required.', 400);
     if (!teamNum) return jsonErr('team_num is required.', 400);
+    const dup = await env.DB.prepare('SELECT id FROM pit_reports WHERE event_key = ? AND team_num = ?').bind(eventKey, teamNum).first();
+    if (dup) return jsonErr(`Duplicate blocked: Team ${teamNum} already has a pit report for ${eventKey}.`, 409);
     const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || body);
     const info = await env.DB.prepare('INSERT INTO pit_reports (event_key, team_num, scout_email, data_json) VALUES (?, ?, ?, ?)')
       .bind(eventKey, teamNum, email, dataJson).run();
     return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
+  }
+  if (request.method === 'PUT') {
+    if (!(await isLeadOrAdminEmail(email, env))) return jsonErr('Scouting Lead or Admin access required to edit entries.', 403);
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
+    const id = body.id;
+    if (!id || !/^\d+$/.test(String(id))) return jsonErr('Valid numeric id is required.', 400);
+    const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || {});
+    await env.DB.prepare('UPDATE pit_reports SET data_json = ? WHERE id = ?').bind(dataJson, Number(id)).run();
+    return Response.json({ ok: true });
   }
   if (request.method === 'DELETE') return deleteOwnedRow('pit_reports', url, email, env, 'pit');
   return jsonErr('Method not allowed.', 405);

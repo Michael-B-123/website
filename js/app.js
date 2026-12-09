@@ -100,6 +100,12 @@
     });
     return best >= 0 ? { rank: best, label: labels[best] } : { rank: -1, label: '—' };
   }
+  function getTeamReliability(teamNum) {
+    const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
+    if (!rows.length) return null;
+    const ok = rows.filter(m => normalizeDetails(m.details)['Had problems?'] !== 'Yes').length;
+    return (ok / rows.length) * 100;
+  }
   window.addEventListener('error', (event) => {
     if (event && event.message) showGlobalError(event.message);
   });
@@ -150,7 +156,11 @@
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
     target.classList.add('active');
-    if (btn) btn.classList.add('active');
+    const navBtn = btn || Array.from(document.querySelectorAll('#mainNav .nav-btn')).find(b => (b.getAttribute('onclick') || '').includes(`'${id}'`));
+    if (navBtn) navBtn.classList.add('active');
+    if (isLoggedIn && id !== 'login' && location.hash !== '#' + id) {
+      try { history.replaceState(null, '', '#' + id); } catch (_) { location.hash = id; }
+    }
     if (id === 'whiteboard' && typeof renderWhiteboard === 'function') renderWhiteboard();
     if (id === 'admin-users' && typeof loadAdminUsers === 'function') loadAdminUsers();
     if (id === 'admin-scheduler' && typeof prefillSchedulerScouts === 'function') prefillSchedulerScouts();
@@ -160,6 +170,11 @@
     if (id === 'insights' && typeof renderInsights === 'function') renderInsights();
     if (id === 'scoutdata' && typeof renderScoutingData === 'function') renderScoutingData();
   }
+  window.addEventListener('hashchange', () => {
+    if (!isLoggedIn) return;
+    const h = (location.hash || '').replace(/^#/, '');
+    if (h && document.getElementById('view-' + h)) switchView(h);
+  });
 
   function applyAuthenticatedSession(user) {
     isLoggedIn = true;
@@ -195,8 +210,9 @@
     if (typeof restoreActiveEvent === 'function') restoreActiveEvent();
     if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
 
-    const firstNav = document.querySelector('#mainNav .nav-btn');
-    switchView('match', firstNav);
+    const hashView = (location.hash || '').replace(/^#/, '');
+    const initialView = (hashView && document.getElementById('view-' + hashView)) ? hashView : 'match';
+    switchView(initialView);
   }
 
   async function checkCloudflareAccess(isManualRetry) {
@@ -371,6 +387,15 @@
     if (typeof renderInsights === 'function') renderInsights();
     if (typeof renderLeaderboard === 'function') renderLeaderboard();
     clearCanvas();
+    const mMatch = matchVal.match(/^([A-Z]+)(\d+)$/);
+    if (mMatch) {
+      const nextMatch = mMatch[1] + (parseInt(mMatch[2], 10) + 1);
+      const mInput = document.getElementById('matchNumSelect');
+      if (mInput) mInput.value = nextMatch;
+      const nextTeam = tbaMatchLookup[nextMatch]?.[posVal];
+      const tSel = document.getElementById('matchTeamSelect');
+      if (tSel && nextTeam) tSel.value = nextTeam;
+    }
     } catch (err) { showFormMsg('match-msg', '⚠️ Error: ' + err.message, true); }
   }
 
@@ -509,17 +534,65 @@ async function confirmDeleteAll() {
   if (typeof renderInsights === 'function') renderInsights();
   if (typeof renderLeaderboard === 'function') renderLeaderboard();
 }
+function editScoutingEntry(kind, idx) {
+  const list = kind === 'pit' ? pitEntries : matchEntries;
+  const entry = list[idx];
+  const row = document.getElementById((kind === 'pit' ? 'p-det-' : 'm-det-') + idx);
+  if (!entry || !row) return;
+  row.style.display = 'table-row';
+  const d = normalizeDetails(entry.details);
+  const fields = Object.entries(d).filter(([k]) => k !== '_autoStrokes');
+  const colSpan = kind === 'pit' ? 4 : 6;
+  row.innerHTML = `<td colspan="${colSpan}" style="padding:0.75rem;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.5rem; margin-bottom:0.6rem;">
+      ${fields.map(([k, v], fi) => `<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" id="edit-${kind}-${idx}-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
+    </div>
+    <div style="display:flex; gap:0.4rem;">
+      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx})">💾 Save</button>
+      <button class="btn btn-secondary btn-sm" onclick="renderScoutingData()">Cancel</button>
+    </div>
+  </td>`;
+}
+async function saveEditedEntry(kind, idx) {
+  const list = kind === 'pit' ? pitEntries : matchEntries;
+  const entry = list[idx];
+  const row = document.getElementById((kind === 'pit' ? 'p-det-' : 'm-det-') + idx);
+  if (!entry || !row) return;
+  const updated = { ...normalizeDetails(entry.details) };
+  row.querySelectorAll('input[data-edit-key]').forEach(inp => {
+    const k = inp.dataset.editKey;
+    const raw = inp.value.trim();
+    if (Array.isArray(updated[k])) updated[k] = raw ? raw.split(',').map(s => s.trim()).filter(Boolean) : [];
+    else if (typeof updated[k] === 'number' && raw !== '' && !isNaN(Number(raw))) updated[k] = Number(raw);
+    else updated[k] = raw;
+  });
+  try {
+    if (entry.id) {
+      await apiFetch(kind === 'pit' ? '/api/pit' : '/api/scout', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: entry.id, data_json: JSON.stringify(updated) })
+      });
+    }
+    entry.details = updated;
+    renderScoutingData();
+    if (typeof renderInsights === 'function') renderInsights();
+    if (typeof renderLeaderboard === 'function') renderLeaderboard();
+  } catch (_) {}
+}
 function renderScoutingData() {
   const mt = document.getElementById('data-match-tbody');
   const pt = document.getElementById('data-pit-tbody');
   const banner = document.getElementById('data-flags-banner');
+  const canEdit = currentUserRole === 'admin' || currentUserRole === 'scouting_lead';
   let outCount = 0;
   if (mt) mt.innerHTML = matchEntries.map((e, i) => {
     const d = normalizeDetails(e.details);
     const isOutlier = (Number(d['Balls in auton']) || 0) > 100 || (Number(d['Balls in teleop']) || 0) > 100;
     if (isOutlier) outCount++;
     const badges = isOutlier ? '<span class="badge badge-warn" style="margin-right:0.25rem;">Outlier</span>' : '';
-    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${badges}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button></td></tr>` +
+    const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">✏️</button>` : '';
+    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${badges}${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button></td></tr>` +
            `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No match entries yet.</td></tr>';
   if (banner) {
@@ -530,10 +603,11 @@ function renderScoutingData() {
       banner.style.display = 'none';
     }
   }
-  if (pt) pt.innerHTML = pitEntries.map((e, i) =>
-    `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong></td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()"><button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button></td></tr>` +
-    `<tr id="p-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="4" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`
-  ).join('') || '<tr><td colspan="4" class="muted">No pit entries yet.</td></tr>';
+  if (pt) pt.innerHTML = pitEntries.map((e, i) => {
+    const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('pit', ${i})">✏️</button>` : '';
+    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong></td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button></td></tr>` +
+    `<tr id="p-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="4" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
+  }).join('') || '<tr><td colspan="4" class="muted">No pit entries yet.</td></tr>';
 }
 function switchDataTab(tab) {
   document.getElementById('data-match-panel').style.display = tab === 'match' ? 'block' : 'none';
@@ -965,7 +1039,7 @@ const auditLog = [];
 function renderAuditLog() {
   const el = document.getElementById('audit-log-list');
   if (!el) return;
-  el.innerHTML = auditLog.map(a => '<div style="background:var(--surface-2); padding:0.4rem 0.65rem; border-radius:6px; font-size:0.85rem;"><strong>' + a.time + '</strong> — <code>' + a.user + '</code>: ' + a.action + '</div>').join('') || '<span class="muted">No actions logged yet.</span>';
+  el.innerHTML = auditLog.map(a => '<div style="background:var(--surface-2); padding:0.4rem 0.65rem; border-radius:6px; font-size:0.85rem;"><strong>' + escHtml(a.time) + '</strong> — <code>' + escHtml(a.user) + '</code>: ' + escHtml(a.action) + '</div>').join('') || '<span class="muted">No actions logged yet.</span>';
 }
 function logAudit(action, isSystem) {
   const actor = (isSystem || !currentUserName) ? 'System' : currentUserName;
@@ -1110,6 +1184,20 @@ function saveScoutingForm() {
       </div>
       <button class="btn btn-sm" onclick="runAllianceSim()">Simulate Match</button>
       <div id="sim-result" class="muted" style="margin-top:0.75rem;"></div>
+    </div>
+    <div class="card" style="margin-top:1.25rem;">
+      <h3>📋 Match-by-Match Breakdown — Team ${escHtml(team || '—')}</h3>
+      ${(() => {
+        const tm = matchEntries.filter(e => String(e.team) === String(team));
+        if (!tm.length) return '<p class="muted" style="font-size:0.88rem;">No match scouting entries yet for Team ' + escHtml(team || '—') + '.</p>';
+        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Problems</th><th>Scout</th></tr></thead><tbody>' +
+          tm.map(m => {
+            const d = normalizeDetails(m.details);
+            const climb = [d['Auto Climb'] === 'Level 1' ? 'A:L1' : '', d['Endgame Climb'] && d['Endgame Climb'] !== 'None' ? 'E:' + d['Endgame Climb'] : ''].filter(Boolean).join(', ') || 'None';
+            const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
+            return `<tr><td><strong>${escHtml(m.match)}</strong></td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td></tr>`;
+          }).join('') + '</tbody></table></div>';
+      })()}
     </div>`;
     drawHeatmap(team);
     if (typeof loadTBAInsightsForTeam === 'function') loadTBAInsightsForTeam(false);
@@ -1127,6 +1215,12 @@ function saveScoutingForm() {
     }
     renderLeaderboard();
   }
+  function openTeamInInsights(teamNum) {
+    const sel = document.getElementById('insightsTeamSelect');
+    if (sel) sel.value = String(teamNum);
+    const btn = Array.from(document.querySelectorAll('#mainNav .nav-btn')).find(b => (b.getAttribute('onclick') || '').includes("'insights'"));
+    switchView('insights', btn);
+  }
   function renderLeaderboard() {
     const thead = document.getElementById('leaderboard-thead');
     const tbody = document.getElementById('leaderboard-tbody');
@@ -1143,6 +1237,7 @@ function saveScoutingForm() {
       { key: 'name', label: 'Name' },
       { key: 'scoutAvg', label: 'Scout Avg' },
       { key: 'maxClimb', label: 'Max Climb' },
+      { key: 'reliability', label: 'Reliability' },
       { key: 'matches', label: 'Matches' },
       { key: 'pitCount', label: 'Pit Reports' },
       { key: 'tbaOpr', label: 'TBA OPR' },
@@ -1165,6 +1260,7 @@ function saveScoutingForm() {
     const rows = teams.map(t => {
       const sc = getTeamScoutAvg(t.num);
       const mc = getTeamMaxClimb(t.num);
+      const rel = getTeamReliability(t.num);
       const pitCount = pitEntries.filter(p => String(p.team) === String(t.num)).length;
       const tk = 'frc' + t.num;
       return {
@@ -1173,6 +1269,7 @@ function saveScoutingForm() {
         scoutAvg: sc.avg,
         maxClimb: mc.rank >= 0 ? mc.rank : null,
         maxClimbLabel: mc.label,
+        reliability: rel,
         matches: sc.count,
         pitCount,
         tbaOpr: typeof oprData.oprs?.[tk] === 'number' ? oprData.oprs[tk] : null,
@@ -1195,15 +1292,16 @@ function saveScoutingForm() {
     });
 
     if (statusEl) {
-      statusEl.textContent = rows.length + ' team(s)' + (ev ? ' · Event: ' + ev : '') + (oprData.oprs ? '' : ' · (Load TBA stats in Team Insights for OPR/DPR/CCWM)');
+      statusEl.textContent = rows.length + ' team(s)' + (ev ? ' · Event: ' + ev : '') + ' · Click any row to open Team Insights';
     }
     const fmt = v => v === null ? '<span class="muted">—</span>' : v.toFixed(1);
     tbody.innerHTML = rows.map(r =>
-      '<tr style="border-bottom:1px solid var(--border);">' +
+      '<tr style="border-bottom:1px solid var(--border); cursor:pointer;" onclick="openTeamInInsights(' + r.num + ')">' +
       '<td style="padding:0.45rem 0.6rem; font-weight:600;">' + r.num + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + r.name + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + escHtml(r.name) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.scoutAvg) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + (r.maxClimb === null ? '<span class="muted">—</span>' : r.maxClimbLabel) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + (r.maxClimb === null ? '<span class="muted">—</span>' : escHtml(r.maxClimbLabel)) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + (r.reliability === null ? '<span class="muted">—</span>' : Math.round(r.reliability) + '%') + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + r.matches + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + r.pitCount + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaOpr) + '</td>' +
@@ -1464,12 +1562,35 @@ async function refreshPitDisplay() {
       if (aEl) aEl.textContent = (isRed ? 'RED ' : 'BLUE ') + (pos || '');
       if (pEl) pEl.textContent = 'Partners: ' + allianceTeams.filter(t => t !== '806').join(', ');
       if (oEl) oEl.textContent = oppTeams.join(' • ');
+      const briefEl = document.getElementById('pd-alliance-brief');
+      if (briefEl) {
+        const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+        const renderTeamBrief = t => {
+          const sc = getTeamScoutAvg(t);
+          const mc = getTeamMaxClimb(t);
+          const rel = getTeamReliability(t);
+          const opr = typeof oprMap['frc' + t] === 'number' ? oprMap['frc' + t].toFixed(1) : '—';
+          return `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.84rem; cursor:pointer;" onclick="openTeamInInsights('${escHtml(t)}')">
+            <strong>Team ${escHtml(t)}${t === '806' ? ' (Us)' : ''}</strong><br/>
+            <span class="muted">Scout Avg:</span> <strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong> ·
+            <span class="muted">Climb:</span> <strong>${escHtml(mc.label)}</strong> ·
+            <span class="muted">Rel:</span> <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> ·
+            <span class="muted">OPR:</span> <strong>${opr}</strong>
+          </div>`;
+        };
+        briefEl.innerHTML = `<div class="grid-2">
+          <div><div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">OUR ALLIANCE (${isRed ? 'RED' : 'BLUE'})</div><div style="display:flex; flex-direction:column; gap:0.4rem;">${allianceTeams.map(renderTeamBrief).join('')}</div></div>
+          <div><div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">OPPONENTS (${isRed ? 'BLUE' : 'RED'})</div><div style="display:flex; flex-direction:column; gap:0.4rem;">${oppTeams.map(renderTeamBrief).join('')}</div></div>
+        </div>`;
+      }
     } else {
       if (mEl) mEl.textContent = '—';
       if (qEl) qEl.textContent = 'No upcoming Team 806 match in Nexus';
       if (aEl) aEl.textContent = '—';
       if (pEl) pEl.textContent = 'Partners: —';
       if (oEl) oEl.textContent = '—';
+      const briefEl = document.getElementById('pd-alliance-brief');
+      if (briefEl) briefEl.textContent = 'No upcoming Team 806 match in Nexus.';
     }
     if (sEl) sEl.textContent = 'Nexus Sync (' + ev + '): ' + new Date().toLocaleTimeString();
   } catch (_) {
@@ -1741,7 +1862,7 @@ setInterval(() => {
     if (txt) txt.textContent = doneCount + ' / ' + total + ' teams (' + pct + '%)';
     if (bar) bar.style.width = pct + '%';
     if (list) list.innerHTML = teams.map(t =>
-      '<span class="badge ' + (doneSet.has(t.num) ? 'badge-ok' : 'badge-warn') + '">' + (doneSet.has(t.num) ? '✓ ' : '○ ') + 'Team ' + t.num + '</span>'
+      '<span class="badge ' + (doneSet.has(t.num) ? 'badge-ok' : 'badge-warn') + '" style="cursor:pointer;" title="Click to select Team ' + escHtml(t.num) + '" onclick="const s=document.getElementById(\'pitTeamSelect\'); if(s){s.value=\'' + escHtml(t.num) + '\';}">' + (doneSet.has(t.num) ? '✓ ' : '○ ') + 'Team ' + escHtml(t.num) + '</span>'
     ).join('');
   }
   renderPitProgress();
@@ -2039,7 +2160,7 @@ setInterval(() => {
       }
       listEl.innerHTML = users.map((u, idx) => `
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; background:var(--surface-2); padding:0.55rem 0.75rem; border-radius:8px; border:1px solid var(--border);">
-          <strong style="min-width:200px; font-size:0.85rem;">${u.email}</strong>
+          <strong style="min-width:200px; font-size:0.85rem;">${escHtml(u.email)}</strong>
           <input type="text" id="usr-name-${idx}" value="${(u.name || '').replace(/"/g, '&quot;')}" style="width:150px; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;" />
           <select id="usr-role-${idx}" style="width:auto; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;">
             <option value="scout" ${u.role === 'scout' ? 'selected' : ''}>Scout</option>
@@ -2120,7 +2241,7 @@ setInterval(() => {
       const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
       let imported = 0, skipped = 0;
       for (let i = 0; i < lines.length; i++) {
-        const parts = lines[i].split(',').map(s => s.trim().replace(/^["']|["']$/g, ''));
+        const parts = (lines[i].match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, idx) => idx % 2 === 0).map(s => s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
         const email = (parts[0] || '').toLowerCase();
         const name = (parts[1] || '').trim();
         if (i === 0 && email === 'email') continue;
