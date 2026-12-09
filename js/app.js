@@ -1455,20 +1455,20 @@ setInterval(refreshPitDisplay, 30000);
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const data = await res.json();
       if (!data || data.Error) throw new Error(data?.Error || 'Invalid event');
-      try {
-        const tRes = await fetch('/api/tba?event=' + encodeURIComponent(key) + '&endpoint=teams/simple');
-        if (tRes.ok) {
-          const tList = await tRes.json();
-          if (Array.isArray(tList) && tList.length) {
-            teams.length = 0;
-            tList.sort((a, b) => a.team_number - b.team_number).forEach(t => {
-              teams.push({ num: String(t.team_number), name: t.nickname || t.name || ('Team ' + t.team_number) });
-            });
-            if (typeof renderTeams === 'function') renderTeams();
-            if (typeof renderInsights === 'function') renderInsights();
-          }
-        }
-      } catch (_) {}
+      const tRes = await fetch('/api/tba?event=' + encodeURIComponent(key) + '&endpoint=teams/simple');
+      if (!tRes.ok) throw new Error('Could not load event team list (HTTP ' + tRes.status + ')');
+      const tList = await tRes.json();
+      if (!Array.isArray(tList) || !tList.some(t => Number(t.team_number) === 806)) {
+        msg.style.color = '#f87171';
+        msg.textContent = '⚠️ Event "' + key + '" does not include Team 806.';
+        return;
+      }
+      teams.length = 0;
+      tList.sort((a, b) => a.team_number - b.team_number).forEach(t => {
+        teams.push({ num: String(t.team_number), name: t.nickname || t.name || ('Team ' + t.team_number) });
+      });
+      if (typeof renderTeams === 'function') renderTeams();
+      if (typeof renderInsights === 'function') renderInsights();
       const sel = document.getElementById('eventChooser');
       if (![...sel.options].some(o => o.value === key)) {
         const opt = document.createElement('option');
