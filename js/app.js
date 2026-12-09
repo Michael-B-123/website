@@ -2357,8 +2357,15 @@ setInterval(refreshPitDisplay, 30000);
     const team = (document.getElementById('insightsTeamSelect')?.value || '').trim();
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (!box) return;
-    if (!ev || !team) {
-      box.textContent = 'Select an active event and team to view TBA official stats.';
+    if (!ev) {
+      const msg = 'No active event configured. Select an event in Event Manager first.';
+      box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">⚠️ ${msg}</span>` : msg;
+      if (forceRefresh) showGlobalError(msg);
+      return;
+    }
+    if (!team) {
+      const msg = 'Select a team to view TBA official stats.';
+      box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">⚠️ ${msg}</span>` : msg;
       return;
     }
 
