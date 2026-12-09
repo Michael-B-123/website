@@ -1998,6 +1998,36 @@ setInterval(refreshPitDisplay, 30000);
     }
   }
 
+  async function importUsersCSV(inputEl) {
+    const file = inputEl?.files?.[0];
+    const msgEl = document.getElementById('admin-users-msg');
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      let imported = 0, skipped = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const parts = lines[i].split(',').map(s => s.trim().replace(/^["']|["']$/g, ''));
+        const email = (parts[0] || '').toLowerCase();
+        const name = (parts[1] || '').trim();
+        if (i === 0 && email === 'email') continue;
+        if (!email || !email.includes('@')) { skipped++; continue; }
+        await apiFetch('/api/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, name, role: 'scout' })
+        });
+        imported++;
+      }
+      if (msgEl) msgEl.textContent = '✓ Imported ' + imported + ' user(s)' + (skipped ? ' (' + skipped + ' skipped)' : '') + '.';
+      loadAdminUsers();
+    } catch (err) {
+      if (msgEl) msgEl.textContent = '⚠️ CSV import failed: ' + err.message;
+    } finally {
+      inputEl.value = '';
+    }
+  }
+
   async function deleteAdminUser(email) {
     if (!confirm('Remove ' + email + ' from D1 team_users?')) return;
     const msgEl = document.getElementById('admin-users-msg');

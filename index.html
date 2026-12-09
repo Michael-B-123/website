@@ -385,7 +385,11 @@
           <h2>👥 User Management</h2>
           <p class="muted" style="font-size:0.88rem;">Manage team member names, roles, and access levels stored in D1. Signed-in users appear here automatically.</p>
         </div>
-        <button class="btn btn-secondary btn-sm" onclick="loadAdminUsers()">↻ Refresh</button>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <input type="file" id="import-users-csv" accept=".csv,text/csv" onchange="importUsersCSV(this)" style="display:none;" />
+          <button class="btn btn-secondary btn-sm" onclick="document.getElementById('import-users-csv').click()">📥 Import CSV</button>
+          <button class="btn btn-secondary btn-sm" onclick="loadAdminUsers()">↻ Refresh</button>
+        </div>
       </div>
       <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem;">
         <input type="email" id="new-user-email" placeholder="Email (e.g. scout@school.edu)" style="width:220px; margin:0;" />
