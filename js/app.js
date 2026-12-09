@@ -1598,7 +1598,11 @@ async function refreshPitDisplay() {
   }
 }
 
-setInterval(refreshPitDisplay, 30000);
+setInterval(() => {
+  if (!document.hidden && document.getElementById('view-pitdisplay')?.classList.contains('active')) {
+    refreshPitDisplay();
+  }
+}, 30000);
 
 
   function toggleDrafted(i) {
