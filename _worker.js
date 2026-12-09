@@ -474,6 +474,20 @@ export default {
       if (url.pathname === '/api/resources') { await ensureSchema(env.DB); return await handleResources(request, env); }
       if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
       if (url.pathname === '/api/media') return await handleMedia(request, url, env);
+      if (url.pathname === '/api/d1-stats' && request.method === 'GET') {
+        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+        const caller = extractAccessEmail(request);
+        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        await ensureSchema(env.DB);
+        if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+        const tables = ['team_users', 'app_settings', 'scouting_matches', 'pit_reports', 'scout_schedule', 'inventory_items', 'resources', 'audit_log'];
+        const counts = {};
+        for (const t of tables) {
+          const row = await env.DB.prepare(`SELECT COUNT(*) AS count FROM ${t}`).first();
+          counts[t] = row ? Number(row.count || 0) : 0;
+        }
+        return Response.json({ ok: true, counts }, { headers: { 'Cache-Control': 'no-store' } });
+      }
       if (url.pathname === '/api/reset' && request.method === 'DELETE') {
         if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
         const email = extractAccessEmail(request);

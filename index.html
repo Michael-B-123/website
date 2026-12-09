@@ -46,7 +46,7 @@
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-users', this)">Users</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-apis', this)">Test APIs</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-apis', this)">Test Connections</button>
     </div>
   </nav>
 </header>
@@ -420,10 +420,10 @@
     </div>
   </section>
 
-  <!-- ==================== ADMIN TEST APIS ==================== -->
+  <!-- ==================== ADMIN TEST CONNECTIONS ==================== -->
   <section id="view-admin-apis" class="view">
     <div class="card">
-      <h2>🔌 Test APIs &amp; Bindings</h2>
+      <h2>🔌 Test Connections</h2>
       <p class="muted" style="margin-bottom:1rem;">Verify Cloudflare Access, The Blue Alliance, FRC Nexus, and D1 Database connectivity.</p>
       <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:1rem;">
         <input type="text" id="api-test-event" placeholder="TBA / Nexus Event Key (e.g. 2026nyny)" value="2026nyny" style="max-width:280px; margin:0;" />
@@ -431,6 +431,7 @@
         <button class="btn btn-sm" onclick="testAdminApi('tba')">Test TBA (/api/tba)</button>
         <button class="btn btn-sm" onclick="testAdminApi('nexus')">Test Nexus (/api/nexus)</button>
         <button class="btn btn-sm" onclick="testAdminApi('d1')">Test D1 (/api/scout)</button>
+        <button class="btn btn-sm" onclick="testAdminApi('counts')">📊 D1 Table Counts</button>
         <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteAllD1Data()">🗑️ Delete All D1 Data</button>
       </div>
       <div id="api-test-status" class="muted" style="margin-bottom:0.5rem; font-weight:600;"></div>

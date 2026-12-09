@@ -1900,6 +1900,7 @@ setInterval(refreshPitDisplay, 30000);
     if (kind === 'tba') url = '/api/tba?event=' + encodeURIComponent(ev);
     else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev);
     else if (kind === 'd1') url = '/api/scout' + (ev ? '?event=' + encodeURIComponent(ev) : '');
+    else if (kind === 'counts') url = '/api/d1-stats';
 
     if (statusEl) { statusEl.textContent = 'Testing ' + kind.toUpperCase() + '...'; statusEl.style.color = ''; }
     if (outEl) outEl.textContent = 'Checking...';
@@ -1909,6 +1910,22 @@ setInterval(refreshPitDisplay, 30000);
       const text = await res.text();
       let data = null;
       try { data = JSON.parse(text); } catch (_) {}
+
+      if (kind === 'counts') {
+        if (statusEl) {
+          statusEl.textContent = `D1 TABLE COUNTS — HTTP ${res.status}`;
+          statusEl.style.color = res.ok ? 'var(--green)' : 'var(--red)';
+        }
+        if (outEl) {
+          if (res.ok && data && data.counts) {
+            const lines = Object.entries(data.counts).map(([tbl, cnt]) => `${tbl.padEnd(20)} ${cnt} row(s)`);
+            outEl.textContent = ['Endpoint: /api/d1-stats', `HTTP Code: ${res.status}`, '', ...lines].join('\n');
+          } else {
+            outEl.textContent = `HTTP Code: ${res.status}\nError: ${(data && (data.error || data.Error)) || 'Failed to load table counts'}`;
+          }
+        }
+        return;
+      }
 
       let keyStatus = 'N/A';
       let queryStatus = '';
