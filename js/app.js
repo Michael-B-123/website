@@ -1970,28 +1970,11 @@ setInterval(refreshPitDisplay, 30000);
             <option value="scouting_lead" ${u.role === 'scouting_lead' ? 'selected' : ''}>Scouting Lead</option>
             <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
           </select>
-          <button class="btn btn-sm" onclick="saveAdminUserRow('${u.email.replace(/'/g, "\\'")}', ${idx})">Save</button>
           <button class="btn btn-secondary btn-sm" onclick="deleteAdminUser('${u.email.replace(/'/g, "\\'")}')">Remove</button>
         </div>
       `).join('');
     } catch (err) {
       if (msgEl) msgEl.textContent = '⚠️ ' + (err && err.message ? err.message : 'Failed to load users.');
-    }
-  }
-
-  async function saveAdminUserRow(email, idx) {
-    const name = (document.getElementById('usr-name-' + idx)?.value || '').trim();
-    const role = document.getElementById('usr-role-' + idx)?.value || 'scout';
-    try {
-      await apiFetch('/api/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name, role })
-      });
-      showFormMsg('admin-users-banner', '✓ Updated user: <strong>' + (name ? name + ' (' + email + ')' : email) + '</strong>', false);
-      loadAdminUsers();
-    } catch (err) {
-      showFormMsg('admin-users-banner', '⚠️ ' + err.message, true);
     }
   }
 
