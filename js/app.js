@@ -1946,6 +1946,7 @@ setInterval(refreshPitDisplay, 30000);
   }
 
 // --- Admin User Management ---
+  let adminUsersSnapshot = [];
   async function loadAdminUsers() {
     const listEl = document.getElementById('admin-users-list');
     const msgEl = document.getElementById('admin-users-msg');
@@ -1954,6 +1955,7 @@ setInterval(refreshPitDisplay, 30000);
     try {
       const data = await apiFetch('/api/users');
       const users = Array.isArray(data?.users) ? data.users : [];
+      adminUsersSnapshot = users.map(u => ({ email: u.email, name: (u.name || '').trim(), role: u.role || 'scout' }));
       if (msgEl) msgEl.textContent = users.length + ' user(s) in D1.';
       if (!users.length) {
         listEl.innerHTML = '<p class="muted" style="font-size:0.85rem;">No users yet. Add an email above or wait for team members to sign in.</p>';
@@ -1980,17 +1982,47 @@ setInterval(refreshPitDisplay, 30000);
   async function saveAdminUserRow(email, idx) {
     const name = (document.getElementById('usr-name-' + idx)?.value || '').trim();
     const role = document.getElementById('usr-role-' + idx)?.value || 'scout';
-    const msgEl = document.getElementById('admin-users-msg');
     try {
       await apiFetch('/api/users', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, name, role })
       });
-      if (msgEl) msgEl.textContent = '✓ Updated ' + email;
+      showFormMsg('admin-users-banner', '✓ Updated user: <strong>' + (name ? name + ' (' + email + ')' : email) + '</strong>', false);
       loadAdminUsers();
     } catch (err) {
-      if (msgEl) msgEl.textContent = '⚠️ ' + err.message;
+      showFormMsg('admin-users-banner', '⚠️ ' + err.message, true);
+    }
+  }
+
+  async function saveAllAdminUsers() {
+    const changed = [];
+    for (let idx = 0; idx < adminUsersSnapshot.length; idx++) {
+      const orig = adminUsersSnapshot[idx];
+      const name = (document.getElementById('usr-name-' + idx)?.value || '').trim();
+      const role = document.getElementById('usr-role-' + idx)?.value || 'scout';
+      if (name !== orig.name || role !== orig.role) {
+        changed.push({ email: orig.email, name, role });
+      }
+    }
+    if (!changed.length) {
+      showFormMsg('admin-users-banner', 'No unsaved user changes.', false);
+      return;
+    }
+    const updatedLabels = [];
+    try {
+      for (const u of changed) {
+        await apiFetch('/api/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(u)
+        });
+        updatedLabels.push(u.name ? u.name + ' (' + u.email + ')' : u.email);
+      }
+      showFormMsg('admin-users-banner', '✓ Updated ' + updatedLabels.length + ' user(s): <strong>' + updatedLabels.join(', ') + '</strong>', false);
+      loadAdminUsers();
+    } catch (err) {
+      showFormMsg('admin-users-banner', '⚠️ Failed while saving: ' + err.message, true);
     }
   }
 
