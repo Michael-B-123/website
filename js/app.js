@@ -1049,7 +1049,12 @@ async function loadAuditLog() {
     if (data && Array.isArray(data.results)) {
       auditLog.length = 0;
       data.results.forEach(r => {
-        auditLog.push({ time: r.created_at || '', user: r.actor || 'System', action: r.action || '' });
+        let timeStr = r.created_at || '';
+        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(timeStr)) {
+          const d = new Date(timeStr.replace(' ', 'T') + 'Z');
+          if (!isNaN(d.getTime())) timeStr = d.toLocaleString();
+        }
+        auditLog.push({ time: timeStr, user: r.actor || 'System', action: r.action || '' });
       });
       renderAuditLog();
     }
