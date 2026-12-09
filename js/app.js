@@ -178,27 +178,6 @@
   });
 
 
-// --- Offline / IndexedDB Simulation ---
-  let isOffline = false;
-  let pendingQueue = 0;
-  function toggleOffline() {
-    isOffline = !isOffline;
-    const dot = document.getElementById('netDot');
-    const lbl = document.getElementById('netLabel');
-    if (isOffline) {
-      if (dot) dot.classList.add('offline');
-      if (lbl) lbl.textContent = 'Arena Mode: Offline (IndexedDB)';
-    } else {
-      if (dot) dot.classList.remove('offline');
-      if (lbl) lbl.textContent = 'Cloudflare Edge: Online';
-      if (pendingQueue > 0) {
-        alert(`Reconnected! Synced ${pendingQueue} queued match(es) to Cloudflare D1.`);
-        pendingQueue = 0;
-        document.getElementById('queue-badge').textContent = 'Online'; document.getElementById('queue-badge').className = 'badge badge-ok'; const pb=document.getElementById('pit-queue-badge'); if(pb){pb.textContent='Online'; pb.className='badge badge-ok';}
-      }
-    }
-  }
-
   function showFormMsg(msgId, text, isError) {
     const el = document.getElementById(msgId);
     el.style.display = 'block';
@@ -384,15 +363,6 @@
       }
     }
   }
-  function addTeam() {
-    const num = document.getElementById('new-team-num').value.trim();
-    const name = document.getElementById('new-team-name').value.trim();
-    if (!num || !name) return;
-    teams.push({ num, name });
-    document.getElementById('new-team-num').value = '';
-    document.getElementById('new-team-name').value = '';
-    renderTeams();
-  }
   renderTeams();
 
 const matchEntries = [];
@@ -538,65 +508,6 @@ renderScoutingData();
     document.querySelectorAll('#custom-scouting-metrics canvas, #custom-pit-metrics canvas').forEach(c => {
       drawRebuiltField(c);
     });
-  }
-
-  // --- Cycle Timer ---
-  let timerInt = null, startTime = 0, elapsed = 0;
-  function toggleTimer() {
-    const btn = document.getElementById('timerBtn');
-    if (timerInt) {
-      clearInterval(timerInt);
-      timerInt = null;
-      btn.textContent = 'Start';
-    } else {
-      startTime = Date.now() - elapsed;
-      timerInt = setInterval(() => {
-        elapsed = Date.now() - startTime;
-        document.getElementById('timerDisplay').textContent = (elapsed / 1000).toFixed(2) + 's';
-      }, 50);
-      btn.textContent = 'Stop';
-    }
-  }
-  function resetTimer() {
-    clearInterval(timerInt); timerInt = null; elapsed = 0;
-    document.getElementById('timerDisplay').textContent = '0.00s';
-    document.getElementById('timerBtn').textContent = 'Start';
-  }
-
-  // --- Pit Inventory (Spreadsheet) ---
-  const inventory = [
-    { name: 'Kraken X60 Motor', cat: 'Drivetrain', stock: 3 },
-    { name: 'CTRE CANcoder', cat: 'Sensors', stock: 2 },
-    { name: 'NEO Vortex', cat: 'Intake', stock: 6 },
-    { name: 'Polycarbonate 1/4"', cat: 'Frame', stock: 8 }
-  ];
-  function renderInventory() {
-    const invBody = document.getElementById('inventory-tbody'); if (!invBody) return; invBody.innerHTML = inventory.map((item, idx) => `
-      <tr>
-        <td><input type="text" value="${item.name}" onchange="inventory[${idx}].name=this.value" style="margin:0; padding:0.3rem 0.5rem;" /></td>
-        <td style="display:flex; align-items:center; gap:0.35rem;">
-          <button class="btn btn-secondary btn-sm" onclick="changeStock(${idx}, -1)">-</button>
-          <input type="number" value="${item.stock}" min="0" onchange="inventory[${idx}].stock=Math.max(0, parseInt(this.value)||0); renderInventory();" style="width:60px; margin:0; padding:0.3rem; text-align:center;" />
-          <button class="btn btn-secondary btn-sm" onclick="changeStock(${idx}, 1)">+</button>
-        </td>
-        <td>${item.stock <= 2 ? '<span class="badge badge-low">Low Stock</span>' : '<span class="badge badge-ok">In Stock</span>'}</td>
-        <td><button class="btn btn-secondary btn-sm" onclick="inventory.splice(${idx}, 1); renderInventory();">✕</button></td>
-      </tr>
-    `).join('');
-  }
-  function changeStock(idx, delta) {
-    inventory[idx].stock = Math.max(0, inventory[idx].stock + delta);
-    renderInventory();
-  }
-  function addInventoryRow() {
-    inventory.push({ name: 'New Part', cat: 'General', stock: 1 });
-    renderInventory();
-  }
-  renderInventory();
-
-  function simulateQR() {
-    if (inventory[0].stock > 0) inventory[0].stock--;
-    renderInventory();
   }
 
 
@@ -885,16 +796,6 @@ renderScoutingData();
       </div>`;
     }
     return '';
-  }
-
-  function openAdminSub(sub) {
-    const hub = document.getElementById('admin-hub');
-    if (hub) hub.style.display = sub === 'hub' ? 'grid' : 'none';
-    document.querySelectorAll('.admin-sub').forEach(el => el.style.display = 'none');
-    if (sub !== 'hub') {
-      const targetEl = document.getElementById('admin-sub-' + sub);
-      if (targetEl) targetEl.style.display = 'block';
-    }
   }
 
   function renderScoutingMetrics() {
@@ -1434,18 +1335,6 @@ function previewPitPhoto(input) {
   }
 }
 
-// --- Drive Team Pit Checklist ---
-function submitPitChecklist() {
-  const chks = Array.from(document.querySelectorAll('.pit-chk'));
-  const allDone = chks.every(c => c.checked);
-  if (!allDone) {
-    showFormMsg('checklist-msg', '⚠️ All pre-match checks must be verified before queuing!', true);
-    return;
-  }
-  showFormMsg('checklist-msg', '✓ Pre-match checklist logged to D1! Robot is ready to queue.', false);
-  chks.forEach(c => c.checked = false);
-}
-
 // --- Alliance Simulator (TBA OPR + Scout Avg) ---
 function runAllianceSim() {
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
@@ -1468,37 +1357,6 @@ function runAllianceSim() {
   out.innerHTML =
     '<strong>Red Alliance Est.:</strong> ' + r.toFixed(1) + ' &nbsp;|&nbsp; <strong>Blue Alliance Est.:</strong> ' + b.toFixed(1) +
     ' → <strong>Projected Winner: ' + (r >= b ? 'RED' : 'BLUE') + '</strong>';
-}
-
-// --- Pit Photo Storage, Super-Scout Notes & Picklist ---
-const pitPhotos = {};
-const superScoutNotes = {};
-
-
-function movePick(i, dir) {
-  const t = i + dir;
-  if (t < 0 || t >= picklistTeams.length) return;
-  [picklistTeams[i], picklistTeams[t]] = [picklistTeams[t], picklistTeams[i]];
-  renderInsights();
-}
-function toggleDNP(i) {
-  picklistTeams[i].dnp = !picklistTeams[i].dnp;
-  renderInsights();
-}
-function saveSuperNote(team) {
-  const val = document.getElementById('super-note-input').value.trim();
-  superScoutNotes[team] = val;
-  document.getElementById('super-note-msg').textContent = '✓ Saved!';
-}
-
-
-// --- The Blue Alliance (TBA) API v3 Framework (with mock fallback) ---
-async function fetchTBA(endpoint) {
-  try {
-    const res = await fetch('/api/tba?endpoint=' + encodeURIComponent(endpoint));
-    if (res.ok) return await res.json();
-  } catch (_) {}
-  return null;
 }
 
 async function refreshPitDisplay() {
@@ -1860,77 +1718,6 @@ setInterval(refreshPitDisplay, 30000);
     rebuiltFieldImg.addEventListener('load', renderWhiteboard);
     renderWhiteboard();
   })();
-
-  // --- #3 Auto-Collision Compatibility Checker ---
-  function checkAutoCollisions() {
-    const teamAutoPaths = {};
-    const c = document.getElementById('collision-canvas');
-    const st = document.getElementById('collision-status');
-    if (!c || !st) return;
-    drawRebuiltField(c);
-    const ctx = c.getContext('2d');
-    const selTeams = ['col-t1', 'col-t2', 'col-t3'].map(id => document.getElementById(id)?.value).filter(Boolean);
-    const colors = ['#ef4444', '#3b82f6', '#eab308'];
-    const allPts = [];
-    selTeams.forEach((t, idx) => {
-      const path = teamAutoPaths[t] || [[35, 30 + idx * 35], [100, 30 + idx * 35], [140, 40 + idx * 25]];
-      ctx.strokeStyle = colors[idx];
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(path[0][0], path[0][1]);
-      for (let i = 1; i < path.length; i++) ctx.lineTo(path[i][0], path[i][1]);
-      ctx.stroke();
-      path.forEach(pt => allPts.push({ t, x: pt[0], y: pt[1] }));
-    });
-    let conflict = false;
-    for (let i = 0; i < allPts.length; i++) {
-      for (let j = i + 1; j < allPts.length; j++) {
-        if (allPts[i].t !== allPts[j].t && Math.hypot(allPts[i].x - allPts[j].x, allPts[i].y - allPts[j].y) < 18) {
-          conflict = true;
-        }
-      }
-    }
-    st.style.color = conflict ? 'var(--red)' : 'var(--green)';
-    st.textContent = conflict ? '⚠️ Potential auto path overlap near center — coordinate start delays!' : '✓ Auto paths look clear of collisions.';
-  }
-
-  // --- #5 Hidden-Gem Team Filter & Search ---
-  function runTeamFilter() {
-    const teamProfiles = [];
-    const out = document.getElementById('filter-results');
-    if (!out) return;
-    const q = (document.getElementById('filter-q')?.value || '').toLowerCase();
-    const auton = document.getElementById('filter-auton')?.value || 'any';
-    const speed = document.getElementById('filter-speed')?.value || 'any';
-    const nobroke = document.getElementById('filter-nobroke')?.checked || false;
-    const matches = teamProfiles.filter(t => {
-      if (q && !(t.num + ' ' + t.name + ' ' + t.shooter).toLowerCase().includes(q)) return false;
-      if (auton === 'yes' && !t.auton) return false;
-      if (speed === 'fast' && !['Fast', 'Very fast'].includes(t.speed)) return false;
-      if (nobroke && t.broke > 0) return false;
-      return true;
-    });
-    out.innerHTML = matches.map(t =>
-      '<div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.45rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;">' +
-      '<span><strong>Team ' + t.num + '</strong> — ' + t.name + ' <span class="muted">(' + t.shooter + ', ' + t.speed + ')</span></span>' +
-      '<span class="badge badge-ok">EPA ' + t.epa + '</span></div>'
-    ).join('') || '<span class="muted" style="font-size:0.85rem;">No teams match filters.</span>';
-  }
-
-  // --- #7 RP & Top-8 Cutoff Predictor ---
-  function calcRPCutoff() {
-    const res = document.getElementById('rp-result');
-    if (!res) return;
-    const curr = parseFloat(document.getElementById('rp-curr')?.value) || 0;
-    const played = parseFloat(document.getElementById('rp-played')?.value) || 0;
-    const rem = parseFloat(document.getElementById('rp-rem')?.value) || 0;
-    const cutoff = parseFloat(document.getElementById('rp-cutoff')?.value) || 2.3;
-    const totalMatches = played + rem;
-    const targetRP = Math.ceil(totalMatches * cutoff);
-    const needed = Math.max(0, targetRP - curr);
-    const perMatch = rem > 0 ? (needed / rem).toFixed(2) : '0.00';
-    res.innerHTML = 'Target Top-8 RP: <strong>' + targetRP + '</strong> → FRC 806 needs <strong>' + needed + ' RP</strong> in ' + rem + ' remaining matches (' + perMatch + ' RP/match).';
-  }
 
 // --- Admin Test APIs ---
   async function testAdminApi(kind) {
