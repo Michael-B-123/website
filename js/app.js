@@ -39,6 +39,20 @@
     });
     return { count: rows.length, avg: total / rows.length };
   }
+  function getTeamMaxClimb(teamNum) {
+    const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
+    const ranks = { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 };
+    const labels = ['None', 'Level 1', 'Level 2', 'Level 3'];
+    let best = -1;
+    rows.forEach(m => {
+      const d = m.details || {};
+      const rEnd = ranks[d['Endgame Climb']];
+      const rAuto = ranks[d['Auto Climb']];
+      if (typeof rEnd === 'number' && rEnd > best) best = rEnd;
+      if (typeof rAuto === 'number' && rAuto > best) best = rAuto;
+    });
+    return best >= 0 ? { rank: best, label: labels[best] } : { rank: -1, label: '—' };
+  }
   window.addEventListener('error', (event) => {
     if (event && event.message) showGlobalError(event.message);
   });
@@ -1024,8 +1038,9 @@ function saveScoutingForm() {
     }
     const team = document.getElementById('insightsTeamSelect').value;
     const sc = getTeamScoutAvg(team);
+    const mc = getTeamMaxClimb(team);
     const scoutAvgText = sc.count
-      ? `<strong>${sc.avg.toFixed(2)}</strong> avg scouted score across <strong>${sc.count}</strong> match(es).`
+      ? `<strong>${sc.avg.toFixed(2)}</strong> avg scouted score across <strong>${sc.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong>.`
       : 'No match scouting reports submitted yet for Team ' + team + '.';
 
     const trends = {};
@@ -1150,6 +1165,7 @@ function saveScoutingForm() {
       { key: 'num', label: 'Team #' },
       { key: 'name', label: 'Name' },
       { key: 'scoutAvg', label: 'Scout Avg' },
+      { key: 'maxClimb', label: 'Max Climb' },
       { key: 'matches', label: 'Matches' },
       { key: 'pitCount', label: 'Pit Reports' },
       { key: 'tbaOpr', label: 'TBA OPR' },
@@ -1171,12 +1187,15 @@ function saveScoutingForm() {
 
     const rows = teams.map(t => {
       const sc = getTeamScoutAvg(t.num);
+      const mc = getTeamMaxClimb(t.num);
       const pitCount = pitEntries.filter(p => String(p.team) === String(t.num)).length;
       const tk = 'frc' + t.num;
       return {
         num: Number(t.num) || 0,
         name: t.name || '',
         scoutAvg: sc.avg,
+        maxClimb: mc.rank >= 0 ? mc.rank : null,
+        maxClimbLabel: mc.label,
         matches: sc.count,
         pitCount,
         tbaOpr: typeof oprData.oprs?.[tk] === 'number' ? oprData.oprs[tk] : null,
@@ -1207,6 +1226,7 @@ function saveScoutingForm() {
       '<td style="padding:0.45rem 0.6rem; font-weight:600;">' + r.num + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + r.name + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.scoutAvg) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + (r.maxClimb === null ? '<span class="muted">—</span>' : r.maxClimbLabel) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + r.matches + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + r.pitCount + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaOpr) + '</td>' +
