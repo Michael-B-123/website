@@ -1157,20 +1157,10 @@ function saveScoutingForm() {
     </div>
     <div class="card" style="margin-top:1.25rem;">
       <h3>🏆 Alliance Picklist &amp; Draft Board</h3>
-      ${picklistTeams.map((p, idx) => '<div class="pick-item" style="' + (p.drafted ? 'opacity:0.4; text-decoration:line-through;' : '') + '"><span><strong>#' + (idx+1) + ' — Team ' + p.num + '</strong> (EPA: ' + p.epa + ' | OPR: ' + p.opr + ')</span><button class="btn btn-secondary btn-sm" onclick="toggleDrafted(' + idx + ')">' + (p.drafted ? 'Undo' : 'Drafted') + '</button></div>').join('')}
       <div id="picklist">
-        <div class="pick-item">
-          <span><strong>#1 — Team 254</strong> (EPA: 84.2 | OPR: 61.5)</span>
-          <span class="badge badge-ok">Tier 1</span>
-        </div>
-        <div class="pick-item">
-          <span><strong>#2 — Team 1678</strong> (EPA: 79.8 | OPR: 58.1)</span>
-          <span class="badge badge-ok">Tier 1</span>
-        </div>
-        <div class="pick-item">
-          <span><strong>#3 — Team 806</strong> (EPA: 65.4 | OPR: 44.0)</span>
-          <span class="badge badge-warn">Tier 2</span>
-        </div>
+        ${picklistTeams.length
+          ? picklistTeams.map((p, idx) => '<div class="pick-item" style="' + (p.drafted ? 'opacity:0.4; text-decoration:line-through;' : '') + '"><span><strong>#' + (idx+1) + ' — Team ' + p.num + '</strong> (EPA: ' + p.epa + ' | OPR: ' + p.opr + ')</span><button class="btn btn-secondary btn-sm" onclick="toggleDrafted(' + idx + ')">' + (p.drafted ? 'Undo' : 'Drafted') + '</button></div>').join('')
+          : '<p class="muted" style="font-size:0.88rem;">No teams in picklist yet. Select an event and submit scouting reports to populate rankings.</p>'}
       </div>
     </div>
     <div class="card" style="margin-top:1.25rem;">
