@@ -27,13 +27,15 @@
   function getTeamScoutAvg(teamNum) {
     const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
     if (!rows.length) return { count: 0, avg: null };
+    const climbPts = { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 };
     let total = 0;
     rows.forEach(m => {
-      Object.entries(m.details || {}).forEach(([k, v]) => {
-        if (k === '_autoStrokes') return;
-        const num = Number(v);
-        if (Number.isFinite(num) && v !== '' && typeof v !== 'boolean') total += num;
-      });
+      const d = m.details || {};
+      const autoBalls = Math.max(0, Number(d['Balls in auton']) || 0);
+      const teleBalls = Math.max(0, Number(d['Balls in teleop']) || 0);
+      const autoClimb = d['Auto Climb'] === 'Level 1' ? 15 : 0;
+      const endClimb = climbPts[d['Endgame Climb']] || 0;
+      total += autoBalls + teleBalls + autoClimb + endClimb;
     });
     return { count: rows.length, avg: total / rows.length };
   }
@@ -634,13 +636,16 @@ renderScoutingData();
     { target: 'match', name: 'Has an auton?', type: 'single', opts: ['Yes', 'No'], required: true },
     { target: 'match', name: 'Autonomous Path Drawing', type: 'field', showIf: 'Yes', required: true },
     { target: 'match', name: 'Balls in auton', subtitle: 'whole number, estimate', type: 'pos_int', required: true },
+    { target: 'match', name: 'Auto Climb', type: 'single', opts: ['None', 'Level 1'], required: true },
     { target: 'match', name: 'Main Role', type: 'single', opts: ['Shooting', 'Defense/Ferry'], required: true },
     { target: 'match', name: 'Balls in teleop', subtitle: 'whole number, estimate', type: 'pos_int', required: true },
+    { target: 'match', name: 'Endgame Climb', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], required: true },
     { target: 'match', name: 'Speed', type: 'single', opts: ['Very fast', 'Fast', 'Average', 'Slow', 'Very Slow'], required: true },
     { target: 'match', name: 'Driver effectiveness', type: 'slider', val: 3, required: true },
     { target: 'match', name: 'Had problems?', type: 'single', opts: ['Yes', 'No'], required: true },
     { target: 'match', name: 'Problems', subtitle: "broke = couldn't drive", type: 'multi', opts: ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Major part fell off', 'Something fell off', 'Stuttered (kept moving and stopping)', 'Other'], showIf: 'Yes', required: true },
     { target: 'pit', name: 'Drivetrain Type', type: 'single', opts: ['Swerve', 'Tank', 'Mecanum'], required: true },
+    { target: 'pit', name: 'Max Climb Level', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], required: true },
     { target: 'pit', name: 'Scoring Capabilities', type: 'multi', opts: ['Speaker', 'Amp', 'Trap', 'Climb'], required: true },
     { target: 'match', name: 'General Comments', type: 'text', required: false },
     { target: 'pit', name: 'General Comments', type: 'text', required: false }
