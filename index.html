@@ -36,11 +36,12 @@
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('scoutdata', this)">Scouting Data</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('insights', this)">Team Insights</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('event-manager', this)">Event Manager</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('leaderboard', this)">Leaderboard</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">Scouting Scheduler</button>
     </div>
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('event-manager', this)">Event Manager</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pitdisplay', this)">Pit Display</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
@@ -261,7 +262,26 @@
     </div></section>
 
    
-    <section id="view-event-manager" class="view">
+  <section id="view-leaderboard" class="view">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+        <div>
+          <h2>🏆 Team Leaderboard</h2>
+          <p class="muted" style="font-size:0.88rem;">All teams at the active event with scouting &amp; TBA stats. Click any column arrow to sort.</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="renderLeaderboard()">↻ Refresh</button>
+      </div>
+      <div id="leaderboard-status" class="muted" style="font-size:0.85rem; margin-bottom:0.5rem;"></div>
+      <div style="overflow-x:auto;">
+        <table id="leaderboard-table" style="width:100%; border-collapse:collapse;">
+          <thead id="leaderboard-thead"></thead>
+          <tbody id="leaderboard-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-event-manager" class="view">
     <div class="card">
       <h2>📅 Event Manager</h2>
       <p class="muted" style="font-size:0.9rem;">Select or add a TBA event by its exact event key (e.g., <code>2026nytr</code>).</p>

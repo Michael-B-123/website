@@ -93,6 +93,7 @@
     if (id === 'admin-scheduler' && typeof prefillSchedulerScouts === 'function') prefillSchedulerScouts();
     if (id === 'admin-audit' && typeof loadAuditLog === 'function') loadAuditLog();
     if (id === 'pitdisplay' && typeof refreshPitDisplay === 'function') refreshPitDisplay();
+    if (id === 'leaderboard' && typeof renderLeaderboard === 'function') renderLeaderboard();
   }
 
   function applyAuthenticatedSession(user) {
@@ -514,7 +515,7 @@ renderScoutingData();
 // --- Admin RBAC ---
   
   function applyRolePermissions(role) {
-    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'schedule', 'whiteboard', 'scoutdata', 'insights']);
+    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard']);
     const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder']);
     document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
@@ -1121,6 +1122,94 @@ function saveScoutingForm() {
     if (typeof loadTBAInsightsForTeam === 'function') loadTBAInsightsForTeam(false);
   }
   renderInsights();
+
+  // --- Team Leaderboard ---
+  let leaderboardSort = { col: 'num', dir: 'asc' };
+  function sortLeaderboard(col) {
+    if (leaderboardSort.col === col) {
+      leaderboardSort.dir = leaderboardSort.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      leaderboardSort.col = col;
+      leaderboardSort.dir = (col === 'num' || col === 'name') ? 'asc' : 'desc';
+    }
+    renderLeaderboard();
+  }
+  function renderLeaderboard() {
+    const thead = document.getElementById('leaderboard-thead');
+    const tbody = document.getElementById('leaderboard-tbody');
+    const statusEl = document.getElementById('leaderboard-status');
+    if (!thead || !tbody) return;
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const oprData = tbaStatsCache[ev]?.oprs || {};
+    const cols = [
+      { key: 'num', label: 'Team #' },
+      { key: 'name', label: 'Name' },
+      { key: 'scoutAvg', label: 'Scout Avg' },
+      { key: 'matches', label: 'Matches' },
+      { key: 'pitCount', label: 'Pit Reports' },
+      { key: 'tbaOpr', label: 'TBA OPR' },
+      { key: 'tbaDpr', label: 'TBA DPR' },
+      { key: 'tbaCcwm', label: 'TBA CCWM' }
+    ];
+    thead.innerHTML = '<tr>' + cols.map(c => {
+      const active = leaderboardSort.col === c.key;
+      const arrow = active ? (leaderboardSort.dir === 'asc' ? '▲' : '▼') : '⇅';
+      return '<th style="text-align:left; padding:0.5rem 0.6rem; border-bottom:1px solid var(--border); white-space:nowrap;">' +
+        c.label + ' <button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.75rem; margin-left:0.2rem;" onclick="sortLeaderboard(\'' + c.key + '\')">' + arrow + '</button></th>';
+    }).join('') + '</tr>';
+
+    if (!teams.length) {
+      if (statusEl) statusEl.textContent = 'No teams loaded. Select an event in Event Manager.';
+      tbody.innerHTML = '<tr><td colspan="' + cols.length + '" class="muted" style="padding:0.75rem;">No teams to display.</td></tr>';
+      return;
+    }
+
+    const rows = teams.map(t => {
+      const sc = getTeamScoutAvg(t.num);
+      const pitCount = pitEntries.filter(p => String(p.team) === String(t.num)).length;
+      const tk = 'frc' + t.num;
+      return {
+        num: Number(t.num) || 0,
+        name: t.name || '',
+        scoutAvg: sc.avg,
+        matches: sc.count,
+        pitCount,
+        tbaOpr: typeof oprData.oprs?.[tk] === 'number' ? oprData.oprs[tk] : null,
+        tbaDpr: typeof oprData.dprs?.[tk] === 'number' ? oprData.dprs[tk] : null,
+        tbaCcwm: typeof oprData.ccwms?.[tk] === 'number' ? oprData.ccwms[tk] : null
+      };
+    });
+
+    const { col, dir } = leaderboardSort;
+    rows.sort((a, b) => {
+      const va = a[col], vb = b[col];
+      if (va === null && vb === null) return a.num - b.num;
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      if (typeof va === 'string') {
+        const cmp = va.localeCompare(vb);
+        return dir === 'asc' ? cmp : -cmp;
+      }
+      return dir === 'asc' ? va - vb : vb - va;
+    });
+
+    if (statusEl) {
+      statusEl.textContent = rows.length + ' team(s)' + (ev ? ' · Event: ' + ev : '') + (oprData.oprs ? '' : ' · (Load TBA stats in Team Insights for OPR/DPR/CCWM)');
+    }
+    const fmt = v => v === null ? '<span class="muted">—</span>' : v.toFixed(1);
+    tbody.innerHTML = rows.map(r =>
+      '<tr style="border-bottom:1px solid var(--border);">' +
+      '<td style="padding:0.45rem 0.6rem; font-weight:600;">' + r.num + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + r.name + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.scoutAvg) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + r.matches + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + r.pitCount + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaOpr) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaDpr) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaCcwm) + '</td>' +
+      '</tr>'
+    ).join('');
+  }
   // --- 5. Scout Shift Scheduler ---
   function toMins(t) {
     const [h, m] = t.split(':').map(Number);
