@@ -1196,53 +1196,21 @@ function saveScoutingForm() {
       <button class="btn btn-sm" onclick="runAllianceSim()">Simulate Match</button>
       <div id="sim-result" class="muted" style="margin-top:0.75rem;"></div>
     </div>
-    <div class="grid-2" style="margin-top:1.25rem;">
-      <div class="card">
-        <h3>💥 Auto-Collision Compatibility Checker</h3>
-        <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:0.6rem;">
-          <select id="col-t1" style="width:auto; margin:0;">${teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('')}</select>
-          <select id="col-t2" style="width:auto; margin:0;">${teams.map((t,i)=>'<option value="'+t.num+'" '+(i===1?'selected':'')+'>'+t.num+'</option>').join('')}</select>
-          <select id="col-t3" style="width:auto; margin:0;">${teams.map((t,i)=>'<option value="'+t.num+'" '+(i===2?'selected':'')+'>'+t.num+'</option>').join('')}</select>
-          <button class="btn btn-sm" onclick="checkAutoCollisions()">Overlay Paths</button>
-        </div>
-        <canvas id="collision-canvas" width="260" height="130" style="width:100%; max-width:300px; border:1px solid var(--border); border-radius:8px;"></canvas>
-        <div id="collision-status" class="muted" style="font-size:0.85rem; margin-top:0.4rem;"></div>
-      </div>
-
-      <div class="card">
-        <h3>🏆 RP &amp; Top-8 Cutoff Predictor (TBA)</h3>
-        <div class="grid-2" style="gap:0.5rem; margin-bottom:0.5rem;">
-          <div><label class="muted" style="font-size:0.8rem;">Current RP (FRC 806)</label><input type="number" id="rp-curr" value="14" style="margin:0;" /></div>
-          <div><label class="muted" style="font-size:0.8rem;">Matches Played</label><input type="number" id="rp-played" value="7" style="margin:0;" /></div>
-          <div><label class="muted" style="font-size:0.8rem;">Matches Remaining</label><input type="number" id="rp-rem" value="5" style="margin:0;" /></div>
-          <div><label class="muted" style="font-size:0.8rem;">Est. #8 Cutoff RP Avg</label><input type="number" step="0.1" id="rp-cutoff" value="2.3" style="margin:0;" /></div>
-        </div>
-        <button class="btn btn-sm" onclick="calcRPCutoff()">Calculate Needed RP</button>
-        <div id="rp-result" class="muted" style="font-size:0.85rem; margin-top:0.5rem;"></div>
-      </div>
-    </div>
-
     <div class="card" style="margin-top:1.25rem;">
-      <h3>🔎 Hidden-Gem Team Filter &amp; Search</h3>
-      <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin-bottom:0.75rem;">
-        <input type="text" id="filter-q" placeholder="Search team # or notes..." oninput="runTeamFilter()" style="width:180px; margin:0;" />
-        <select id="filter-auton" onchange="runTeamFilter()" style="width:auto; margin:0;">
-          <option value="any">Auton: Any</option>
-          <option value="yes">Has Auton Only</option>
-        </select>
-        <select id="filter-speed" onchange="runTeamFilter()" style="width:auto; margin:0;">
-          <option value="any">Speed: Any</option>
-          <option value="fast">Fast / Very Fast</option>
-        </select>
-        <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.85rem; cursor:pointer;"><input type="checkbox" id="filter-nobroke" onchange="runTeamFilter()" style="width:auto; margin:0;" /> 0 Breakdowns</label>
-      </div>
-      <div id="filter-results" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
+      <h3>🤖 Physical Robot Properties (Pit Scouting) — Team ${team || '—'}</h3>
+      ${(() => {
+        const teamPits = pitEntries.filter(e => String(e.team) === String(team));
+        if (!teamPits.length) return '<p class="muted" style="font-size:0.88rem;">No pit scouting report submitted yet for Team ' + (team || '—') + '.</p>';
+        const latest = teamPits[0];
+        const rows = Object.entries(latest.details || {}).filter(([k, v]) => k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined);
+        if (!rows.length) return '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
+        return '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
+          rows.map(([k, v]) => `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${k}</div><strong>${Array.isArray(v) ? v.join(', ') : v}</strong></div>`).join('') +
+          `</div><p class="muted" style="font-size:0.76rem; margin-top:0.5rem;">Latest pit report by ${latest.scout || 'Scout'}${latest.time ? ' • ' + latest.time : ''}</p>`;
+      })()}
     </div>`;
     drawHeatmap(team);
     if (typeof loadTBAInsightsForTeam === 'function') loadTBAInsightsForTeam(false);
-    checkAutoCollisions();
-    calcRPCutoff();
-    runTeamFilter();
   }
   renderInsights();
   // --- 5. Scout Shift Scheduler ---
