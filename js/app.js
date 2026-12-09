@@ -16,6 +16,27 @@
     const banner = document.getElementById('global-error-banner');
     if (banner) banner.style.display = 'none';
   }
+  function formatD1Time(ts) {
+    const s = String(ts || '');
+    if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(s)) {
+      const d = new Date(s.replace(' ', 'T') + 'Z');
+      if (!isNaN(d.getTime())) return d.toLocaleString();
+    }
+    return s;
+  }
+  function getTeamScoutAvg(teamNum) {
+    const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
+    if (!rows.length) return { count: 0, avg: null };
+    let total = 0;
+    rows.forEach(m => {
+      Object.entries(m.details || {}).forEach(([k, v]) => {
+        if (k === '_autoStrokes') return;
+        const num = Number(v);
+        if (Number.isFinite(num) && v !== '' && typeof v !== 'boolean') total += num;
+      });
+    });
+    return { count: rows.length, avg: total / rows.length };
+  }
   window.addEventListener('error', (event) => {
     if (event && event.message) showGlobalError(event.message);
   });
@@ -1037,12 +1058,7 @@ async function loadAuditLog() {
     if (data && Array.isArray(data.results)) {
       auditLog.length = 0;
       data.results.forEach(r => {
-        let timeStr = r.created_at || '';
-        if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(timeStr)) {
-          const d = new Date(timeStr.replace(' ', 'T') + 'Z');
-          if (!isNaN(d.getTime())) timeStr = d.toLocaleString();
-        }
-        auditLog.push({ time: timeStr, user: r.actor || 'System', action: r.action || '' });
+        auditLog.push({ time: formatD1Time(r.created_at), user: r.actor || 'System', action: r.action || '' });
       });
       renderAuditLog();
     }
@@ -1100,20 +1116,10 @@ function saveScoutingForm() {
       return;
     }
     const team = document.getElementById('insightsTeamSelect').value;
-    const teamMatches = matchEntries.filter(e => String(e.team) === String(team));
-    let scoutAvgText = 'No match scouting reports submitted yet for Team ' + team + '.';
-    if (teamMatches.length) {
-      let totalSum = 0;
-      teamMatches.forEach(m => {
-        Object.entries(m.details || {}).forEach(([k, v]) => {
-          if (k === '_autoStrokes') return;
-          const num = Number(v);
-          if (Number.isFinite(num) && v !== '' && typeof v !== 'boolean') totalSum += num;
-        });
-      });
-      const avgScore = (totalSum / teamMatches.length).toFixed(2);
-      scoutAvgText = `<strong>${avgScore}</strong> avg scouted score across <strong>${teamMatches.length}</strong> match(es).`;
-    }
+    const sc = getTeamScoutAvg(team);
+    const scoutAvgText = sc.count
+      ? `<strong>${sc.avg.toFixed(2)}</strong> avg scouted score across <strong>${sc.count}</strong> match(es).`
+      : 'No match scouting reports submitted yet for Team ' + team + '.';
 
     const trends = {};
     const pts = (trends[team] || []).map((v, i) => (i * 44 + 10) + ',' + (60 - v * 2.2)).join(' ');
@@ -1440,13 +1446,27 @@ function submitPitChecklist() {
   chks.forEach(c => c.checked = false);
 }
 
-// --- Alliance Simulator ---
+// --- Alliance Simulator (TBA OPR + Scout Avg) ---
 function runAllianceSim() {
-  const epaMap = {};
-  const r = ['sim-r1','sim-r2','sim-r3'].reduce((s,id) => s + (epaMap[document.getElementById(id).value] || 50), 0);
-  const b = ['sim-b1','sim-b2','sim-b3'].reduce((s,id) => s + (epaMap[document.getElementById(id).value] || 50), 0);
-  document.getElementById('sim-result').innerHTML =
-    '<strong>Red Alliance Est. EPA:</strong> ' + r.toFixed(1) + ' &nbsp;|&nbsp; <strong>Blue Alliance Est. EPA:</strong> ' + b.toFixed(1) +
+  const ev = (document.getElementById('eventChooser')?.value || '').trim();
+  const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+  const scoreFor = teamNum => {
+    if (!teamNum) return 0;
+    const tbaVal = oprMap['frc' + teamNum];
+    if (typeof tbaVal === 'number' && Number.isFinite(tbaVal)) return tbaVal;
+    const sc = getTeamScoutAvg(teamNum);
+    return sc.avg !== null ? sc.avg : 0;
+  };
+  const r = ['sim-r1', 'sim-r2', 'sim-r3'].reduce((s, id) => s + scoreFor(document.getElementById(id)?.value), 0);
+  const b = ['sim-b1', 'sim-b2', 'sim-b3'].reduce((s, id) => s + scoreFor(document.getElementById(id)?.value), 0);
+  const out = document.getElementById('sim-result');
+  if (!out) return;
+  if (r === 0 && b === 0) {
+    out.textContent = 'No TBA OPR or scouting data available yet for the selected teams.';
+    return;
+  }
+  out.innerHTML =
+    '<strong>Red Alliance Est.:</strong> ' + r.toFixed(1) + ' &nbsp;|&nbsp; <strong>Blue Alliance Est.:</strong> ' + b.toFixed(1) +
     ' → <strong>Projected Winner: ' + (r >= b ? 'RED' : 'BLUE') + '</strong>';
 }
 
@@ -1768,15 +1788,27 @@ setInterval(refreshPitDisplay, 30000);
   renderPitProgress();
 
   function runTeamCompare() {
-    const a = document.getElementById('cmp-a').value;
-    const b = document.getElementById('cmp-b').value;
-    const da = teamInsightsData[a] || { pit: 'No pit data.', match: 'No match data.' };
-    const db = teamInsightsData[b] || { pit: 'No pit data.', match: 'No match data.' };
-    document.getElementById('cmp-out').innerHTML =
-      '<div class="grid-2" style="margin-top:0.75rem;">' +
-      '<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);"><strong>Team ' + a + '</strong><p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">' + da.pit + '<br/>' + da.match + '</p></div>' +
-      '<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);"><strong>Team ' + b + '</strong><p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">' + db.pit + '<br/>' + db.match + '</p></div>' +
-      '</div>';
+    const a = document.getElementById('cmp-a')?.value || '';
+    const b = document.getElementById('cmp-b')?.value || '';
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const oprs = tbaStatsCache[ev]?.oprs || {};
+    const fmt = v => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
+    const cardFor = t => {
+      if (!t) return '<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">Select a team.</div>';
+      const sc = getTeamScoutAvg(t);
+      const pitCount = pitEntries.filter(e => String(e.team) === String(t)).length;
+      const tKey = 'frc' + t;
+      return `<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">
+        <strong>Team ${t}</strong>
+        <p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">
+          Scout Avg: <strong>${sc.avg !== null ? sc.avg.toFixed(2) : '—'}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'})<br/>
+          Pit Reports: <strong>${pitCount}</strong><br/>
+          TBA OPR: <strong>${fmt(oprs.oprs?.[tKey])}</strong> | DPR: <strong>${fmt(oprs.dprs?.[tKey])}</strong> | CCWM: <strong>${fmt(oprs.ccwms?.[tKey])}</strong>
+        </p>
+      </div>`;
+    };
+    const out = document.getElementById('cmp-out');
+    if (out) out.innerHTML = '<div class="grid-2" style="margin-top:0.75rem;">' + cardFor(a) + cardFor(b) + '</div>';
   }
 
 
@@ -2038,7 +2070,7 @@ setInterval(refreshPitDisplay, 30000);
             team: r.team_num,
             pos: r.position,
             scout: r.scout_email || 'Scout',
-            time: r.created_at || '',
+            time: formatD1Time(r.created_at),
             details
           });
         });
@@ -2052,7 +2084,7 @@ setInterval(refreshPitDisplay, 30000);
             id: r.id,
             team: r.team_num,
             scout: r.scout_email || 'Scout',
-            time: r.created_at || '',
+            time: formatD1Time(r.created_at),
             details
           });
         });
