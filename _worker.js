@@ -176,7 +176,9 @@ async function handleTba(request, url, env) {
   if (endpoint && !/^[a-zA-Z0-9_/-]+$/.test(endpoint)) return jsonErr('Invalid TBA endpoint parameter.', 400);
   const path = endpoint ? `/event/${encodeURIComponent(event)}/${endpoint}` : `/event/${encodeURIComponent(event)}`;
   const email = extractAccessEmail(request);
-  await recordAudit(env, email, `TBA fetch: ${event}${endpoint ? '/' + endpoint : ''}`, !email);
+  if (url.searchParams.get('test') !== '1') {
+    await recordAudit(env, email, `TBA fetch: ${event}${endpoint ? '/' + endpoint : ''}`, !email);
+  }
   return proxyJsonApi({
     apiKey: env.TBA_API_KEY,
     missingMsg: 'TBA_API_KEY environment variable is not configured in Cloudflare Pages.',
@@ -191,7 +193,9 @@ async function handleNexus(url, env) {
   const event = (url.searchParams.get('event') || '').trim();
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
   if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid Nexus event key format.', 400);
-  await recordAudit(env, '', `Nexus live update: ${event}`, true);
+  if (url.searchParams.get('test') !== '1') {
+    await recordAudit(env, '', `Nexus live update: ${event}`, true);
+  }
   return proxyJsonApi({
     apiKey: env.NEXUS_API_KEY,
     missingMsg: 'NEXUS_API_KEY environment variable is not configured in Cloudflare Pages.',

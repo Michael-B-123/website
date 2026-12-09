@@ -1905,8 +1905,8 @@ setInterval(refreshPitDisplay, 30000);
     const outEl = document.getElementById('api-test-output');
     const ev = (document.getElementById('api-test-event')?.value || '2026nyny').trim();
     let url = '/api/auth';
-    if (kind === 'tba') url = '/api/tba?event=' + encodeURIComponent(ev);
-    else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev);
+    if (kind === 'tba') url = '/api/tba?event=' + encodeURIComponent(ev) + '&test=1';
+    else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev) + '&test=1';
     else if (kind === 'd1') url = '/api/d1-stats';
 
     if (statusEl) { statusEl.textContent = 'Testing ' + kind.toUpperCase() + '...'; statusEl.style.color = ''; }
