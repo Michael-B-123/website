@@ -84,7 +84,7 @@ async function recordAudit(env, email, action, isSystem = false) {
       const row = await env.DB.prepare('SELECT name FROM team_users WHERE LOWER(email) = ?').bind(email).first();
       if (row && row.name) actor = row.name;
     }
-    await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-6 hours')").run();
+    await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
     await env.DB.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action).run();
   } catch (_) {}
 }
@@ -430,7 +430,7 @@ export default {
         await ensureSchema(env.DB);
         if (request.method === 'GET') {
           if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
-          await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-6 hours')").run();
+          await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
           const { results } = await env.DB.prepare('SELECT id, actor, action, created_at FROM audit_log ORDER BY id DESC LIMIT 200').all();
           return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
         }

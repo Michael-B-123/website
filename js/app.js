@@ -638,7 +638,7 @@ renderScoutingData();
   function updateTheme(color, skipSave) {
     if (!color) return;
     try { localStorage.setItem('frc806_theme_color', color); } catch (_) {}
-    if (typeof logAudit === 'function') logAudit('Changed accent color to ' + color);
+    if (!skipSave && typeof logAudit === 'function') logAudit('Changed accent color to ' + color);
     document.documentElement.style.setProperty('--accent', color);
     document.documentElement.style.setProperty('--accent-hover', color);
     const inp = document.getElementById('themeColor');
