@@ -1907,8 +1907,7 @@ setInterval(refreshPitDisplay, 30000);
     let url = '/api/auth';
     if (kind === 'tba') url = '/api/tba?event=' + encodeURIComponent(ev);
     else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev);
-    else if (kind === 'd1') url = '/api/scout' + (ev ? '?event=' + encodeURIComponent(ev) : '');
-    else if (kind === 'counts') url = '/api/d1-stats';
+    else if (kind === 'd1') url = '/api/d1-stats';
 
     if (statusEl) { statusEl.textContent = 'Testing ' + kind.toUpperCase() + '...'; statusEl.style.color = ''; }
     if (outEl) outEl.textContent = 'Checking...';
@@ -1919,17 +1918,23 @@ setInterval(refreshPitDisplay, 30000);
       let data = null;
       try { data = JSON.parse(text); } catch (_) {}
 
-      if (kind === 'counts') {
+      if (kind === 'd1') {
         if (statusEl) {
-          statusEl.textContent = `D1 TABLE COUNTS — HTTP ${res.status}`;
+          statusEl.textContent = `D1 — HTTP ${res.status}`;
           statusEl.style.color = res.ok ? 'var(--green)' : 'var(--red)';
         }
         if (outEl) {
           if (res.ok && data && data.counts) {
             const lines = Object.entries(data.counts).map(([tbl, cnt]) => `${tbl.padEnd(20)} ${cnt} row(s)`);
-            outEl.textContent = ['Endpoint: /api/d1-stats', `HTTP Code: ${res.status}`, '', ...lines].join('\n');
+            outEl.textContent = [
+              `Endpoint:          /api/d1-stats`,
+              `HTTP Code:         ${res.status}`,
+              `API Key / Binding: ✓ DB Binding Connected`,
+              '',
+              ...lines
+            ].join('\n');
           } else {
-            outEl.textContent = `HTTP Code: ${res.status}\nError: ${(data && (data.error || data.Error)) || 'Failed to load table counts'}`;
+            outEl.textContent = `Endpoint:          /api/d1-stats\nHTTP Code:         ${res.status}\nAPI Key / Binding: ${res.status === 503 ? '✗ DB Binding Not Configured' : '✗ Error'}\nQuery Status:      ${(data && (data.error || data.Error)) || 'Failed to load table counts'}`;
           }
         }
         return;
