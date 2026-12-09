@@ -1179,17 +1179,17 @@ function saveScoutingForm() {
         <div>
           <label class="muted">Red Alliance (R1, R2, R3)</label>
           <div style="display:flex; gap:0.4rem;">
-            <select id="sim-r1"><option value="254">254</option><option value="1678">1678</option><option value="806">806</option></select>
-            <select id="sim-r2"><option value="1678">1678</option><option value="254">254</option><option value="806">806</option></select>
-            <select id="sim-r3"><option value="806">806</option><option value="254">254</option><option value="1678">1678</option></select>
+            <select id="sim-r1">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
+            <select id="sim-r2">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
+            <select id="sim-r3">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
           </div>
         </div>
         <div>
           <label class="muted">Blue Alliance (B1, B2, B3)</label>
           <div style="display:flex; gap:0.4rem;">
-            <select id="sim-b1"><option value="254">254</option><option value="1678">1678</option><option value="806">806</option></select>
-            <select id="sim-b2"><option value="806">806</option><option value="254">254</option><option value="1678">1678</option></select>
-            <select id="sim-b3"><option value="806">806</option><option value="254">254</option><option value="1678">1678</option></select>
+            <select id="sim-b1">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
+            <select id="sim-b2">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
+            <select id="sim-b3">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
           </div>
         </div>
       </div>
@@ -1862,11 +1862,7 @@ setInterval(refreshPitDisplay, 30000);
 
   // --- #3 Auto-Collision Compatibility Checker ---
   function checkAutoCollisions() {
-    const teamAutoPaths = {
-      '254':  [[35, 35], [105, 45], [125, 65]],
-      '1678': [[35, 95], [115, 85], [125, 65]],
-      '806':  [[35, 65], [95, 65], [130, 50]]
-    };
+    const teamAutoPaths = {};
     const c = document.getElementById('collision-canvas');
     const st = document.getElementById('collision-status');
     if (!c || !st) return;
