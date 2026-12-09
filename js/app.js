@@ -24,13 +24,60 @@
     }
     return s;
   }
+  function escHtml(str) {
+    return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function normalizeDetails(details) {
+    if (details && typeof details === 'object' && !Array.isArray(details)) return details;
+    if (typeof details === 'string') {
+      const trimmed = details.trim();
+      if (!trimmed || trimmed === 'No details') return {};
+      if (trimmed.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+        } catch (_) {}
+      }
+      const obj = {};
+      trimmed.split(' | ').forEach(part => {
+        const idx = part.indexOf(':');
+        if (idx <= 0) return;
+        const k = part.slice(0, idx).trim();
+        const v = part.slice(idx + 1).trim();
+        if (k) obj[k] = v;
+      });
+      return obj;
+    }
+    return {};
+  }
+  function formatDetailsSummary(details) {
+    const obj = normalizeDetails(details);
+    const entries = Object.entries(obj).filter(([k, v]) =>
+      k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length)
+    );
+    if (!entries.length) return 'No details';
+    return entries.map(([k, v]) =>
+      `<strong>${escHtml(k)}:</strong> ${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}`
+    ).join(' &nbsp;|&nbsp; ');
+  }
+  function rebuildTeamAutoHistory() {
+    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+    matchEntries.forEach(e => {
+      const d = normalizeDetails(e.details);
+      if (Array.isArray(d._autoStrokes) && d._autoStrokes.length) {
+        const key = String(e.team);
+        if (!teamAutoHistory[key]) teamAutoHistory[key] = [];
+        teamAutoHistory[key].push(...d._autoStrokes);
+      }
+    });
+  }
   function getTeamScoutAvg(teamNum) {
     const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
     if (!rows.length) return { count: 0, avg: null };
     const climbPts = { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 };
     let total = 0;
     rows.forEach(m => {
-      const d = m.details || {};
+      const d = normalizeDetails(m.details);
       const autoBalls = Math.max(0, Number(d['Balls in auton']) || 0);
       const teleBalls = Math.max(0, Number(d['Balls in teleop']) || 0);
       const autoClimb = d['Auto Climb'] === 'Level 1' ? 15 : 0;
@@ -45,7 +92,7 @@
     const labels = ['None', 'Level 1', 'Level 2', 'Level 3'];
     let best = -1;
     rows.forEach(m => {
-      const d = m.details || {};
+      const d = normalizeDetails(m.details);
       const rEnd = ranks[d['Endgame Climb']];
       const rAuto = ranks[d['Auto Climb']];
       if (typeof rEnd === 'number' && rEnd > best) best = rEnd;
@@ -110,6 +157,8 @@
     if (id === 'admin-audit' && typeof loadAuditLog === 'function') loadAuditLog();
     if (id === 'pitdisplay' && typeof refreshPitDisplay === 'function') refreshPitDisplay();
     if (id === 'leaderboard' && typeof renderLeaderboard === 'function') renderLeaderboard();
+    if (id === 'insights' && typeof renderInsights === 'function') renderInsights();
+    if (id === 'scoutdata' && typeof renderScoutingData === 'function') renderScoutingData();
   }
 
   function applyAuthenticatedSession(user) {
@@ -288,10 +337,9 @@
     }
     const autoStrokes = [];
     document.querySelectorAll('#custom-scouting-metrics canvas.field-draw-canvas').forEach(c => {
-      if (c._strokes && c._strokes.length) {
-        autoStrokes.push(...c._strokes);
-        if (!teamAutoHistory[team]) teamAutoHistory[team] = [];
-        teamAutoHistory[team].push(...c._strokes);
+      if (c.closest('.scout-field')?.style.display === 'none') return;
+      if (Array.isArray(c._strokes) && c._strokes.length) {
+        autoStrokes.push(...c._strokes.map(s => s.map(pt => pt.slice())));
       }
     });
     const details = collectFormDetails('custom-scouting-metrics');
@@ -319,8 +367,10 @@
       }
     }
     matchEntries.unshift({ id: savedId, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
+    rebuildTeamAutoHistory();
     renderScoutingData();
     if (typeof renderInsights === 'function') renderInsights();
+    if (typeof renderLeaderboard === 'function') renderLeaderboard();
     clearCanvas();
     } catch (err) { showFormMsg('match-msg', '⚠️ Error: ' + err.message, true); }
   }
@@ -355,6 +405,8 @@
       pitEntries.unshift({ id: savedId, team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
       renderScoutingData();
       renderPitProgress();
+      if (typeof renderInsights === 'function') renderInsights();
+      if (typeof renderLeaderboard === 'function') renderLeaderboard();
       renderScoutingMetrics();
     } catch (err) { showFormMsg('pit-msg', '⚠️ Error: ' + err.message, true); }
   }
@@ -385,18 +437,35 @@
 const matchEntries = [];
 const pitEntries = [];
 function collectFormDetails(containerId) {
-  const parts = [];
+  const obj = {};
   document.querySelectorAll('#' + containerId + ' .scout-field').forEach(el => {
     if (el.style.display === 'none') return;
     const type = el.dataset.type, name = el.dataset.name;
-    if (type === 'slider') parts.push(name + ': ' + el.querySelector('input').value + '/5');
-    else if (type === 'range') { const i = el.querySelectorAll('input'); parts.push(name + ': ' + i[0].value + '-' + i[1].value); }
-    else if (type === 'multi') { const c = Array.from(el.querySelectorAll('input:checked')).map(x => x.parentElement.textContent.trim()); parts.push(name + ': ' + c.join(', ')); }
-    else if (type === 'single') { const r = el.querySelector('input:checked'); parts.push(name + ': ' + (r ? r.parentElement.textContent.trim() : '')); }
-    else if (type === 'text' || type === 'pos_int' || type === 'pos_dec') { parts.push(name + ': ' + el.querySelector('input').value.trim()); }
-    else if (type === 'field') { parts.push(name + ': Field marked ✓'); }
+    const otherText = (el.querySelector('.other-text-input')?.value || '').trim();
+    if (type === 'slider') {
+      obj[name] = Number(el.querySelector('input').value);
+    } else if (type === 'range') {
+      const i = el.querySelectorAll('input');
+      obj[name] = i[0].value + '-' + i[1].value;
+    } else if (type === 'multi') {
+      obj[name] = Array.from(el.querySelectorAll('input:checked')).map(x => {
+        const lbl = x.parentElement.textContent.trim();
+        return (lbl === 'Other' && otherText) ? ('Other: ' + otherText) : lbl;
+      });
+    } else if (type === 'single') {
+      const r = el.querySelector('input:checked');
+      const lbl = r ? r.parentElement.textContent.trim() : '';
+      obj[name] = (lbl === 'Other' && otherText) ? ('Other: ' + otherText) : lbl;
+    } else if (type === 'pos_int' || type === 'pos_dec') {
+      const raw = el.querySelector('input').value.trim();
+      obj[name] = raw === '' ? '' : Number(raw);
+    } else if (type === 'text') {
+      obj[name] = el.querySelector('input').value.trim();
+    } else if (type === 'field') {
+      obj[name] = 'Field marked ✓';
+    }
   });
-  return parts.join(' | ') || 'No details';
+  return obj;
 }
 function toggleEntryDetail(id) {
   const row = document.getElementById(id);
@@ -408,8 +477,10 @@ async function deleteMatchEntry(i) {
     try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
   }
   matchEntries.splice(i, 1);
+  rebuildTeamAutoHistory();
   renderScoutingData();
   if (typeof renderInsights === 'function') renderInsights();
+  if (typeof renderLeaderboard === 'function') renderLeaderboard();
 }
 async function deletePitEntry(i) {
   const entry = pitEntries[i];
@@ -419,6 +490,8 @@ async function deletePitEntry(i) {
   pitEntries.splice(i, 1);
   renderScoutingData();
   if (typeof renderPitProgress === 'function') renderPitProgress();
+  if (typeof renderInsights === 'function') renderInsights();
+  if (typeof renderLeaderboard === 'function') renderLeaderboard();
 }
 function openDeleteAllModal() {
   document.getElementById('delete-all-modal').style.display = 'flex';
@@ -427,10 +500,12 @@ async function confirmDeleteAll() {
   try { await apiFetch('/api/reset', { method: 'DELETE' }); } catch (_) {}
   matchEntries.length = 0;
   pitEntries.length = 0;
+  rebuildTeamAutoHistory();
   document.getElementById('delete-all-modal').style.display = 'none';
   renderScoutingData();
   if (typeof renderPitProgress === 'function') renderPitProgress();
   if (typeof renderInsights === 'function') renderInsights();
+  if (typeof renderLeaderboard === 'function') renderLeaderboard();
 }
 function renderScoutingData() {
   const mt = document.getElementById('data-match-tbody');
@@ -438,12 +513,12 @@ function renderScoutingData() {
   const banner = document.getElementById('data-flags-banner');
   let outCount = 0;
   if (mt) mt.innerHTML = matchEntries.map((e, i) => {
-    const numMatches = (e.details || '').match(/Balls[^|]*?:\s*(\d+)/gi) || [];
-    const isOutlier = numMatches.some(s => parseInt(s.replace(/\D/g, ''), 10) > 100);
+    const d = normalizeDetails(e.details);
+    const isOutlier = (Number(d['Balls in auton']) || 0) > 100 || (Number(d['Balls in teleop']) || 0) > 100;
     if (isOutlier) outCount++;
     const badges = isOutlier ? '<span class="badge badge-warn" style="margin-right:0.25rem;">Outlier</span>' : '';
-    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${e.match}</strong></td><td>Team ${e.team}</td><td>${e.pos}</td><td>${e.scout}</td><td class="muted">${e.time}</td><td onclick="event.stopPropagation()">${badges}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i}, this)">✕</button></td></tr>` +
-           `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${e.details}</td></tr>`;
+    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${badges}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i}, this)">✕</button></td></tr>` +
+           `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No match entries yet.</td></tr>';
   if (banner) {
     if (outCount > 0) {
@@ -454,8 +529,8 @@ function renderScoutingData() {
     }
   }
   if (pt) pt.innerHTML = pitEntries.map((e, i) =>
-    `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${e.team}</strong></td><td>${e.scout}</td><td class="muted">${e.time}</td><td onclick="event.stopPropagation()"><button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button></td></tr>` +
-    `<tr id="p-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="4" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${e.details}</td></tr>`
+    `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong></td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()"><button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button></td></tr>` +
+    `<tr id="p-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="4" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`
   ).join('') || '<tr><td colspan="4" class="muted">No pit entries yet.</td></tr>';
 }
 function switchDataTab(tab) {
@@ -523,6 +598,8 @@ renderScoutingData();
 
   function clearCanvas() {
     document.querySelectorAll('#custom-scouting-metrics canvas, #custom-pit-metrics canvas').forEach(c => {
+      c._strokes = [];
+      c.dataset.marked = 'false';
       drawRebuiltField(c);
     });
   }
@@ -660,7 +737,7 @@ renderScoutingData();
     { target: 'match', name: 'Problems', subtitle: "broke = couldn't drive", type: 'multi', opts: ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Major part fell off', 'Something fell off', 'Stuttered (kept moving and stopping)', 'Other'], showIf: 'Yes', required: true },
     { target: 'pit', name: 'Drivetrain Type', type: 'single', opts: ['Swerve', 'Tank', 'Mecanum'], required: true },
     { target: 'pit', name: 'Max Climb Level', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], required: true },
-    { target: 'pit', name: 'Scoring Capabilities', type: 'multi', opts: ['Shooting', 'Level 1 Climb', 'Level 2 Climb', 'Level 3 Climb', 'None'], required: true },
+    { target: 'pit', name: 'Scoring Capabilities', type: 'multi', opts: ['Shooting', 'None'], required: true },
     { target: 'match', name: 'General Comments', type: 'text', required: false },
     { target: 'pit', name: 'General Comments', type: 'text', required: false }
   ];
@@ -805,13 +882,13 @@ renderScoutingData();
       </div>`;
     }
     if (m.type === 'field') {
-      return `<div class="scout-field" data-type="field" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.3rem;">
-          <label style="color:var(--text);">${m.name} ${reqStar}</label>${subHtml}
-          <button type="button" class="btn btn-secondary btn-sm" onclick="const c=this.closest('.scout-field').querySelector('canvas');c.dataset.marked='false';drawRebuiltField(c);updateConditionalFields('${cid}');">Clear</button>
+      return `<div class="scout-field" data-type="field" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem; width:fit-content; max-width:100%;${condStyle}">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.3rem;">
+          <div><label style="color:var(--text); margin:0;">${m.name} ${reqStar}</label>${subHtml}</div>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="const c=this.closest('.scout-field').querySelector('canvas');c._strokes=[];c.dataset.marked='false';drawRebuiltField(c);updateConditionalFields('${cid}');">Clear</button>
         </div>
-        <div style="background:#0d131d; border:1px solid var(--border); border-radius:8px; padding:0.5rem; text-align:center;">
-          <canvas class="field-draw-canvas" width="520" height="260" style="width:100%; max-width:520px; border:1px dashed var(--border); cursor:crosshair; touch-action:none;"></canvas>
+        <div style="background:#0d131d; border:1px solid var(--border); border-radius:8px; padding:0.5rem; display:inline-block; max-width:100%;">
+          <canvas class="field-draw-canvas" width="520" height="260" style="display:block; width:100%; max-width:520px; height:auto; border:1px dashed var(--border); cursor:crosshair; touch-action:none;"></canvas>
         </div>
       </div>`;
     }
@@ -1043,21 +1120,21 @@ function saveScoutingForm() {
       ? `<strong>${sc.avg.toFixed(2)}</strong> avg scouted score across <strong>${sc.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong>.`
       : 'No match scouting reports submitted yet for Team ' + team + '.';
 
+    const teamPits = pitEntries.filter(e => String(e.team) === String(team));
+    const pitSummaryHtml = teamPits.length
+      ? formatDetailsSummary(teamPits[0].details)
+      : ('No pit scouting reports submitted yet for Team ' + escHtml(team || '—') + '.');
     const trends = {};
     const pts = (trends[team] || []).map((v, i) => (i * 44 + 10) + ',' + (60 - v * 2.2)).join(' ');
-    const trendCard = '<div class="card" style="margin-top:1.25rem;"><h3>📈 Qualification Cycle Trend — Team ' + team + '</h3><svg width="240" height="65" style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px;"><polyline fill="none" stroke="#ffffff" stroke-width="2.5" points="' + pts + '"/></svg><p class="muted" style="font-size:0.82rem; margin-top:0.4rem;">Quals 1 → Quals 6 (Cycles / Match)</p></div>';
-    const data = teamInsightsData[team] || {
-      pit: 'No pit scouting reports submitted yet for Team ' + team + '.',
-      match: scoutAvgText
-    };
+    const trendCard = '<div class="card" style="margin-top:1.25rem;"><h3>📈 Qualification Cycle Trend — Team ' + escHtml(team || '—') + '</h3><svg width="240" height="65" style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px;"><polyline fill="none" stroke="#ffffff" stroke-width="2.5" points="' + pts + '"/></svg><p class="muted" style="font-size:0.82rem; margin-top:0.4rem;">Quals 1 → Quals 6 (Cycles / Match)</p></div>';
     container.innerHTML = `<div class="grid-2">
       <div class="card">
-        <h3>📊 Scout-Measured Avg OPR — Team ${team || '—'}</h3>
+        <h3>📊 Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
         <p>${scoutAvgText}</p>
       </div>
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
-          <h3 style="margin:0;">🌐 TBA Official Data — Team ${team || '—'}</h3>
+          <h3 style="margin:0;">🌐 TBA Official Data — Team ${escHtml(team || '—')}</h3>
           <button class="btn btn-secondary btn-sm" onclick="loadTBAInsightsForTeam(true)">↻ Refresh TBA</button>
         </div>
         <div id="insights-tba-box" class="muted" style="font-size:0.88rem;">Select an active event to load TBA OPR / DPR / CCWM &amp; COPRs.</div>
@@ -1065,18 +1142,18 @@ function saveScoutingForm() {
     </div>
     <div class="grid-2" style="margin-top:1.25rem;">
       <div class="card">
-        <h3>🔧 Pit Scouting Summary — Team ${team}</h3>
-        <p>${data.pit}</p>
+        <h3>🔧 Pit Scouting Summary — Team ${escHtml(team || '—')}</h3>
+        <p>${pitSummaryHtml}</p>
       </div>
       <div class="card">
-        <h3>📱 Match Scouting Summary — Team ${team}</h3>
-        <p>${data.match}</p>
+        <h3>📱 Match Scouting Summary — Team ${escHtml(team || '—')}</h3>
+        <p>${scoutAvgText}</p>
       </div>
     </div>
     ${trendCard}
     <div class="grid-2" style="margin-top:1.25rem;">
       <div class="card">
-        <h3>🎯 Auto-Path Heatmap — Team ${team}</h3>
+        <h3>🎯 Auto-Path Heatmap — Team ${escHtml(team || '—')}</h3>
         <canvas id="insights-heatmap" width="260" height="130" style="width:100%; max-width:300px; border:1px solid var(--border); border-radius:8px;"></canvas>
       </div>
       <div class="card">
@@ -1126,16 +1203,15 @@ function saveScoutingForm() {
       <div id="sim-result" class="muted" style="margin-top:0.75rem;"></div>
     </div>
     <div class="card" style="margin-top:1.25rem;">
-      <h3>🤖 Physical Robot Properties (Pit Scouting) — Team ${team || '—'}</h3>
+      <h3>🤖 Physical Robot Properties (Pit Scouting) — Team ${escHtml(team || '—')}</h3>
       ${(() => {
-        const teamPits = pitEntries.filter(e => String(e.team) === String(team));
-        if (!teamPits.length) return '<p class="muted" style="font-size:0.88rem;">No pit scouting report submitted yet for Team ' + (team || '—') + '.</p>';
+        if (!teamPits.length) return '<p class="muted" style="font-size:0.88rem;">No pit scouting report submitted yet for Team ' + escHtml(team || '—') + '.</p>';
         const latest = teamPits[0];
-        const rows = Object.entries(latest.details || {}).filter(([k, v]) => k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined);
+        const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) => k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
         if (!rows.length) return '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
         return '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
-          rows.map(([k, v]) => `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${k}</div><strong>${Array.isArray(v) ? v.join(', ') : v}</strong></div>`).join('') +
-          `</div><p class="muted" style="font-size:0.76rem; margin-top:0.5rem;">Latest pit report by ${latest.scout || 'Scout'}${latest.time ? ' • ' + latest.time : ''}</p>`;
+          rows.map(([k, v]) => `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
+          `</div><p class="muted" style="font-size:0.76rem; margin-top:0.5rem;">Latest pit report by ${escHtml(latest.scout || 'Scout')}${latest.time ? ' • ' + escHtml(latest.time) : ''}</p>`;
       })()}
     </div>`;
     drawHeatmap(team);
@@ -1443,16 +1519,6 @@ function saveScoutingForm() {
     updateScoutAssignment();
   }
 
-// --- Pit Photo Preview (R2) ---
-function previewPitPhoto(input) {
-  const img = document.getElementById('pit-photo-preview');
-  if (input.files && input.files[0]) {
-    const reader = new FileReader();
-    reader.onload = e => { img.src = e.target.result; img.style.display = 'block'; const t=document.getElementById("pitTeamSelect").value; pitPhotos[t]=e.target.result; };
-    reader.readAsDataURL(input.files[0]);
-  }
-}
-
 // --- Alliance Simulator (TBA OPR + Scout Avg) ---
 function runAllianceSim() {
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
@@ -1543,13 +1609,20 @@ setInterval(refreshPitDisplay, 30000);
     if (!c) return;
     drawRebuiltField(c);
     const ctx = c.getContext('2d');
-    const strokes = teamAutoHistory[team] || [];
+    const strokes = teamAutoHistory[String(team)] || [];
     ctx.strokeStyle = 'rgba(249,115,22,0.85)';
+    ctx.fillStyle = 'rgba(249,115,22,0.85)';
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     strokes.forEach(pts => {
-      if (pts.length < 2) return;
+      if (!Array.isArray(pts) || !pts.length) return;
+      if (pts.length === 1) {
+        ctx.beginPath();
+        ctx.arc(pts[0][0] * c.width, pts[0][1] * c.height, 4, 0, Math.PI * 2);
+        ctx.fill();
+        return;
+      }
       ctx.beginPath();
       ctx.moveTo(pts[0][0] * c.width, pts[0][1] * c.height);
       for (let i = 1; i < pts.length; i++) {
@@ -1705,8 +1778,10 @@ setInterval(refreshPitDisplay, 30000);
         try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) {}
       }
     }
+    rebuildTeamAutoHistory();
     renderScoutingData();
     if (typeof renderInsights === 'function') renderInsights();
+    if (typeof renderLeaderboard === 'function') renderLeaderboard();
     showFormMsg('match-msg', '↩️ Last match submission undone.', true);
   }
   async function undoLastPit() {
@@ -1718,6 +1793,8 @@ setInterval(refreshPitDisplay, 30000);
     }
     renderScoutingData();
     renderPitProgress();
+    if (typeof renderInsights === 'function') renderInsights();
+    if (typeof renderLeaderboard === 'function') renderLeaderboard();
     showFormMsg('pit-msg', '↩️ Last pit submission undone.', true);
   }
   const tbaMatchLookup = {};
@@ -1979,6 +2056,7 @@ setInterval(refreshPitDisplay, 30000);
       if (typeof renderScoutingData === 'function') renderScoutingData();
       if (typeof renderPitProgress === 'function') renderPitProgress();
       if (typeof renderInsights === 'function') renderInsights();
+      if (typeof renderLeaderboard === 'function') renderLeaderboard();
       return;
     }
     try {
@@ -1986,11 +2064,7 @@ setInterval(refreshPitDisplay, 30000);
       if (mData && Array.isArray(mData.results)) {
         mData.results.forEach(r => {
           let details = {};
-          try { details = JSON.parse(r.data_json || '{}'); } catch (_) {}
-          if (Array.isArray(details._autoStrokes) && details._autoStrokes.length) {
-            if (!teamAutoHistory[r.team_num]) teamAutoHistory[r.team_num] = [];
-            teamAutoHistory[r.team_num].push(...details._autoStrokes);
-          }
+          try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           matchEntries.push({
             id: r.id,
             match: r.match_num,
@@ -2006,7 +2080,7 @@ setInterval(refreshPitDisplay, 30000);
       if (pData && Array.isArray(pData.results)) {
         pData.results.forEach(r => {
           let details = {};
-          try { details = JSON.parse(r.data_json || '{}'); } catch (_) {}
+          try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           pitEntries.push({
             id: r.id,
             team: r.team_num,
@@ -2016,9 +2090,11 @@ setInterval(refreshPitDisplay, 30000);
           });
         });
       }
+      rebuildTeamAutoHistory();
       if (typeof renderScoutingData === 'function') renderScoutingData();
       if (typeof renderPitProgress === 'function') renderPitProgress();
       if (typeof renderInsights === 'function') renderInsights();
+      if (typeof renderLeaderboard === 'function') renderLeaderboard();
     } catch (_) {}
   }
 
@@ -2406,14 +2482,15 @@ setInterval(refreshPitDisplay, 30000);
       showGlobalError('No ' + (isPit ? 'pit' : 'match') + ' entries to export.');
       return;
     }
-    const keys = Array.from(new Set(rows.flatMap(r => Object.keys(r.details || {}).filter(k => k !== '_autoStrokes'))));
+    const normRows = rows.map(r => ({ row: r, details: normalizeDetails(r.details) }));
+    const keys = Array.from(new Set(normRows.flatMap(x => Object.keys(x.details).filter(k => k !== '_autoStrokes'))));
     const headers = isPit ? ['Team', 'Scout', 'Time', ...keys] : ['Match', 'Team', 'Position', 'Scout', 'Time', ...keys];
     const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [headers.map(escCsv).join(',')];
-    rows.forEach(r => {
+    normRows.forEach(({ row: r, details }) => {
       const base = isPit ? [r.team, r.scout, r.time] : [r.match, r.team, r.pos, r.scout, r.time];
       const vals = keys.map(k => {
-        const v = r.details ? r.details[k] : '';
+        const v = details[k] ?? '';
         return Array.isArray(v) ? v.join('; ') : v;
       });
       lines.push([...base, ...vals].map(escCsv).join(','));

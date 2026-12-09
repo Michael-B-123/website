@@ -131,6 +131,10 @@ async function handleAuth(request, env) {
         if (row.name) name = row.name;
         if (['scout', 'scouting_lead', 'admin'].includes(row.role)) role = row.role;
         if (row.access_level) accessLevel = row.access_level;
+        if (admins.includes(email) && (row.role !== 'admin' || row.access_level === 'revoked')) {
+          await env.DB.prepare('UPDATE team_users SET role = ?, access_level = ? WHERE LOWER(email) = ?')
+            .bind('admin', 'active', email).run();
+        }
       } else {
         const initRole = admins.includes(email) ? 'admin' : (leads.includes(email) ? 'scouting_lead' : 'scout');
         await env.DB.prepare('INSERT OR IGNORE INTO team_users (email, name, role, access_level) VALUES (?, ?, ?, ?)').bind(email, name, initRole, 'active').run();
