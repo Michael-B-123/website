@@ -1073,15 +1073,42 @@ function saveScoutingForm() {
       return;
     }
     const team = document.getElementById('insightsTeamSelect').value;
-    
+    const teamMatches = matchEntries.filter(e => String(e.team) === String(team));
+    let scoutAvgText = 'No match scouting reports submitted yet for Team ' + team + '.';
+    if (teamMatches.length) {
+      let totalSum = 0;
+      teamMatches.forEach(m => {
+        Object.entries(m.details || {}).forEach(([k, v]) => {
+          if (k === '_autoStrokes') return;
+          const num = Number(v);
+          if (Number.isFinite(num) && v !== '' && typeof v !== 'boolean') totalSum += num;
+        });
+      });
+      const avgScore = (totalSum / teamMatches.length).toFixed(2);
+      scoutAvgText = `<strong>${avgScore}</strong> avg scouted score across <strong>${teamMatches.length}</strong> match(es).`;
+    }
+
     const trends = {};
     const pts = (trends[team] || []).map((v, i) => (i * 44 + 10) + ',' + (60 - v * 2.2)).join(' ');
     const trendCard = '<div class="card" style="margin-top:1.25rem;"><h3>📈 Qualification Cycle Trend — Team ' + team + '</h3><svg width="240" height="65" style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px;"><polyline fill="none" stroke="#ffffff" stroke-width="2.5" points="' + pts + '"/></svg><p class="muted" style="font-size:0.82rem; margin-top:0.4rem;">Quals 1 → Quals 6 (Cycles / Match)</p></div>';
     const data = teamInsightsData[team] || {
       pit: 'No pit scouting reports submitted yet for Team ' + team + '.',
-      match: 'No match scouting reports submitted yet for Team ' + team + '.'
+      match: scoutAvgText
     };
     container.innerHTML = `<div class="grid-2">
+      <div class="card">
+        <h3>📊 Scout-Measured Avg OPR — Team ${team || '—'}</h3>
+        <p>${scoutAvgText}</p>
+      </div>
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
+          <h3 style="margin:0;">🌐 TBA Official Data — Team ${team || '—'}</h3>
+          <button class="btn btn-secondary btn-sm" onclick="loadTBAInsightsForTeam(true)">↻ Refresh TBA</button>
+        </div>
+        <div id="insights-tba-box" class="muted" style="font-size:0.88rem;">Select an active event to load TBA OPR / DPR / CCWM &amp; COPRs.</div>
+      </div>
+    </div>
+    <div class="grid-2" style="margin-top:1.25rem;">
       <div class="card">
         <h3>🔧 Pit Scouting Summary — Team ${team}</h3>
         <p>${data.pit}</p>
@@ -1196,6 +1223,7 @@ function saveScoutingForm() {
       <div id="filter-results" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
     </div>`;
     drawHeatmap(team);
+    if (typeof loadTBAInsightsForTeam === 'function') loadTBAInsightsForTeam(false);
     checkAutoCollisions();
     calcRPCutoff();
     runTeamFilter();
@@ -2303,3 +2331,62 @@ setInterval(refreshPitDisplay, 30000);
   document.addEventListener('DOMContentLoaded', () => {
     updateNetworkStatus(!navigator.onLine);
   });
+
+// --- Cached TBA OPR / DPR / CCWM / COPRs for Team Insights (5-minute cache) ---
+  const tbaStatsCache = {};
+  const TBA_CACHE_TTL_MS = 5 * 60 * 1000;
+
+  async function loadTBAInsightsForTeam(forceRefresh) {
+    const box = document.getElementById('insights-tba-box');
+    const team = (document.getElementById('insightsTeamSelect')?.value || '').trim();
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!box) return;
+    if (!ev || !team) {
+      box.textContent = 'Select an active event and team to view TBA official stats.';
+      return;
+    }
+
+    const cached = tbaStatsCache[ev];
+    const isFresh = cached && (Date.now() - cached.fetchedAt) < TBA_CACHE_TTL_MS;
+    if (!isFresh || forceRefresh) {
+      box.textContent = 'Loading TBA stats...';
+      try {
+        const [oprsRes, coprsRes] = await Promise.all([
+          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs', { credentials: 'same-origin' }),
+          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs', { credentials: 'same-origin' })
+        ]);
+        const oprs = oprsRes.ok ? await oprsRes.json() : null;
+        const coprs = coprsRes.ok ? await coprsRes.json() : null;
+        tbaStatsCache[ev] = { oprs, coprs, fetchedAt: Date.now() };
+      } catch (err) {
+        box.textContent = '⚠️ Unable to load TBA stats: ' + (err && err.message ? err.message : 'Network error');
+        return;
+      }
+    }
+
+    const entry = tbaStatsCache[ev];
+    const tKey = 'frc' + team;
+    const opr = entry?.oprs?.oprs?.[tKey];
+    const dpr = entry?.oprs?.dprs?.[tKey];
+    const ccwm = entry?.oprs?.ccwms?.[tKey];
+    const coprs = entry?.coprs || {};
+    const fmt = v => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
+    const coprKeys = ['Hub Auto Fuel Count', 'Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'totalTowerPoints', 'rp'];
+    const coprItems = coprKeys
+      .filter(k => coprs[k] && typeof coprs[k][tKey] === 'number')
+      .map(k => `<span class="badge">${k}: ${fmt(coprs[k][tKey])}</span>`)
+      .join(' ');
+
+    if (opr === undefined && dpr === undefined && !coprItems) {
+      box.textContent = `No TBA OPR/COPR data published yet for Team ${team} at ${ev}.`;
+      return;
+    }
+    const syncedAt = new Date(entry.fetchedAt).toLocaleTimeString();
+    box.innerHTML = `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.45rem;">
+      <span><strong>OPR:</strong> ${fmt(opr)}</span>
+      <span><strong>DPR:</strong> ${fmt(dpr)}</span>
+      <span><strong>CCWM:</strong> ${fmt(ccwm)}</span>
+    </div>
+    ${coprItems ? `<div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.35rem;">${coprItems}</div>` : ''}
+    <div class="muted" style="font-size:0.76rem;">Cached for 5 mins • Last synced: ${syncedAt}</div>`;
+  }
