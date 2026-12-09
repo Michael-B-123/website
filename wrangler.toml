@@ -6,7 +6,3 @@ compatibility_date = "2026-01-01"
 binding = "DB"
 database_name = "robotics-db"
 database_id = "YOUR_D1_DATABASE_ID"
-
-[[r2_buckets]]
-binding = "MEDIA_BUCKET"
-bucket_name = "robotics-media"

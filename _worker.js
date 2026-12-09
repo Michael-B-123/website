@@ -334,49 +334,6 @@ async function handleSchedule(request, env) {
   return jsonErr('Method not allowed.', 405);
 }
 
-async function handleMedia(request, url, env) {
-  if (!env.MEDIA_BUCKET) return jsonErr('R2 bucket binding (MEDIA_BUCKET) is not configured.', 503);
-  if (request.method === 'GET') {
-    const key = (url.searchParams.get('key') || '').trim();
-    if (!key) {
-      const listed = await env.MEDIA_BUCKET.list({ limit: 100 });
-      const files = (listed.objects || []).map(o => ({ key: o.key, size: o.size, uploaded: o.uploaded, url: `/api/media?key=${encodeURIComponent(o.key)}` }));
-      return Response.json({ ok: true, files });
-    }
-    const obj = await env.MEDIA_BUCKET.get(key);
-    if (!obj) return jsonErr('File not found in R2.', 404);
-    const headers = new Headers();
-    obj.writeHttpMetadata(headers);
-    headers.set('ETag', obj.httpEtag);
-    headers.set('Cache-Control', 'private, max-age=3600');
-    return new Response(obj.body, { headers });
-  }
-  const email = extractAccessEmail(request);
-  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
-  if (request.method === 'POST') {
-    const ct = request.headers.get('Content-Type') || '';
-    if (!ct.includes('multipart/form-data')) return jsonErr('Expected multipart/form-data upload.', 400);
-    const formData = await request.formData();
-    const file = formData.get('file');
-    if (!file || typeof file === 'string') return jsonErr('Missing file field in upload.', 400);
-    if (file.size > 10 * 1024 * 1024) return jsonErr('File exceeds 10 MB limit.', 413);
-    const safeName = (file.name || 'upload').replace(/[^a-zA-Z0-9._-]/g, '_');
-    const key = `${Date.now()}-${safeName}`;
-    await env.MEDIA_BUCKET.put(key, file.stream(), {
-      httpMetadata: { contentType: file.type || 'application/octet-stream' },
-      customMetadata: { uploadedBy: email }
-    });
-    return Response.json({ ok: true, key, url: `/api/media?key=${encodeURIComponent(key)}` }, { status: 201 });
-  }
-  if (request.method === 'DELETE') {
-    const key = (url.searchParams.get('key') || '').trim();
-    if (!key) return jsonErr('Missing ?key= parameter.', 400);
-    await env.MEDIA_BUCKET.delete(key);
-    return Response.json({ ok: true });
-  }
-  return jsonErr('Method not allowed.', 405);
-}
-
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -504,7 +461,6 @@ export default {
       if (url.pathname === '/api/inventory') { await ensureSchema(env.DB); return await handleInventory(request, env); }
       if (url.pathname === '/api/resources') { await ensureSchema(env.DB); return await handleResources(request, env); }
       if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
-      if (url.pathname === '/api/media') return await handleMedia(request, url, env);
       if (url.pathname === '/api/d1-stats' && request.method === 'GET') {
         if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
         const caller = extractAccessEmail(request);
