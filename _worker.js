@@ -533,7 +533,7 @@ export default {
             env.DB.prepare('DELETE FROM scouting_matches WHERE event_key = ?').bind(ev),
             env.DB.prepare('DELETE FROM pit_reports WHERE event_key = ?').bind(ev)
           ]);
-          return jsonOk({ ok: true, deletedEvent: ev });
+          return Response.json({ ok: true, deletedEvent: ev });
         }
         await env.DB.batch([
           env.DB.prepare('DELETE FROM scouting_matches'),
