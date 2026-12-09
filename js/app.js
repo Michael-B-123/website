@@ -238,6 +238,31 @@
     const posVal = document.getElementById('matchPosSelect').value;
     const team = document.getElementById('matchTeamSelect').value;
     if (!matchVal || !posVal || !team) { showFormMsg('match-msg', '⚠️ Please fill out Match Number, Position, and Team before submitting.', true); return; }
+    if (!matchVal.startsWith('PR') && !isOffline) {
+      if (!Object.keys(tbaMatchLookup).length) {
+        try {
+          const mRes = await fetch('/api/tba?event=' + encodeURIComponent(activeEvent) + '&endpoint=matches/simple', { credentials: 'same-origin' });
+          if (mRes.ok) {
+            const matches = await mRes.json();
+            if (Array.isArray(matches)) {
+              matches.forEach(m => {
+                const label = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('P' + m.set_number) : ('F' + m.match_number));
+                const r = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
+                const b = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
+                tbaMatchLookup[label] = {
+                  'Red 1': r[0] || '', 'Red 2': r[1] || '', 'Red 3': r[2] || '',
+                  'Blue 1': b[0] || '', 'Blue 2': b[1] || '', 'Blue 3': b[2] || ''
+                };
+              });
+            }
+          }
+        } catch (_) {}
+      }
+      if (Object.keys(tbaMatchLookup).length && !tbaMatchLookup[matchVal]) {
+        showFormMsg('match-msg', `⚠️ Match "${matchVal}" does not exist in the TBA schedule for ${activeEvent}.`, true);
+        return;
+      }
+    }
     const isDup = matchEntries.some(e => e.match.toUpperCase() === matchVal && e.pos === posVal);
     if (isDup) {
       showFormMsg('match-msg', '⚠️ Duplicate blocked: ' + matchVal + ' (' + posVal + ') has already been scouted!', true);
