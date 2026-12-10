@@ -426,6 +426,31 @@ export default {
       if (url.pathname === '/api/scout') { await ensureSchema(env.DB); return await handleScout(request, url, env); }
       if (url.pathname === '/api/pit') { await ensureSchema(env.DB); return await handlePit(request, url, env); }
       if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
+      if (url.pathname === '/api/picklist') {
+        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+        const caller = extractAccessEmail(request);
+        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        await ensureSchema(env.DB);
+        const ev = (url.searchParams.get('event') || '').trim();
+        if (request.method === 'GET') {
+          if (!ev) return Response.json({ ok: true, picked: [] }, { headers: { 'Cache-Control': 'no-store' } });
+          const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('picklist_picked_' + ev).first();
+          let picked = [];
+          try { if (row && row.value) picked = JSON.parse(row.value); } catch (_) {}
+          return Response.json({ ok: true, picked: Array.isArray(picked) ? picked : [] }, { headers: { 'Cache-Control': 'no-store' } });
+        }
+        if (request.method === 'POST') {
+          const { body, error } = await parseJsonBody(request);
+          if (error) return error;
+          const eventKey = String(body.event_key || ev || '').trim();
+          if (!eventKey) return jsonErr('event_key is required.', 400);
+          const picked = Array.isArray(body.picked) ? body.picked.map(String) : [];
+          await env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)')
+            .bind('picklist_picked_' + eventKey, JSON.stringify(picked)).run();
+          return Response.json({ ok: true, picked });
+        }
+        return jsonErr('Method not allowed.', 405);
+      }
       if (url.pathname === '/api/d1-stats' && request.method === 'GET') {
         if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
         const caller = extractAccessEmail(request);

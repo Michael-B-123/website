@@ -167,6 +167,7 @@
     if (id === 'admin-audit' && typeof loadAuditLog === 'function') loadAuditLog();
     if (id === 'pitdisplay' && typeof refreshPitDisplay === 'function') refreshPitDisplay();
     if (id === 'leaderboard' && typeof renderLeaderboard === 'function') renderLeaderboard();
+    if (id === 'picklist' && typeof loadPicklist === 'function') loadPicklist();
     if (id === 'insights' && typeof renderInsights === 'function') renderInsights();
     if (id === 'scoutdata' && typeof renderScoutingData === 'function') renderScoutingData();
   }
@@ -654,7 +655,7 @@ renderScoutingData();
 // --- Admin RBAC ---
   
   function applyRolePermissions(role) {
-    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard']);
+    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist']);
     const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder']);
     document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
@@ -1309,6 +1310,101 @@ function saveScoutingForm() {
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaCcwm) + '</td>' +
       '</tr>'
     ).join('');
+  }
+
+  // --- Alliance Picklist (Offense / Defense / DNP) ---
+  let pickedTeamsSet = new Set();
+  async function loadPicklist() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (ev) {
+      try {
+        const data = await apiFetch('/api/picklist?event=' + encodeURIComponent(ev));
+        pickedTeamsSet = new Set((data?.picked || []).map(String));
+      } catch (_) {}
+    }
+    renderPicklist();
+  }
+  async function togglePicklistTeam(teamNum) {
+    const key = String(teamNum);
+    if (pickedTeamsSet.has(key)) pickedTeamsSet.delete(key);
+    else pickedTeamsSet.add(key);
+    renderPicklist();
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (ev) {
+      try {
+        await apiFetch('/api/picklist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ event_key: ev, picked: Array.from(pickedTeamsSet) })
+        });
+      } catch (_) {}
+    }
+  }
+  function renderPicklist() {
+    const offEl = document.getElementById('picklist-offense');
+    const defEl = document.getElementById('picklist-defense');
+    const dnpEl = document.getElementById('picklist-dnp');
+    const statusEl = document.getElementById('picklist-status');
+    if (!offEl || !defEl || !dnpEl) return;
+
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+    if (ev && !tbaStatsCache[ev]?.oprs && !renderPicklist._fetching && typeof loadTBAInsightsForTeam === 'function') {
+      renderPicklist._fetching = true;
+      loadTBAInsightsForTeam(false).finally(() => { renderPicklist._fetching = false; renderPicklist(); });
+    }
+    if (!teams.length) {
+      if (statusEl) statusEl.textContent = 'No teams loaded. Select an event in Event Manager.';
+      offEl.innerHTML = defEl.innerHTML = dnpEl.innerHTML = '<span class="muted" style="font-size:0.84rem;">No teams.</span>';
+      return;
+    }
+
+    const off = [], def = [], dnp = [];
+    teams.forEach(t => {
+      const tm = matchEntries.filter(e => String(e.team) === String(t.num));
+      let offCount = 0, defCount = 0, probCount = 0;
+      tm.forEach(m => {
+        const d = normalizeDetails(m.details);
+        if (d['Main Role'] === 'Defense/Ferry') defCount++;
+        else if (d['Main Role'] === 'Shooting') offCount++;
+        if (d['Had problems?'] === 'Yes') probCount++;
+      });
+      const sc = getTeamScoutAvg(t.num);
+      const mc = getTeamMaxClimb(t.num);
+      const oprVal = typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null;
+      const sortScore = oprVal !== null ? oprVal : (sc.avg !== null ? sc.avg : -1);
+      const item = { num: t.num, name: t.name, scAvg: sc.avg, mcLabel: mc.label, oprVal, probCount, sortScore };
+
+      if (probCount > 2) dnp.push(item);
+      else if (defCount > offCount) def.push(item);
+      else off.push(item);
+    });
+
+    const byScore = (a, b) => b.sortScore - a.sortScore || (Number(a.num) - Number(b.num));
+    off.sort(byScore); def.sort(byScore); dnp.sort(byScore);
+
+    if (statusEl) {
+      statusEl.textContent = `${off.length} Offense · ${def.length} Defense · ${dnp.length} DNP · ${pickedTeamsSet.size} Picked` + (ev ? ` · Event: ${ev}` : '');
+    }
+
+    const renderList = (arr, emptyMsg) => arr.map((item, idx) => {
+      const isPicked = pickedTeamsSet.has(String(item.num));
+      const oprTxt = item.oprVal !== null ? item.oprVal.toFixed(1) : '—';
+      const scTxt = item.scAvg !== null ? item.scAvg.toFixed(1) : '—';
+      return `<div onclick="togglePicklistTeam('${escHtml(item.num)}')" style="cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
+          <strong>#${idx + 1} Team ${escHtml(item.num)} — ${escHtml(item.name)}</strong>
+          ${isPicked ? '<span class="badge badge-warn">Picked</span>' : ''}
+        </div>
+        <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
+          Scout Avg: <strong>${scTxt}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong> · OPR: <strong>${oprTxt}</strong> · Problems: <strong>${item.probCount}</strong>
+        </div>
+      </div>`;
+    }).join('') || `<span class="muted" style="font-size:0.84rem;">${emptyMsg}</span>`;
+
+    offEl.innerHTML = renderList(off, 'No offense teams.');
+    defEl.innerHTML = renderList(def, 'No defense teams.');
+    dnpEl.innerHTML = renderList(dnp, 'No DNP teams.');
   }
   // --- 5. Scout Shift Scheduler ---
   function toMins(t) {

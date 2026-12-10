@@ -36,6 +36,7 @@
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('scoutdata', this)">Scouting Data</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('insights', this)">Team Insights</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('leaderboard', this)">Leaderboard</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('picklist', this)">Picklist</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">Scouting Scheduler</button>
     </div>
@@ -261,6 +262,33 @@
           <thead id="leaderboard-thead"></thead>
           <tbody id="leaderboard-tbody"></tbody>
         </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="view-picklist" class="view">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+        <div>
+          <h2>🎯 Alliance Picklist</h2>
+          <p class="muted" style="font-size:0.88rem;">Auto-sorted into Offense, Defense, and DNP (&gt;2 problem matches). Click any team to mark as picked across all devices.</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="loadPicklist()">↻ Refresh</button>
+      </div>
+      <div id="picklist-status" class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;"></div>
+      <div class="grid-3">
+        <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
+          <h3 style="margin-bottom:0.5rem; color:var(--green);">⚔️ Offense</h3>
+          <div id="picklist-offense" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+        </div>
+        <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
+          <h3 style="margin-bottom:0.5rem; color:var(--cyan);">🛡️ Defense</h3>
+          <div id="picklist-defense" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+        </div>
+        <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
+          <h3 style="margin-bottom:0.5rem; color:var(--red);">🚫 DNP (&gt;2 Problems)</h3>
+          <div id="picklist-dnp" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+        </div>
       </div>
     </div>
   </section>
