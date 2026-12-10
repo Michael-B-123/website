@@ -114,6 +114,8 @@
     const w = Math.min(0.7, officialMatches / 6);
     return (1 - w) * sc.avg + w * oprVal;
   }
+  const tbaStatsCache = {};
+  const TBA_CACHE_TTL_MS = 5 * 60 * 1000;
   window.addEventListener('error', (event) => {
     if (event && event.message) showGlobalError(event.message);
   });
@@ -2530,8 +2532,6 @@ setInterval(() => {
   });
 
 // --- Cached TBA OPR / DPR / CCWM / COPRs for Team Insights (5-minute cache) ---
-  const tbaStatsCache = {};
-  const TBA_CACHE_TTL_MS = 5 * 60 * 1000;
 
   async function loadTBAInsightsForTeam(forceRefresh) {
     const box = document.getElementById('insights-tba-box');
