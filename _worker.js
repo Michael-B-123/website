@@ -477,7 +477,8 @@ export default {
         if (ev) {
           await env.DB.batch([
             env.DB.prepare('DELETE FROM scouting_matches WHERE event_key = ?').bind(ev),
-            env.DB.prepare('DELETE FROM pit_reports WHERE event_key = ?').bind(ev)
+            env.DB.prepare('DELETE FROM pit_reports WHERE event_key = ?').bind(ev),
+            env.DB.prepare('DELETE FROM app_settings WHERE key = ?').bind('picklist_picked_' + ev)
           ]);
           return Response.json({ ok: true, deletedEvent: ev });
         }

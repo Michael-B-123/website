@@ -218,7 +218,6 @@
     if (typeof renderAdmin === 'function') renderAdmin();
     if (typeof renderInsights === 'function') renderInsights();
     if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
-    if (typeof loadD1ScoutingData === 'function') loadD1ScoutingData();
     if (typeof restoreActiveEvent === 'function') restoreActiveEvent();
     if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
 
@@ -454,7 +453,7 @@
   // --- Shared Team List ---
   const teams = [];
   function renderTeams() {
-    const opts = teams.map(t => `<option value="${t.num}">Team ${t.num} — ${t.name}</option>`).join('');
+    const opts = teams.map(t => `<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('');
     const emptyOpt = '<option value="">-- No Teams Loaded --</option>';
     document.getElementById('matchTeamSelect').innerHTML = teams.length ? '<option value="">Team...</option>' + opts : emptyOpt;
     document.getElementById('pitTeamSelect').innerHTML = teams.length ? opts : emptyOpt;
@@ -466,7 +465,7 @@
       } else {
         evTeamsEl.innerHTML = `<div class="muted" style="font-size:0.85rem; margin-bottom:0.5rem;"><strong>Event Teams (${teams.length}):</strong></div>` +
           '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:0.4rem;">' +
-          teams.map(t => `<div style="background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><strong>Team ${t.num}</strong> — ${t.name}</div>`).join('') +
+          teams.map(t => `<div style="background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><strong>Team ${escHtml(t.num)}</strong> — ${escHtml(t.name)}</div>`).join('') +
           '</div>';
       }
     }
@@ -847,19 +846,20 @@ renderScoutingData();
     const isReq = m.required !== false;
     const reqAttr = `data-required="${isReq}"`;
     const reqStar = isReq ? ' <span style="color:var(--red);">*</span>' : '';
-    const subHtml = m.subtitle ? `<div class="muted" style="font-size:0.78rem; margin-bottom:0.25rem;">${m.subtitle}</div>` : '';
-    const condAttr = `data-show-if="${(m.showIf || '').replace(/"/g, '&quot;')}" ${reqAttr}`;
+    const safeName = escHtml(m.name);
+    const subHtml = m.subtitle ? `<div class="muted" style="font-size:0.78rem; margin-bottom:0.25rem;">${escHtml(m.subtitle)}</div>` : '';
+    const condAttr = `data-show-if="${escHtml(m.showIf || '')}" ${reqAttr}`;
     const condStyle = m.showIf ? 'display:none;' : '';
     const cid = m.target === 'match' ? 'custom-scouting-metrics' : 'custom-pit-metrics';
     if (m.type === 'slider') {
-      return `<div class="scout-field" data-type="slider" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
-        <label style="color:var(--text);">${m.name}: <strong id="val-m-${i}">${m.val || 3}</strong>/5</label>
+      return `<div class="scout-field" data-type="slider" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
+        <label style="color:var(--text);">${safeName}: <strong id="val-m-${i}">${m.val || 3}</strong>/5</label>
         <input type="range" min="1" max="5" value="${m.val || 3}" oninput="document.getElementById('val-m-${i}').textContent=this.value; updateConditionalFields('${cid}');" style="margin-bottom:0;" />
       </div>`;
     }
     if (m.type === 'range') {
-      return `<div class="scout-field" data-type="range" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
-        <label style="color:var(--text);">${m.name} ${reqStar}</label>${subHtml}
+      return `<div class="scout-field" data-type="range" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
+        <label style="color:var(--text);">${safeName} ${reqStar}</label>${subHtml}
         <div style="display:flex; gap:0.5rem;">
           <input type="number" placeholder="Min" value="" style="margin:0;" />
           <input type="number" placeholder="Max" value="" style="margin:0;" />
@@ -867,39 +867,39 @@ renderScoutingData();
       </div>`;
     }
     if (m.type === 'multi') {
-      return `<div class="scout-field" data-type="multi" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
-        <label style="color:var(--text);" style="display:block; margin-bottom:0.3rem;">${m.name} ${reqStar}</label>${subHtml}
+      return `<div class="scout-field" data-type="multi" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
+        <label style="color:var(--text); display:block; margin-bottom:0.3rem;">${safeName} ${reqStar}</label>${subHtml}
         <div style="display:flex; flex-wrap:wrap; gap:0.75rem;">
-          ${(m.opts || ['Option A', 'Option B']).map(o => `<label style="display:flex; align-items:center; gap:0.3rem; cursor:pointer; font-size:0.88rem;"><input type="checkbox" onchange="const ot=this.closest('.scout-field').querySelector('.other-text-input'); if(ot && this.parentElement.textContent.trim()==='Other') ot.style.display=this.checked?'block':'none'; updateConditionalFields('${cid}');" style="width:auto; margin:0;" /> ${o}</label>`).join('')}
+          ${(m.opts || ['Option A', 'Option B']).map(o => `<label style="display:flex; align-items:center; gap:0.3rem; cursor:pointer; font-size:0.88rem;"><input type="checkbox" onchange="const ot=this.closest('.scout-field').querySelector('.other-text-input'); if(ot && this.parentElement.textContent.trim()==='Other') ot.style.display=this.checked?'block':'none'; updateConditionalFields('${cid}');" style="width:auto; margin:0;" /> ${escHtml(o)}</label>`).join('')}
         </div>
       <input type="text" class="other-text-input" placeholder="Other (please specify)..." style="display:none; margin-top:0.4rem; margin-bottom:0;" /></div>`;
     }
     if (m.type === 'single') {
-      return `<div class="scout-field" data-type="single" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
-        <label style="color:var(--text);" style="display:block; margin-bottom:0.3rem;">${m.name} ${reqStar}</label>${subHtml}
+      return `<div class="scout-field" data-type="single" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
+        <label style="color:var(--text); display:block; margin-bottom:0.3rem;">${safeName} ${reqStar}</label>${subHtml}
         <div style="display:flex; flex-wrap:wrap; gap:0.75rem;">
-          ${(m.opts || ['Yes', 'No']).map((o, idx) => `<label style="display:flex; align-items:center; gap:0.3rem; cursor:pointer; font-size:0.88rem;"><input type="radio" name="radio-${i}" onchange="const ot=this.closest('.scout-field').querySelector('.other-text-input'); if(ot) ot.style.display=(this.parentElement.textContent.trim()==='Other' && this.checked)?'block':'none'; updateConditionalFields('${cid}');" style="width:auto; margin:0;" /> ${o}</label>`).join('')}
+          ${(m.opts || ['Yes', 'No']).map((o, idx) => `<label style="display:flex; align-items:center; gap:0.3rem; cursor:pointer; font-size:0.88rem;"><input type="radio" name="radio-${i}" onchange="const ot=this.closest('.scout-field').querySelector('.other-text-input'); if(ot) ot.style.display=(this.parentElement.textContent.trim()==='Other' && this.checked)?'block':'none'; updateConditionalFields('${cid}');" style="width:auto; margin:0;" /> ${escHtml(o)}</label>`).join('')}
         </div>
       <input type="text" class="other-text-input" placeholder="Other (please specify)..." style="display:none; margin-top:0.4rem; margin-bottom:0;" /></div>`;
     }
     if (m.type === 'pos_int' || m.type === 'pos_dec') {
       const step = m.type === 'pos_int' ? '1' : 'any';
       const ph = m.type === 'pos_int' ? 'Enter whole number (0, 1, 2...)' : 'Enter positive number...';
-      return `<div class="scout-field" data-type="${m.type}" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
-        <label style="color:var(--text);">${m.name}${reqStar}</label>${subHtml}
+      return `<div class="scout-field" data-type="${m.type}" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
+        <label style="color:var(--text);">${safeName}${reqStar}</label>${subHtml}
         <input type="number" min="0" step="${step}" placeholder="${ph}" value="" oninput="updateConditionalFields('${cid}')" style="margin-bottom:0;" />
       </div>`;
     }
     if (m.type === 'text') {
-      return `<div class="scout-field" data-type="text" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
-        <label style="color:var(--text);">${m.name} ${reqStar}</label>${subHtml}
+      return `<div class="scout-field" data-type="text" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
+        <label style="color:var(--text);">${safeName} ${reqStar}</label>${subHtml}
         <input type="text" placeholder="Enter response..." value="" oninput="updateConditionalFields('${cid}')" style="margin-bottom:0;" />
       </div>`;
     }
     if (m.type === 'field') {
-      return `<div class="scout-field" data-type="field" data-name="${m.name}" ${condAttr} style="margin-bottom:0.75rem; width:fit-content; max-width:100%;${condStyle}">
+      return `<div class="scout-field" data-type="field" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem; width:fit-content; max-width:100%;${condStyle}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.3rem;">
-          <div><label style="color:var(--text); margin:0;">${m.name} ${reqStar}</label>${subHtml}</div>
+          <div><label style="color:var(--text); margin:0;">${safeName} ${reqStar}</label>${subHtml}</div>
           <button type="button" class="btn btn-secondary btn-sm" onclick="const c=this.closest('.scout-field').querySelector('canvas');c._strokes=[];c.dataset.marked='false';drawRebuiltField(c);updateConditionalFields('${cid}');">Clear</button>
         </div>
         <div style="background:#0d131d; border:1px solid var(--border); border-radius:8px; padding:0.5rem; display:inline-block; max-width:100%;">
@@ -1246,7 +1246,7 @@ function saveScoutingForm() {
     if (!thead || !tbody) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprData = tbaStatsCache[ev]?.oprs || {};
-    if (ev && !tbaStatsCache[ev]?.oprs && !renderLeaderboard._fetching && typeof loadTBAInsightsForTeam === 'function') {
+    if (ev && !tbaStatsCache[ev] && !renderLeaderboard._fetching && typeof loadTBAInsightsForTeam === 'function') {
       renderLeaderboard._fetching = true;
       loadTBAInsightsForTeam(false).finally(() => { renderLeaderboard._fetching = false; renderLeaderboard(); });
     }
@@ -1373,7 +1373,7 @@ function saveScoutingForm() {
     const oprMap = oprData.oprs || {};
     const dprMap = oprData.dprs || {};
     const ccwmMap = oprData.ccwms || {};
-    if (ev && !tbaStatsCache[ev]?.oprs && !renderPicklist._fetching && typeof loadTBAInsightsForTeam === 'function') {
+    if (ev && !tbaStatsCache[ev] && !renderPicklist._fetching && typeof loadTBAInsightsForTeam === 'function') {
       renderPicklist._fetching = true;
       loadTBAInsightsForTeam(false).finally(() => { renderPicklist._fetching = false; renderPicklist(); });
     }
@@ -1503,7 +1503,8 @@ function saveScoutingForm() {
 
     const makeSelect = (selected) => `
       <select class="sched-cell-select" onchange="updateRowBusyStates(this.closest('tr'))" style="margin:0; padding:0.25rem 0.4rem; font-size:0.85rem;">
-        ${scouts.map(s => `<option value="${s}" ${s === selected ? 'selected' : ''}>${s}</option>`).join('')}
+        ${selected === '—' ? '<option value="—" selected>—</option>' : '<option value="—">—</option>'}
+        ${scouts.map(s => `<option value="${escHtml(s)}" ${s === selected ? 'selected' : ''}>${escHtml(s)}</option>`).join('')}
       </select>`;
 
     out.innerHTML = warn + `
@@ -1528,17 +1529,17 @@ function saveScoutingForm() {
     const selects = Array.from(tr.querySelectorAll('select.sched-cell-select'));
     const chosenInRow = selects.map(s => s.value);
     const rowCounts = {};
-    chosenInRow.forEach(v => { rowCounts[v] = (rowCounts[v] || 0) + 1; });
+    chosenInRow.forEach(v => { if (v && v !== '—') rowCounts[v] = (rowCounts[v] || 0) + 1; });
 
     selects.forEach((sel, myIdx) => {
-      if (rowCounts[sel.value] > 1) {
+      if (sel.value !== '—' && rowCounts[sel.value] > 1) {
         sel.style.borderColor = 'var(--red)';
         sel.style.backgroundColor = 'rgba(220,38,38,0.28)';
       } else {
         sel.style.borderColor = '';
         sel.style.backgroundColor = '';
       }
-      const busyOthers = new Set(chosenInRow.filter((v, idx) => idx !== myIdx));
+      const busyOthers = new Set(chosenInRow.filter((v, idx) => idx !== myIdx && v !== '—'));
       Array.from(sel.options).forEach(opt => {
         if (busyOthers.has(opt.value)) {
           opt.style.backgroundColor = '#dc2626';
@@ -1591,7 +1592,7 @@ function saveScoutingForm() {
     out.querySelectorAll('tbody tr').forEach(tr => {
       const selects = Array.from(tr.querySelectorAll('select.sched-cell-select'));
       if (selects.length === 6) {
-        const vals = selects.map(s => s.value);
+        const vals = selects.map(s => s.value).filter(v => v && v !== '—');
         if (new Set(vals).size !== vals.length) hasDuplicate = true;
       }
     });
@@ -1746,7 +1747,7 @@ setInterval(() => {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (!ev) {
       if (statusEl) statusEl.textContent = 'No active event configured. Select an event in Event Manager.';
-      tbody.innerHTML = '<tr><td colspan="5" class="muted">No event selected.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="muted">No event selected.</td></tr>';
       return;
     }
 
@@ -1762,7 +1763,7 @@ setInterval(() => {
         return;
       }
     }
-    if (forceRefresh || !tbaStatsCache[ev]?.oprs) {
+    if (forceRefresh || !tbaStatsCache[ev]) {
       if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
     }
 
@@ -1934,6 +1935,8 @@ setInterval(() => {
       if (opt) opt.remove();
       sel.value = '';
       if (typeof tbaStatsCache !== 'undefined') delete tbaStatsCache[ev];
+      if (typeof tbaMatchesCache !== 'undefined') delete tbaMatchesCache[ev];
+      if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
       await onEventChange();
       if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data.'; }
     } catch (err) {
@@ -1982,6 +1985,8 @@ setInterval(() => {
     if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
     if (!skipSave && typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
     if (typeof refreshPitDisplay === 'function') refreshPitDisplay();
+    if (document.getElementById('view-picklist')?.classList.contains('active') && typeof loadPicklist === 'function') loadPicklist();
+    if (document.getElementById('view-match-schedule')?.classList.contains('active') && typeof renderMatchSchedule === 'function') renderMatchSchedule(false);
   }
 
   function downloadBackupJSON() {
@@ -2114,7 +2119,7 @@ setInterval(() => {
       const pitCount = pitEntries.filter(e => String(e.team) === String(t)).length;
       const tKey = 'frc' + t;
       return `<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">
-        <strong>Team ${t}</strong>
+        <strong>Team ${escHtml(t)}</strong>
         <p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">
           Scout Avg: <strong>${sc.avg !== null ? sc.avg.toFixed(2) : '—'}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'})<br/>
           Pit Reports: <strong>${pitCount}</strong><br/>
@@ -2375,9 +2380,6 @@ setInterval(() => {
     }
     sel.value = activeEv;
     await onEventChange(true);
-    if (document.getElementById('page-match-schedule')?.classList.contains('active') && typeof renderMatchSchedule === 'function') {
-      renderMatchSchedule(false);
-    }
   }
 
 // --- Admin User Management ---
@@ -2549,13 +2551,13 @@ setInterval(() => {
           <th style="padding:0.45rem; color:var(--accent);">Blue 3</th>
         </tr></thead>
         <tbody>${rows.map(r => `<tr style="border-bottom:1px solid var(--border);">
-          <td style="padding:0.45rem;">${r.time_slot}</td>
-          <td style="padding:0.45rem;"><strong>${r.red1 || '—'}</strong></td>
-          <td style="padding:0.45rem;"><strong>${r.red2 || '—'}</strong></td>
-          <td style="padding:0.45rem;"><strong>${r.red3 || '—'}</strong></td>
-          <td style="padding:0.45rem;"><strong>${r.blue1 || '—'}</strong></td>
-          <td style="padding:0.45rem;"><strong>${r.blue2 || '—'}</strong></td>
-          <td style="padding:0.45rem;"><strong>${r.blue3 || '—'}</strong></td>
+          <td style="padding:0.45rem;">${escHtml(r.time_slot)}</td>
+          <td style="padding:0.45rem;"><strong>${escHtml(r.red1 || '—')}</strong></td>
+          <td style="padding:0.45rem;"><strong>${escHtml(r.red2 || '—')}</strong></td>
+          <td style="padding:0.45rem;"><strong>${escHtml(r.red3 || '—')}</strong></td>
+          <td style="padding:0.45rem;"><strong>${escHtml(r.blue1 || '—')}</strong></td>
+          <td style="padding:0.45rem;"><strong>${escHtml(r.blue2 || '—')}</strong></td>
+          <td style="padding:0.45rem;"><strong>${escHtml(r.blue3 || '—')}</strong></td>
         </tr>`).join('')}</tbody>
       </table></div>`;
       if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
@@ -2647,23 +2649,17 @@ setInterval(() => {
     const box = document.getElementById('insights-tba-box');
     const team = (document.getElementById('insightsTeamSelect')?.value || '').trim();
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    if (!box) return;
     if (!ev) {
       const msg = 'No active event configured. Select an event in Event Manager first.';
-      box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">⚠️ ${msg}</span>` : msg;
+      if (box) box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">⚠️ ${msg}</span>` : msg;
       if (forceRefresh) showGlobalError(msg);
-      return;
-    }
-    if (!team) {
-      const msg = 'Select a team to view TBA official stats.';
-      box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">⚠️ ${msg}</span>` : msg;
       return;
     }
 
     const cached = tbaStatsCache[ev];
     const isFresh = cached && (Date.now() - cached.fetchedAt) < TBA_CACHE_TTL_MS;
     if (!isFresh || forceRefresh) {
-      box.textContent = 'Loading TBA stats...';
+      if (box) box.textContent = 'Loading TBA stats...';
       try {
         const [oprsRes, coprsRes] = await Promise.all([
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs', { credentials: 'same-origin' }),
@@ -2673,9 +2669,17 @@ setInterval(() => {
         const coprs = coprsRes.ok ? await coprsRes.json() : null;
         tbaStatsCache[ev] = { oprs, coprs, fetchedAt: Date.now() };
       } catch (err) {
-        box.textContent = '⚠️ Unable to load TBA stats: ' + (err && err.message ? err.message : 'Network error');
+        tbaStatsCache[ev] = { oprs: null, coprs: null, fetchedAt: Date.now() };
+        if (box) box.textContent = '⚠️ Unable to load TBA stats: ' + (err && err.message ? err.message : 'Network error');
         return;
       }
+    }
+
+    if (!box) return;
+    if (!team) {
+      const msg = 'Select a team to view TBA official stats.';
+      box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">⚠️ ${msg}</span>` : msg;
+      return;
     }
 
     const entry = tbaStatsCache[ev];
