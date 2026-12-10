@@ -106,6 +106,14 @@
     const ok = rows.filter(m => normalizeDetails(m.details)['Had problems?'] !== 'Yes').length;
     return (ok / rows.length) * 100;
   }
+  function getTeamDerivedOpr(teamNum, oprVal) {
+    const sc = getTeamScoutAvg(teamNum);
+    if (oprVal === null || !Number.isFinite(oprVal)) return sc.avg;
+    if (sc.avg === null) return oprVal;
+    const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
+    const w = Math.min(0.7, officialMatches / 6);
+    return (1 - w) * sc.avg + w * oprVal;
+  }
   window.addEventListener('error', (event) => {
     if (event && event.message) showGlobalError(event.message);
   });
@@ -1115,17 +1123,23 @@ function saveScoutingForm() {
       return;
     }
     const team = document.getElementById('insightsTeamSelect').value;
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const tbaOprVal = tbaStatsCache[ev]?.oprs?.oprs?.['frc' + team];
+    const oprNum = (typeof tbaOprVal === 'number' && Number.isFinite(tbaOprVal)) ? tbaOprVal : null;
     const sc = getTeamScoutAvg(team);
     const mc = getTeamMaxClimb(team);
+    const derived = getTeamDerivedOpr(team, oprNum);
     const scoutAvgText = sc.count
       ? `<strong>${sc.avg.toFixed(2)}</strong> avg scouted score across <strong>${sc.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong>.`
       : 'No match scouting reports submitted yet for Team ' + team + '.';
+    const derivedText = derived !== null ? `<strong>${derived.toFixed(2)}</strong>` : '—';
 
     const teamPits = pitEntries.filter(e => String(e.team) === String(team));
     container.innerHTML = `<div class="grid-2">
       <div class="card">
         <h3>📊 Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
         <p>${scoutAvgText}</p>
+        <p class="muted" style="font-size:0.85rem; margin-top:0.4rem;">Derived OPR (0.7 cap): ${derivedText}</p>
       </div>
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
@@ -1237,6 +1251,7 @@ function saveScoutingForm() {
       { key: 'num', label: 'Team #' },
       { key: 'name', label: 'Name' },
       { key: 'scoutAvg', label: 'Scout Avg' },
+      { key: 'derivedOpr', label: 'Derived OPR' },
       { key: 'maxClimb', label: 'Max Climb' },
       { key: 'reliability', label: 'Reliability' },
       { key: 'matches', label: 'Matches' },
@@ -1264,16 +1279,18 @@ function saveScoutingForm() {
       const rel = getTeamReliability(t.num);
       const pitCount = pitEntries.filter(p => String(p.team) === String(t.num)).length;
       const tk = 'frc' + t.num;
+      const tbaOpr = typeof oprData.oprs?.[tk] === 'number' ? oprData.oprs[tk] : null;
       return {
         num: Number(t.num) || 0,
         name: t.name || '',
         scoutAvg: sc.avg,
+        derivedOpr: getTeamDerivedOpr(t.num, tbaOpr),
         maxClimb: mc.rank >= 0 ? mc.rank : null,
         maxClimbLabel: mc.label,
         reliability: rel,
         matches: sc.count,
         pitCount,
-        tbaOpr: typeof oprData.oprs?.[tk] === 'number' ? oprData.oprs[tk] : null,
+        tbaOpr,
         tbaDpr: typeof oprData.dprs?.[tk] === 'number' ? oprData.dprs[tk] : null,
         tbaCcwm: typeof oprData.ccwms?.[tk] === 'number' ? oprData.ccwms[tk] : null
       };
@@ -1301,6 +1318,7 @@ function saveScoutingForm() {
       '<td style="padding:0.45rem 0.6rem; font-weight:600;">' + r.num + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + escHtml(r.name) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.scoutAvg) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.derivedOpr) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + (r.maxClimb === null ? '<span class="muted">—</span>' : escHtml(r.maxClimbLabel)) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + (r.reliability === null ? '<span class="muted">—</span>' : Math.round(r.reliability) + '%') + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + r.matches + '</td>' +
