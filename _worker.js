@@ -204,9 +204,10 @@ async function handleScout(request, url, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
   if (request.method === 'GET') {
     const ev = (url.searchParams.get('event') || '').trim();
+    const baseSql = 'SELECT s.id, s.event_key, s.match_num, s.team_num, s.position, s.scout_email, COALESCE(NULLIF(u.name, \'\'), s.scout_email) AS scout_name, s.data_json, s.created_at FROM scouting_matches s LEFT JOIN team_users u ON LOWER(s.scout_email) = LOWER(u.email)';
     const stmt = ev
-      ? env.DB.prepare('SELECT id, event_key, match_num, team_num, position, scout_email, data_json, created_at FROM scouting_matches WHERE event_key = ? ORDER BY id DESC').bind(ev)
-      : env.DB.prepare('SELECT id, event_key, match_num, team_num, position, scout_email, data_json, created_at FROM scouting_matches ORDER BY id DESC');
+      ? env.DB.prepare(baseSql + ' WHERE s.event_key = ? ORDER BY s.id DESC').bind(ev)
+      : env.DB.prepare(baseSql + ' ORDER BY s.id DESC');
     const { results } = await stmt.all();
     return Response.json({ ok: true, results: results || [] });
   }
@@ -244,9 +245,10 @@ async function handlePit(request, url, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
   if (request.method === 'GET') {
     const ev = (url.searchParams.get('event') || '').trim();
+    const baseSql = 'SELECT p.id, p.event_key, p.team_num, p.scout_email, COALESCE(NULLIF(u.name, \'\'), p.scout_email) AS scout_name, p.data_json, p.created_at FROM pit_reports p LEFT JOIN team_users u ON LOWER(p.scout_email) = LOWER(u.email)';
     const stmt = ev
-      ? env.DB.prepare('SELECT id, event_key, team_num, scout_email, data_json, created_at FROM pit_reports WHERE event_key = ? ORDER BY id DESC').bind(ev)
-      : env.DB.prepare('SELECT id, event_key, team_num, scout_email, data_json, created_at FROM pit_reports ORDER BY id DESC');
+      ? env.DB.prepare(baseSql + ' WHERE p.event_key = ? ORDER BY p.id DESC').bind(ev)
+      : env.DB.prepare(baseSql + ' ORDER BY p.id DESC');
     const { results } = await stmt.all();
     return Response.json({ ok: true, results: results || [] });
   }

@@ -1288,7 +1288,7 @@ function saveScoutingForm() {
       <div class="card">
         <h3>📊 Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
         <p>${scoutAvgText}</p>
-        <p class="muted" style="font-size:0.85rem; margin-top:0.4rem;">Derived OPR (0.7 cap): ${derivedText}</p>
+        <p class="muted" style="font-size:0.85rem; margin-top:0.4rem;">Derived OPR: ${derivedText}</p>
       </div>
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
@@ -2461,7 +2461,7 @@ setInterval(() => {
             match: r.match_num,
             team: r.team_num,
             pos: r.position,
-            scout: r.scout_email || 'Scout',
+            scout: r.scout_name || r.scout_email || 'Scout',
             time: formatD1Time(r.created_at),
             details
           });
@@ -2475,7 +2475,7 @@ setInterval(() => {
           pitEntries.push({
             id: r.id,
             team: r.team_num,
-            scout: r.scout_email || 'Scout',
+            scout: r.scout_name || r.scout_email || 'Scout',
             time: formatD1Time(r.created_at),
             details
           });
