@@ -2375,6 +2375,9 @@ setInterval(() => {
     }
     sel.value = activeEv;
     await onEventChange(true);
+    if (document.getElementById('page-match-schedule')?.classList.contains('active') && typeof renderMatchSchedule === 'function') {
+      renderMatchSchedule(false);
+    }
   }
 
 // --- Admin User Management ---
