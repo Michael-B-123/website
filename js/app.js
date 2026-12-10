@@ -1531,8 +1531,14 @@ function saveScoutingForm() {
       return;
     }
 
-    const oprVals = teams.map(t => oprMap['frc' + t.num]).filter(v => typeof v === 'number' && Number.isFinite(v));
-    const avgEventOpr = oprVals.length ? (oprVals.reduce((s, v) => s + v, 0) / oprVals.length) : null;
+    const rankedForTop32 = teams
+      .map(t => {
+        const oprVal = typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null;
+        return { num: String(t.num), derivedVal: getTeamDerivedOpr(t.num, oprVal) };
+      })
+      .filter(x => x.derivedVal !== null)
+      .sort((a, b) => b.derivedVal - a.derivedVal || (Number(a.num) - Number(b.num)));
+    const top32Set = rankedForTop32.length > 32 ? new Set(rankedForTop32.slice(0, 32).map(x => x.num)) : null;
 
     const off = [], def = [], dnp = [];
     teams.forEach(t => {
@@ -1553,7 +1559,7 @@ function saveScoutingForm() {
       const sortScore = derivedVal !== null ? derivedVal : -1;
       const item = { num: t.num, name: t.name, scAvg: sc.avg, mcLabel: mc.label, derivedVal, oprVal, dprVal, ccwmVal, probCount, sortScore };
 
-      if (probCount > 2 || (oprVal !== null && (oprVal < 0 || (avgEventOpr !== null && oprVal < avgEventOpr)))) dnp.push(item);
+      if (probCount > 2 || (oprVal !== null && oprVal < 0) || (top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
       else if (defCount > offCount) def.push(item);
       else off.push(item);
     });
