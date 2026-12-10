@@ -1766,13 +1766,17 @@ setInterval(() => {
       if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
     }
 
-    const matches = [...(tbaMatchesCache[ev] || [])];
+    const matches = [...(tbaMatchesCache[ev] || [])].filter(m => {
+      const rKeys = m.alliances?.red?.team_keys || [];
+      const bKeys = m.alliances?.blue?.team_keys || [];
+      return rKeys.includes('frc806') || bKeys.includes('frc806');
+    });
     const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
     matches.sort((a, b) => (order[a.comp_level] || 9) - (order[b.comp_level] || 9) || (a.set_number - b.set_number) || (a.match_number - b.match_number));
 
     if (!matches.length) {
-      if (statusEl) statusEl.textContent = `No TBA matches published yet for ${ev}.`;
-      tbody.innerHTML = '<tr><td colspan="5" class="muted">No matches scheduled yet.</td></tr>';
+      if (statusEl) statusEl.textContent = `No Team 806 TBA matches published yet for ${ev}.`;
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">No Team 806 matches scheduled yet.</td></tr>';
       return;
     }
 
@@ -1799,7 +1803,7 @@ setInterval(() => {
         : ' <span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);">Loss</span>';
     };
 
-    if (statusEl) statusEl.textContent = `${matches.length} match(es) · Event: ${ev}`;
+    if (statusEl) statusEl.textContent = `${matches.length} Team 806 match(es) · Event: ${ev}`;
     tbody.innerHTML = matches.map(m => {
       const lbl = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('SF' + m.set_number + '-' + m.match_number) : ('F' + m.match_number));
       const rKeys = m.alliances?.red?.team_keys || [];
@@ -1811,19 +1815,19 @@ setInterval(() => {
       const rAct = m.alliances?.red?.score;
       const bAct = m.alliances?.blue?.score;
       const hasAct = typeof rAct === 'number' && rAct >= 0 && typeof bAct === 'number' && bAct >= 0;
-      const actWL = hasAct && (isRed806 || isBlue806) ? wlTag(isRed806 ? rAct : bAct, isRed806 ? bAct : rAct) : '';
+      const actWL = hasAct ? wlTag(isRed806 ? rAct : bAct, isRed806 ? bAct : rAct) : '';
       const actHtml = hasAct
         ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span> - <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>${actWL}`
         : '<span class="muted">—</span>';
       const hasProj = rProj !== null && bProj !== null;
-      const projWL = hasProj && (isRed806 || isBlue806) ? wlTag(isRed806 ? rProj : bProj, isRed806 ? bProj : rProj) : '';
+      const projWL = hasProj ? wlTag(isRed806 ? rProj : bProj, isRed806 ? bProj : rProj) : '';
       const projHtml = !hasProj
         ? '<span class="muted">—</span>'
         : `<span style="color:var(--red);">${rProj.toFixed(0)}</span> - <span style="color:var(--cyan);">${bProj.toFixed(0)}</span>${projWL}`;
       return `<tr>
         <td><strong>${escHtml(lbl)}</strong></td>
-        <td>${fmtTeams(rKeys)}</td>
-        <td>${fmtTeams(bKeys)}</td>
+        <td style="${isRed806 ? 'background:rgba(239,68,68,0.14); border-radius:4px;' : ''}">${fmtTeams(rKeys)}</td>
+        <td style="${isBlue806 ? 'background:rgba(56,189,248,0.14); border-radius:4px;' : ''}">${fmtTeams(bKeys)}</td>
         <td>${projHtml}</td>
         <td>${actHtml}</td>
       </tr>`;
