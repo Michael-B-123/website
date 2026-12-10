@@ -976,7 +976,7 @@ renderScoutingData();
           <button class="btn btn-secondary btn-sm" onclick="renderScoutingMetrics()">Cancel</button>
         </div>
       </div>
-      ${locked ? '<div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">🔒 Analytics-bound: you can edit the description/subtitle, but title, type, and options are locked.</div>' : ''}
+      ${locked ? '<div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">🔒 Analytics-bound: you can edit the description/subtitle and move it, but title, type, options, condition, and required status are locked.</div>' : ''}
       <div style="display:flex; flex-direction:column; gap:0.35rem;">
         <input type="text" id="edit-metric-${idx}" value="${esc(m.name)}" placeholder="Question / Metric Name" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
         <input type="text" id="edit-sub-${idx}" value="${esc(m.subtitle)}" placeholder="Note / Subtitle (optional)" style="margin:0;" />
@@ -990,9 +990,9 @@ renderScoutingData();
           <input type="number" id="edit-min-${idx}" value="${m.min ?? 1}" placeholder="Min" style="margin:0;" />
           <input type="number" id="edit-max-${idx}" value="${m.max ?? 10}" placeholder="Max" style="margin:0;" />
         </div>
-        <input type="text" id="edit-showif-${idx}" value="${esc(m.showIf)}" placeholder="Only show if previous answer is... (optional)" style="margin:0;" />
-        <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.82rem; cursor:pointer;">
-          <input type="checkbox" id="edit-req-${idx}" ${m.required!==false?'checked':''} style="width:auto; margin:0;" /> Required question
+        <input type="text" id="edit-showif-${idx}" value="${esc(m.showIf)}" placeholder="Only show if previous answer is... (optional)" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
+        <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.82rem; cursor:${locked ? 'not-allowed' : 'pointer'}; ${locked ? 'opacity:0.6;' : ''}">
+          <input type="checkbox" id="edit-req-${idx}" ${m.required!==false?'checked':''} ${locked ? 'disabled' : ''} style="width:auto; margin:0;" /> Required question
         </label>
       </div>
     `;
@@ -1010,10 +1010,10 @@ renderScoutingData();
       m.opts = optsRaw ? optsRaw.split(',').map(s => s.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
       m.min = parseInt(document.getElementById(`edit-min-${idx}`).value) || 1;
       m.max = parseInt(document.getElementById(`edit-max-${idx}`).value) || 10;
+      m.showIf = document.getElementById(`edit-showif-${idx}`).value.trim();
+      m.required = document.getElementById(`edit-req-${idx}`).checked;
     }
     m.subtitle = document.getElementById(`edit-sub-${idx}`).value.trim();
-    m.showIf = document.getElementById(`edit-showif-${idx}`).value.trim();
-    m.required = document.getElementById(`edit-req-${idx}`).checked;
     formDirty = true;
     renderScoutingMetrics();
   }
