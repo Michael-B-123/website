@@ -1531,6 +1531,9 @@ function saveScoutingForm() {
       return;
     }
 
+    const oprVals = teams.map(t => oprMap['frc' + t.num]).filter(v => typeof v === 'number' && Number.isFinite(v));
+    const avgEventOpr = oprVals.length ? (oprVals.reduce((s, v) => s + v, 0) / oprVals.length) : null;
+
     const off = [], def = [], dnp = [];
     teams.forEach(t => {
       const tm = matchEntries.filter(e => String(e.team) === String(t.num));
@@ -1550,7 +1553,7 @@ function saveScoutingForm() {
       const sortScore = derivedVal !== null ? derivedVal : -1;
       const item = { num: t.num, name: t.name, scAvg: sc.avg, mcLabel: mc.label, derivedVal, oprVal, dprVal, ccwmVal, probCount, sortScore };
 
-      if (probCount > 2 || (oprVal !== null && oprVal < 0)) dnp.push(item);
+      if (probCount > 2 || (oprVal !== null && (oprVal < 0 || (avgEventOpr !== null && oprVal < avgEventOpr)))) dnp.push(item);
       else if (defCount > offCount) def.push(item);
       else off.push(item);
     });
