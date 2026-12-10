@@ -1378,7 +1378,7 @@ function saveScoutingForm() {
       const sortScore = oprVal !== null ? oprVal : (sc.avg !== null ? sc.avg : -1);
       const item = { num: t.num, name: t.name, scAvg: sc.avg, mcLabel: mc.label, oprVal, dprVal, probCount, sortScore };
 
-      if (probCount > 2) dnp.push(item);
+      if (probCount > 2 || (oprVal !== null && oprVal < 0)) dnp.push(item);
       else if (defCount > offCount) def.push(item);
       else off.push(item);
     });
