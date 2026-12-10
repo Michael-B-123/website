@@ -176,6 +176,7 @@
     if (id === 'admin-scheduler' && typeof prefillSchedulerScouts === 'function') prefillSchedulerScouts();
     if (id === 'admin-audit' && typeof loadAuditLog === 'function') loadAuditLog();
     if (id === 'pitdisplay' && typeof refreshPitDisplay === 'function') refreshPitDisplay();
+    if (id === 'match-schedule' && typeof renderMatchSchedule === 'function') renderMatchSchedule(false);
     if (id === 'leaderboard' && typeof renderLeaderboard === 'function') renderLeaderboard();
     if (id === 'picklist' && typeof loadPicklist === 'function') loadPicklist();
     if (id === 'insights' && typeof renderInsights === 'function') renderInsights();
@@ -665,7 +666,7 @@ renderScoutingData();
 // --- Admin RBAC ---
   
   function applyRolePermissions(role) {
-    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist']);
+    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist']);
     const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder']);
     document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
@@ -1736,6 +1737,90 @@ setInterval(() => {
     refreshPitDisplay();
   }
 }, 30000);
+
+  const tbaMatchesCache = {};
+  async function renderMatchSchedule(forceRefresh) {
+    const tbody = document.getElementById('match-schedule-tbody');
+    const statusEl = document.getElementById('match-schedule-status');
+    if (!tbody) return;
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!ev) {
+      if (statusEl) statusEl.textContent = 'No active event configured. Select an event in Event Manager.';
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">No event selected.</td></tr>';
+      return;
+    }
+
+    if (forceRefresh || !tbaMatchesCache[ev]) {
+      if (statusEl) statusEl.textContent = 'Loading TBA match schedule...';
+      try {
+        const res = await fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches/simple', { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        tbaMatchesCache[ev] = Array.isArray(data) ? data : [];
+      } catch (err) {
+        if (statusEl) statusEl.textContent = '⚠️ Failed to load TBA schedule: ' + err.message;
+        return;
+      }
+    }
+    if (forceRefresh || !tbaStatsCache[ev]?.oprs) {
+      if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
+    }
+
+    const matches = [...(tbaMatchesCache[ev] || [])];
+    const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
+    matches.sort((a, b) => (order[a.comp_level] || 9) - (order[b.comp_level] || 9) || (a.set_number - b.set_number) || (a.match_number - b.match_number));
+
+    if (!matches.length) {
+      if (statusEl) statusEl.textContent = `No TBA matches published yet for ${ev}.`;
+      tbody.innerHTML = '<tr><td colspan="5" class="muted">No matches scheduled yet.</td></tr>';
+      return;
+    }
+
+    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+    const dprMap = tbaStatsCache[ev]?.oprs?.dprs || {};
+    const fmtTeams = keys => (keys || []).map(k => {
+      const n = k.replace(/^frc/, '');
+      return n === '806'
+        ? `<strong style="text-decoration:underline; background:rgba(245,158,11,0.22); padding:0.1rem 0.3rem; border-radius:4px; color:var(--yellow);">806</strong>`
+        : escHtml(n);
+    }).join(', ');
+    const projScore = (ownKeys, oppKeys) => {
+      let sum = 0, hasOpr = false;
+      (ownKeys || []).forEach(k => {
+        if (typeof oprMap[k] === 'number') { sum += oprMap[k]; hasOpr = true; }
+      });
+      (oppKeys || []).forEach(k => {
+        if (typeof dprMap[k] === 'number' && dprMap[k] < 0) sum += dprMap[k];
+      });
+      return hasOpr ? Math.max(0, sum).toFixed(0) : '—';
+    };
+
+    if (statusEl) statusEl.textContent = `${matches.length} match(es) · Event: ${ev}`;
+    tbody.innerHTML = matches.map(m => {
+      const lbl = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('SF' + m.set_number + '-' + m.match_number) : ('F' + m.match_number));
+      const rKeys = m.alliances?.red?.team_keys || [];
+      const bKeys = m.alliances?.blue?.team_keys || [];
+      const has806 = rKeys.includes('frc806') || bKeys.includes('frc806');
+      const rProj = projScore(rKeys, bKeys);
+      const bProj = projScore(bKeys, rKeys);
+      const rAct = m.alliances?.red?.score;
+      const bAct = m.alliances?.blue?.score;
+      const hasAct = typeof rAct === 'number' && rAct >= 0 && typeof bAct === 'number' && bAct >= 0;
+      const actHtml = hasAct
+        ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span> - <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>`
+        : '<span class="muted">—</span>';
+      const projHtml = (rProj === '—' && bProj === '—')
+        ? '<span class="muted">—</span>'
+        : `<span style="color:var(--red);">${rProj}</span> - <span style="color:var(--cyan);">${bProj}</span>`;
+      return `<tr style="${has806 ? 'background:rgba(245,158,11,0.08);' : ''}">
+        <td><strong>${escHtml(lbl)}</strong></td>
+        <td>${fmtTeams(rKeys)}</td>
+        <td>${fmtTeams(bKeys)}</td>
+        <td>${projHtml}</td>
+        <td>${actHtml}</td>
+      </tr>`;
+    }).join('');
+  }
 
 
   function drawHeatmap(team) {

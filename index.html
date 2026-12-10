@@ -31,6 +31,8 @@
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pit', this)">Pit Scouting</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('schedule', this)">Scouting Schedule</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('whiteboard', this)">Strategy Whiteboard</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pitdisplay', this)">Pit Display</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match-schedule', this)">Match Schedule</button>
     </div>
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('scoutdata', this)">Scouting Data</button>
@@ -42,7 +44,6 @@
     </div>
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('event-manager', this)">Event Manager</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pitdisplay', this)">Pit Display</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
@@ -166,6 +167,34 @@
     <div class="card" style="margin-top:1.25rem;">
       <h3>⚔️ Pre-Match Alliance Report (Next Match for 806)</h3>
       <div id="pd-alliance-brief" class="muted" style="font-size:0.88rem;">Waiting for next Team 806 match from Nexus...</div>
+    </div>
+  </section>
+
+  <!-- ==================== MATCH SCHEDULE (TBA + PROJECTIONS) ==================== -->
+  <section id="view-match-schedule" class="view">
+    <div class="card">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+        <div>
+          <h2>📆 Match Schedule &amp; Projections</h2>
+          <p class="muted" style="font-size:0.88rem;">Official TBA schedule with Team 806 highlighted, OPR + opponent negative-DPR projections, and actual scores.</p>
+        </div>
+        <button class="btn btn-secondary btn-sm" onclick="renderMatchSchedule(true)">↻ Refresh</button>
+      </div>
+      <div id="match-schedule-status" class="muted" style="font-size:0.85rem; margin-bottom:0.5rem;"></div>
+      <div style="overflow-x:auto;">
+        <table style="width:100%; border-collapse:collapse;">
+          <thead>
+            <tr>
+              <th>Match</th>
+              <th style="color:var(--red);">Red Alliance</th>
+              <th style="color:var(--cyan);">Blue Alliance</th>
+              <th>Projected</th>
+              <th>Actual</th>
+            </tr>
+          </thead>
+          <tbody id="match-schedule-tbody"></tbody>
+        </table>
+      </div>
     </div>
   </section>
 
