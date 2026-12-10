@@ -930,7 +930,7 @@ renderScoutingData();
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, -1, '${target}')" ${pos === 0 ? 'disabled' : ''}>↑</button>
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, 1, '${target}')" ${pos === items.length - 1 ? 'disabled' : ''}>↓</button>
             <button class="btn btn-secondary btn-sm" onclick="editScoutingMetric(${i})">✏️</button>
-            <button class="btn btn-secondary btn-sm" onclick="removeScoutingMetric(${i})" ${locked ? 'disabled title="Analytics-bound field cannot be deleted"' : ''}>✕</button>
+            <button class="btn btn-secondary btn-sm" onclick="removeScoutingMetric(${i})">✕</button>
           </div>
         </div>
       `;
@@ -943,6 +943,27 @@ renderScoutingData();
     initFieldDrawCanvases();
     updateConditionalFields('custom-scouting-metrics');
     updateConditionalFields('custom-pit-metrics');
+    updateFormUndoBtn();
+  }
+
+  const formUndoStack = [];
+  function updateFormUndoBtn() {
+    const btn = document.getElementById('builder-undo-btn');
+    if (btn) btn.disabled = formUndoStack.length === 0;
+  }
+  function pushFormUndo() {
+    formUndoStack.push(JSON.parse(JSON.stringify(scoutingMetrics)));
+    updateFormUndoBtn();
+  }
+  function undoScoutingForm() {
+    if (!formUndoStack.length) return;
+    const prev = formUndoStack.pop();
+    scoutingMetrics.length = 0;
+    scoutingMetrics.push(...prev);
+    formDirty = formUndoStack.length > 0;
+    renderScoutingMetrics();
+    const msg = document.getElementById('builder-save-msg');
+    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = '↩️ Undid last Form Builder change.'; }
   }
 
   function moveScoutingMetric(idx, dir, target) {
@@ -951,6 +972,7 @@ renderScoutingData();
     const swapPos = pos + dir;
     if (swapPos < 0 || swapPos >= indices.length) return;
     const swapIdx = indices[swapPos];
+    pushFormUndo();
     formDirty = true; [scoutingMetrics[idx], scoutingMetrics[swapIdx]] = [scoutingMetrics[swapIdx], scoutingMetrics[idx]];
     renderScoutingMetrics();
   }
@@ -1004,6 +1026,7 @@ renderScoutingData();
     if (!locked) {
       const name = document.getElementById(`edit-metric-${idx}`).value.trim();
       if (!name) return;
+      pushFormUndo();
       m.name = name;
       m.type = document.getElementById(`edit-type-${idx}`).value;
       const optsRaw = document.getElementById(`edit-opts-${idx}`).value.trim();
@@ -1012,6 +1035,8 @@ renderScoutingData();
       m.max = parseInt(document.getElementById(`edit-max-${idx}`).value) || 10;
       m.showIf = document.getElementById(`edit-showif-${idx}`).value.trim();
       m.required = document.getElementById(`edit-req-${idx}`).checked;
+    } else {
+      pushFormUndo();
     }
     m.subtitle = document.getElementById(`edit-sub-${idx}`).value.trim();
     formDirty = true;
@@ -1042,6 +1067,7 @@ renderScoutingData();
     }
     const opts = optsRaw ? optsRaw.split(',').map(s => s.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
     if (typeof logAudit === 'function') logAudit("Added " + target + " field: " + name);
+    pushFormUndo();
     formDirty = true;
     scoutingMetrics.push({ target, name, subtitle, type, val: 3, min, max, opts, showIf, required });
     document.getElementById('new-metric-name').value = '';
@@ -1054,10 +1080,13 @@ renderScoutingData();
   function removeScoutingMetric(i) {
     const m = scoutingMetrics[i];
     if (m && m.target === 'match' && ['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?'].includes(m.name)) {
+      const errText = `⚠️ "${m.name}" is locked (analytics-bound) and cannot be deleted.`;
       const msg = document.getElementById('builder-save-msg');
-      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `⚠️ "${m.name}" is analytics-bound and cannot be deleted.`; }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = errText; }
+      if (typeof showGlobalError === 'function') showGlobalError(errText);
       return;
     }
+    pushFormUndo();
     logAudit("Removed field: " + scoutingMetrics[i].name); formDirty = true; scoutingMetrics.splice(i, 1);
     renderScoutingMetrics();
   }
@@ -1119,6 +1148,8 @@ function saveScoutingForm() {
     return;
   }
   formDirty = false;
+  formUndoStack.length = 0;
+  updateFormUndoBtn();
   msg.style.color = 'var(--green)';
   msg.textContent = '✓ Scouting form changes saved to D1!';
   if (typeof logAudit === 'function') logAudit('Saved Scouting Form Builder changes');
@@ -2369,6 +2400,7 @@ setInterval(() => {
       if (settings && Array.isArray(settings.scouting_metrics) && settings.scouting_metrics.length) {
         scoutingMetrics.length = 0;
         scoutingMetrics.push(...settings.scouting_metrics);
+        formUndoStack.length = 0;
         if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
       }
       if (settings && Array.isArray(settings.events)) {
