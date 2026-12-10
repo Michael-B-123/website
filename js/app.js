@@ -1776,7 +1776,7 @@ setInterval(() => {
 
     if (!matches.length) {
       if (statusEl) statusEl.textContent = `No Team 806 TBA matches published yet for ${ev}.`;
-      tbody.innerHTML = '<tr><td colspan="5" class="muted">No Team 806 matches scheduled yet.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" class="muted">No Team 806 matches scheduled yet.</td></tr>';
       return;
     }
 
@@ -1786,7 +1786,14 @@ setInterval(() => {
       const n = k.replace(/^frc/, '');
       return n === '806' ? '<strong>806</strong>' : escHtml(n);
     }).join(', ');
-    const projScore = (ownKeys, oppKeys) => {
+    const projNoDef = ownKeys => {
+      let sum = 0, hasOpr = false;
+      (ownKeys || []).forEach(k => {
+        if (typeof oprMap[k] === 'number') { sum += oprMap[k]; hasOpr = true; }
+      });
+      return hasOpr ? Math.max(0, sum) : null;
+    };
+    const projWithDef = (ownKeys, oppKeys) => {
       let sum = 0, hasOpr = false;
       (ownKeys || []).forEach(k => {
         if (typeof oprMap[k] === 'number') { sum += oprMap[k]; hasOpr = true; }
@@ -1810,8 +1817,10 @@ setInterval(() => {
       const bKeys = m.alliances?.blue?.team_keys || [];
       const isRed806 = rKeys.includes('frc806');
       const isBlue806 = bKeys.includes('frc806');
-      const rProj = projScore(rKeys, bKeys);
-      const bProj = projScore(bKeys, rKeys);
+      const rNoDef = projNoDef(rKeys);
+      const bNoDef = projNoDef(bKeys);
+      const rWithDef = projWithDef(rKeys, bKeys);
+      const bWithDef = projWithDef(bKeys, rKeys);
       const rAct = m.alliances?.red?.score;
       const bAct = m.alliances?.blue?.score;
       const hasAct = typeof rAct === 'number' && rAct >= 0 && typeof bAct === 'number' && bAct >= 0;
@@ -1819,16 +1828,17 @@ setInterval(() => {
       const actHtml = hasAct
         ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span> - <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>${actWL}`
         : '<span class="muted">—</span>';
-      const hasProj = rProj !== null && bProj !== null;
-      const projWL = hasProj ? wlTag(isRed806 ? rProj : bProj, isRed806 ? bProj : rProj) : '';
-      const projHtml = !hasProj
-        ? '<span class="muted">—</span>'
-        : `<span style="color:var(--red);">${rProj.toFixed(0)}</span> - <span style="color:var(--cyan);">${bProj.toFixed(0)}</span>${projWL}`;
+      const fmtProj = (rVal, bVal) => {
+        if (rVal === null || bVal === null) return '<span class="muted">—</span>';
+        const wl = wlTag(isRed806 ? rVal : bVal, isRed806 ? bVal : rVal);
+        return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}`;
+      };
       return `<tr>
         <td><strong>${escHtml(lbl)}</strong></td>
         <td style="${isRed806 ? 'background:rgba(239,68,68,0.14); border-radius:4px;' : ''}">${fmtTeams(rKeys)}</td>
         <td style="${isBlue806 ? 'background:rgba(56,189,248,0.14); border-radius:4px;' : ''}">${fmtTeams(bKeys)}</td>
-        <td>${projHtml}</td>
+        <td>${fmtProj(rNoDef, bNoDef)}</td>
+        <td>${fmtProj(rWithDef, bWithDef)}</td>
         <td>${actHtml}</td>
       </tr>`;
     }).join('');
