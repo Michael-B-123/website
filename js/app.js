@@ -705,25 +705,13 @@ function renderScoutingData() {
   const mt = document.getElementById('data-match-tbody');
   const pt = document.getElementById('data-pit-tbody');
   const banner = document.getElementById('data-flags-banner');
+  if (banner) banner.style.display = 'none';
   const canEdit = currentUserRole === 'admin' || currentUserRole === 'scouting_lead';
-  let outCount = 0;
   if (mt) mt.innerHTML = matchEntries.map((e, i) => {
-    const d = normalizeDetails(e.details);
-    const isOutlier = (Number(d['Balls in auton']) || 0) > 100 || (Number(d['Balls in teleop']) || 0) > 100;
-    if (isOutlier) outCount++;
-    const badges = isOutlier ? '<span class="badge badge-warn" style="margin-right:0.25rem;">Outlier</span>' : '';
     const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">✏️</button>` : '';
-    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${badges}${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button></td></tr>` +
+    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button></td></tr>` +
            `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No match entries yet.</td></tr>';
-  if (banner) {
-    if (outCount > 0) {
-      banner.style.display = 'block';
-      banner.textContent = `⚠️ Flagged in Match Data: ${outCount} outlier(s) (>100 balls).`;
-    } else {
-      banner.style.display = 'none';
-    }
-  }
   if (pt) pt.innerHTML = pitEntries.map((e, i) => {
     const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('pit', ${i})">✏️</button>` : '';
     return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong></td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button></td></tr>` +
@@ -1366,12 +1354,14 @@ function saveScoutingForm() {
       ${(() => {
         const tm = matchEntries.filter(e => String(e.team) === String(team));
         if (!tm.length) return '<p class="muted" style="font-size:0.88rem;">No match scouting entries yet for Team ' + escHtml(team || '—') + '.</p>';
-        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Problems</th><th>Scout</th></tr></thead><tbody>' +
+        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th></tr></thead><tbody>' +
           tm.map(m => {
             const d = normalizeDetails(m.details);
-            const climb = [d['Auto Climb'] === 'Level 1' ? 'A:L1' : '', d['Endgame Climb'] && d['Endgame Climb'] !== 'None' ? 'E:' + d['Endgame Climb'] : ''].filter(Boolean).join(', ') || 'None';
+            const autoL = d['Auto Climb'] && d['Auto Climb'] !== 'None' ? 'A:' + String(d['Auto Climb']).replace('Level ', 'L') : '';
+            const teleL = d['Endgame Climb'] && d['Endgame Climb'] !== 'None' ? 'T:' + String(d['Endgame Climb']).replace('Level ', 'L') : '';
+            const climb = [autoL, teleL].filter(Boolean).join(', ') || 'None';
             const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
-            return `<tr><td><strong>${escHtml(m.match)}</strong></td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td></tr>`;
+            return `<tr><td><strong>${escHtml(m.match)}</strong></td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td></tr>`;
           }).join('') + '</tbody></table></div>';
       })()}
     </div>`;
