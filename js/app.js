@@ -916,19 +916,25 @@ renderScoutingData();
     document.getElementById('custom-pit-metrics').innerHTML =
       scoutingMetrics.map((m, i) => m.target === 'pit' ? renderFieldHTML(m, i) : '').join('');
 
+    const PROTECTED_MATCH_METRICS = new Set(['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?']);
+    const isProtectedMetric = m => Boolean(m && m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name));
+
     const renderList = (target) => {
       const items = scoutingMetrics.map((m, i) => ({ m, i })).filter(x => x.m.target === target);
-      return items.map(({ m, i }, pos) => `
+      return items.map(({ m, i }, pos) => {
+        const locked = isProtectedMetric(m);
+        return `
         <div id="metric-row-${i}" style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem; background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; font-size:0.82rem; flex-wrap:wrap;">
-          <span style="flex:1;">${m.name} <span class="muted">(${m.type})</span> ${m.showIf ? '<span class="badge badge-warn">if prev="' + m.showIf + '"</span>' : ''}</span>
+          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${m.type})</span> ${locked ? '<span class="badge" title="Analytics-bound: title, type, and options locked">🔒</span>' : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
           <div style="display:flex; gap:0.2rem;">
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, -1, '${target}')" ${pos === 0 ? 'disabled' : ''}>↑</button>
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, 1, '${target}')" ${pos === items.length - 1 ? 'disabled' : ''}>↓</button>
             <button class="btn btn-secondary btn-sm" onclick="editScoutingMetric(${i})">✏️</button>
-            <button class="btn btn-secondary btn-sm" onclick="removeScoutingMetric(${i})">✕</button>
+            <button class="btn btn-secondary btn-sm" onclick="removeScoutingMetric(${i})" ${locked ? 'disabled title="Analytics-bound field cannot be deleted"' : ''}>✕</button>
           </div>
         </div>
-      `).join('') || '<span class="muted" style="font-size:0.82rem;">No fields yet.</span>';
+      `;
+      }).join('') || '<span class="muted" style="font-size:0.82rem;">No fields yet.</span>';
     };
 
     document.getElementById('admin-metrics-match').innerHTML = renderList('match');
@@ -953,6 +959,7 @@ renderScoutingData();
     const row = document.getElementById(`metric-row-${idx}`);
     if (!row) return;
     const m = scoutingMetrics[idx];
+    const locked = m && m.target === 'match' && ['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?'].includes(m.name);
     const esc = (s) => (s || '').replace(/"/g, '&quot;');
     const types = [
       ['slider', 'Slider (1-5)'], ['range', 'Range (Min-Max)'], ['multi', 'Multiple Choice'],
@@ -963,20 +970,21 @@ renderScoutingData();
     row.style.alignItems = 'stretch';
     row.innerHTML = `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem;">
-        <strong>Editing: ${m.name}</strong>
+        <strong>Editing: ${escHtml(m.name)}</strong>
         <div style="display:flex; gap:0.25rem;">
           <button class="btn btn-sm" onclick="saveMetricEdit(${idx})">Save</button>
           <button class="btn btn-secondary btn-sm" onclick="renderScoutingMetrics()">Cancel</button>
         </div>
       </div>
+      ${locked ? '<div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">🔒 Analytics-bound: you can edit the description/subtitle, but title, type, and options are locked.</div>' : ''}
       <div style="display:flex; flex-direction:column; gap:0.35rem;">
-        <input type="text" id="edit-metric-${idx}" value="${esc(m.name)}" placeholder="Question / Metric Name" style="margin:0;" />
+        <input type="text" id="edit-metric-${idx}" value="${esc(m.name)}" placeholder="Question / Metric Name" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
         <input type="text" id="edit-sub-${idx}" value="${esc(m.subtitle)}" placeholder="Note / Subtitle (optional)" style="margin:0;" />
-        <select id="edit-type-${idx}" onchange="document.getElementById('edit-opts-wrap-${idx}').style.display=(this.value==='multi'||this.value==='single')?'block':'none'; document.getElementById('edit-range-wrap-${idx}').style.display=(this.value==='range')?'flex':'none';" style="margin:0;">
+        <select id="edit-type-${idx}" ${locked ? 'disabled' : ''} onchange="document.getElementById('edit-opts-wrap-${idx}').style.display=(this.value==='multi'||this.value==='single')?'block':'none'; document.getElementById('edit-range-wrap-${idx}').style.display=(this.value==='range')?'flex':'none';" style="margin:0; ${locked ? 'opacity:0.6;' : ''}">
           ${types.map(([v, l]) => `<option value="${v}" ${m.type===v?'selected':''}>${l}</option>`).join('')}
         </select>
         <div id="edit-opts-wrap-${idx}" style="display:${(m.type==='multi'||m.type==='single')?'block':'none'};">
-          <input type="text" id="edit-opts-${idx}" value="${esc((m.opts||[]).join(', '))}" placeholder="Options (comma-sep)" style="margin:0;" />
+          <input type="text" id="edit-opts-${idx}" value="${esc((m.opts||[]).join(', '))}" placeholder="Options (comma-sep)" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
         </div>
         <div id="edit-range-wrap-${idx}" style="display:${m.type==='range'?'flex':'none'}; gap:0.4rem;">
           <input type="number" id="edit-min-${idx}" value="${m.min ?? 1}" placeholder="Min" style="margin:0;" />
@@ -992,15 +1000,18 @@ renderScoutingData();
 
   function saveMetricEdit(idx) {
     const m = scoutingMetrics[idx];
-    const name = document.getElementById(`edit-metric-${idx}`).value.trim();
-    if (!name) return;
-    m.name = name;
+    const locked = m && m.target === 'match' && ['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?'].includes(m.name);
+    if (!locked) {
+      const name = document.getElementById(`edit-metric-${idx}`).value.trim();
+      if (!name) return;
+      m.name = name;
+      m.type = document.getElementById(`edit-type-${idx}`).value;
+      const optsRaw = document.getElementById(`edit-opts-${idx}`).value.trim();
+      m.opts = optsRaw ? optsRaw.split(',').map(s => s.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
+      m.min = parseInt(document.getElementById(`edit-min-${idx}`).value) || 1;
+      m.max = parseInt(document.getElementById(`edit-max-${idx}`).value) || 10;
+    }
     m.subtitle = document.getElementById(`edit-sub-${idx}`).value.trim();
-    m.type = document.getElementById(`edit-type-${idx}`).value;
-    const optsRaw = document.getElementById(`edit-opts-${idx}`).value.trim();
-    m.opts = optsRaw ? optsRaw.split(',').map(s => s.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
-    m.min = parseInt(document.getElementById(`edit-min-${idx}`).value) || 1;
-    m.max = parseInt(document.getElementById(`edit-max-${idx}`).value) || 10;
     m.showIf = document.getElementById(`edit-showif-${idx}`).value.trim();
     m.required = document.getElementById(`edit-req-${idx}`).checked;
     formDirty = true;
@@ -1041,6 +1052,12 @@ renderScoutingData();
   }
 
   function removeScoutingMetric(i) {
+    const m = scoutingMetrics[i];
+    if (m && m.target === 'match' && ['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?'].includes(m.name)) {
+      const msg = document.getElementById('builder-save-msg');
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `⚠️ "${m.name}" is analytics-bound and cannot be deleted.`; }
+      return;
+    }
     logAudit("Removed field: " + scoutingMetrics[i].name); formDirty = true; scoutingMetrics.splice(i, 1);
     renderScoutingMetrics();
   }
