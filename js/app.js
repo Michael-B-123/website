@@ -1348,7 +1348,9 @@ function saveScoutingForm() {
     if (!offEl || !defEl || !dnpEl) return;
 
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+    const oprData = tbaStatsCache[ev]?.oprs || {};
+    const oprMap = oprData.oprs || {};
+    const dprMap = oprData.dprs || {};
     if (ev && !tbaStatsCache[ev]?.oprs && !renderPicklist._fetching && typeof loadTBAInsightsForTeam === 'function') {
       renderPicklist._fetching = true;
       loadTBAInsightsForTeam(false).finally(() => { renderPicklist._fetching = false; renderPicklist(); });
@@ -1372,8 +1374,9 @@ function saveScoutingForm() {
       const sc = getTeamScoutAvg(t.num);
       const mc = getTeamMaxClimb(t.num);
       const oprVal = typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null;
+      const dprVal = typeof dprMap['frc' + t.num] === 'number' ? dprMap['frc' + t.num] : null;
       const sortScore = oprVal !== null ? oprVal : (sc.avg !== null ? sc.avg : -1);
-      const item = { num: t.num, name: t.name, scAvg: sc.avg, mcLabel: mc.label, oprVal, probCount, sortScore };
+      const item = { num: t.num, name: t.name, scAvg: sc.avg, mcLabel: mc.label, oprVal, dprVal, probCount, sortScore };
 
       if (probCount > 2) dnp.push(item);
       else if (defCount > offCount) def.push(item);
@@ -1381,7 +1384,13 @@ function saveScoutingForm() {
     });
 
     const byScore = (a, b) => b.sortScore - a.sortScore || (Number(a.num) - Number(b.num));
-    off.sort(byScore); def.sort(byScore); dnp.sort(byScore);
+    const byDpr = (a, b) => {
+      if (a.dprVal !== null && b.dprVal !== null) return a.dprVal - b.dprVal;
+      if (a.dprVal !== null) return -1;
+      if (b.dprVal !== null) return 1;
+      return byScore(a, b);
+    };
+    off.sort(byScore); def.sort(byDpr); dnp.sort(byScore);
 
     if (statusEl) {
       statusEl.textContent = `${off.length} Offense · ${def.length} Defense · ${dnp.length} DNP · ${pickedTeamsSet.size} Picked` + (ev ? ` · Event: ${ev}` : '');
@@ -1390,6 +1399,7 @@ function saveScoutingForm() {
     const renderList = (arr, emptyMsg) => arr.map((item, idx) => {
       const isPicked = pickedTeamsSet.has(String(item.num));
       const oprTxt = item.oprVal !== null ? item.oprVal.toFixed(1) : '—';
+      const dprTxt = item.dprVal !== null ? item.dprVal.toFixed(1) : '—';
       const scTxt = item.scAvg !== null ? item.scAvg.toFixed(1) : '—';
       return `<div onclick="togglePicklistTeam('${escHtml(item.num)}')" style="cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
@@ -1397,7 +1407,7 @@ function saveScoutingForm() {
           ${isPicked ? '<span class="badge badge-warn">Picked</span>' : ''}
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
-          Scout Avg: <strong>${scTxt}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong> · OPR: <strong>${oprTxt}</strong> · Problems: <strong>${item.probCount}</strong>
+          Scout Avg: <strong>${scTxt}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong> · OPR: <strong>${oprTxt}</strong> · DPR: <strong>${dprTxt}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
       </div>`;
     }).join('') || `<span class="muted" style="font-size:0.84rem;">${emptyMsg}</span>`;
