@@ -552,30 +552,139 @@ function editScoutingEntry(kind, idx) {
   if (!entry || !row) return;
   row.style.display = 'table-row';
   const d = normalizeDetails(entry.details);
-  const fields = Object.entries(d).filter(([k]) => k !== '_autoStrokes');
   const colSpan = kind === 'pit' ? 4 : 6;
-  row.innerHTML = `<td colspan="${colSpan}" style="padding:0.75rem;">
-    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.5rem; margin-bottom:0.6rem;">
-      ${fields.map(([k, v], fi) => `<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" id="edit-${kind}-${idx}-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
+  const containerId = `edit-form-${kind}-${idx}`;
+  const targetMetrics = scoutingMetrics.map((m, i) => ({ m, i })).filter(x => x.m.target === kind);
+  const metricNames = new Set(targetMetrics.map(x => x.m.name));
+  const extraFields = Object.entries(d).filter(([k]) => k !== '_autoStrokes' && !metricNames.has(k));
+
+  row.innerHTML = `<td colspan="${colSpan}" style="padding:0.85rem;">
+    <div id="${containerId}" style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.85rem; margin-bottom:0.65rem;">
+      ${targetMetrics.map(({ m, i }) => renderFieldHTML({ ...m, target: kind }, `edit-${kind}-${idx}-${i}`)).join('')}
+      ${extraFields.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.5rem; margin-top:0.5rem;">
+        ${extraFields.map(([k, v], fi) => `<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" id="edit-${kind}-${idx}-extra-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
+      </div>` : ''}
     </div>
     <div style="display:flex; gap:0.4rem;">
-      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx})">💾 Save</button>
+      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx})">💾 Save Changes</button>
       <button class="btn btn-secondary btn-sm" onclick="renderScoutingData()">Cancel</button>
     </div>
   </td>`;
+
+  const container = document.getElementById(containerId);
+  if (container) {
+    container.querySelectorAll('.scout-field').forEach(el => {
+      const type = el.dataset.type;
+      const name = el.dataset.name;
+      const val = d[name];
+      if (type === 'slider' && val !== undefined && val !== '') {
+        const inp = el.querySelector('input[type="range"]');
+        if (inp) {
+          inp.value = val;
+          const strong = el.querySelector('strong');
+          if (strong) strong.textContent = val;
+        }
+      } else if (type === 'range' && typeof val === 'string' && val.includes('-')) {
+        const [v0, v1] = val.split('-');
+        const inputs = el.querySelectorAll('input[type="number"]');
+        if (inputs[0]) inputs[0].value = v0;
+        if (inputs[1]) inputs[1].value = v1;
+      } else if (type === 'multi') {
+        const arr = Array.isArray(val) ? val : (val ? [String(val)] : []);
+        el.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+          const lbl = cb.parentElement.textContent.trim();
+          const otherMatch = arr.find(v => String(v).startsWith('Other: '));
+          if (arr.includes(lbl) || (lbl === 'Other' && otherMatch)) {
+            cb.checked = true;
+            if (lbl === 'Other' && otherMatch) {
+              const ot = el.querySelector('.other-text-input');
+              if (ot) { ot.style.display = 'block'; ot.value = otherMatch.slice(7); }
+            }
+          }
+        });
+      } else if (type === 'single' && val !== undefined && val !== '') {
+        const strVal = String(val);
+        el.querySelectorAll('input[type="radio"]').forEach(rb => {
+          const lbl = rb.parentElement.textContent.trim();
+          if (lbl === strVal || (lbl === 'Other' && strVal.startsWith('Other: '))) {
+            rb.checked = true;
+            if (lbl === 'Other' && strVal.startsWith('Other: ')) {
+              const ot = el.querySelector('.other-text-input');
+              if (ot) { ot.style.display = 'block'; ot.value = strVal.slice(7); }
+            }
+          }
+        });
+      } else if ((type === 'pos_int' || type === 'pos_dec' || type === 'text') && val !== undefined && val !== null) {
+        const inp = el.querySelector('input');
+        if (inp) inp.value = val;
+      } else if (type === 'field') {
+        const c = el.querySelector('canvas.field-draw-canvas');
+        if (c) {
+          drawRebuiltField(c);
+          if (Array.isArray(d._autoStrokes) && d._autoStrokes.length) {
+            c._strokes = d._autoStrokes.map(s => s.map(pt => pt.slice()));
+            c.dataset.marked = 'true';
+            const ctx = c.getContext('2d');
+            ctx.strokeStyle = '#f97316';
+            ctx.lineWidth = 4;
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            c._strokes.forEach(pts => {
+              if (!pts.length) return;
+              ctx.beginPath();
+              ctx.moveTo(pts[0][0] * c.width, pts[0][1] * c.height);
+              for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k][0] * c.width, pts[k][1] * c.height);
+              ctx.stroke();
+            });
+          }
+          let drawing = false;
+          const ctx = c.getContext('2d');
+          const getPos = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * (c.width / r.width), (e.clientY - r.top) * (c.height / r.height)]; };
+          c.addEventListener('pointerdown', e => {
+            drawing = true; c.setPointerCapture?.(e.pointerId); c.dataset.marked = 'true';
+            const [x, y] = getPos(e);
+            if (!c._strokes) c._strokes = [];
+            c._strokes.push([[x / c.width, y / c.height]]);
+            ctx.strokeStyle = '#f97316'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+            ctx.beginPath(); ctx.moveTo(x, y);
+          });
+          c.addEventListener('pointermove', e => {
+            if (!drawing) return;
+            const [x, y] = getPos(e);
+            ctx.lineTo(x, y); ctx.stroke();
+            if (c._strokes && c._strokes.length) c._strokes[c._strokes.length - 1].push([x / c.width, y / c.height]);
+          });
+          const stop = () => { drawing = false; };
+          c.addEventListener('pointerup', stop);
+          c.addEventListener('pointercancel', stop);
+        }
+      }
+    });
+    // Wire conditional updates to this edit container
+    container.querySelectorAll('input').forEach(inp => {
+      inp.addEventListener('change', () => updateConditionalFields(containerId));
+      inp.addEventListener('input', () => updateConditionalFields(containerId));
+    });
+    updateConditionalFields(containerId);
+  }
 }
 async function saveEditedEntry(kind, idx) {
   const list = kind === 'pit' ? pitEntries : matchEntries;
   const entry = list[idx];
-  const row = document.getElementById((kind === 'pit' ? 'p-det-' : 'm-det-') + idx);
-  if (!entry || !row) return;
-  const updated = { ...normalizeDetails(entry.details) };
-  row.querySelectorAll('input[data-edit-key]').forEach(inp => {
-    const k = inp.dataset.editKey;
-    const raw = inp.value.trim();
-    if (Array.isArray(updated[k])) updated[k] = raw ? raw.split(',').map(s => s.trim()).filter(Boolean) : [];
-    else if (typeof updated[k] === 'number' && raw !== '' && !isNaN(Number(raw))) updated[k] = Number(raw);
-    else updated[k] = raw;
+  const containerId = `edit-form-${kind}-${idx}`;
+  const container = document.getElementById(containerId);
+  if (!entry || !container) return;
+  const updated = collectFormDetails(containerId);
+  const autoStrokes = [];
+  container.querySelectorAll('canvas.field-draw-canvas').forEach(c => {
+    if (c.closest('.scout-field')?.style.display === 'none') return;
+    if (Array.isArray(c._strokes) && c._strokes.length) {
+      autoStrokes.push(...c._strokes.map(s => s.map(pt => pt.slice())));
+    }
+  });
+  if (autoStrokes.length) updated._autoStrokes = autoStrokes;
+  container.querySelectorAll('input[data-edit-key]').forEach(inp => {
+    updated[inp.dataset.editKey] = inp.value.trim();
   });
   try {
     if (entry.id) {
@@ -586,6 +695,7 @@ async function saveEditedEntry(kind, idx) {
       });
     }
     entry.details = updated;
+    if (kind === 'match') rebuildTeamAutoHistory();
     renderScoutingData();
     if (typeof renderInsights === 'function') renderInsights();
     if (typeof renderLeaderboard === 'function') renderLeaderboard();
