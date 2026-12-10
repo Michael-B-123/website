@@ -85,6 +85,7 @@ async function recordAudit(env, email, action, isSystem = false) {
     }
     await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
     await env.DB.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action).run();
+    await env.DB.prepare('DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 50)').run();
   } catch (_) {}
 }
 
@@ -354,7 +355,7 @@ export default {
         if (request.method === 'GET') {
           if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
           await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
-          const { results } = await env.DB.prepare('SELECT id, actor, action, created_at FROM audit_log ORDER BY id DESC LIMIT 200').all();
+          const { results } = await env.DB.prepare('SELECT id, actor, action, created_at FROM audit_log ORDER BY id DESC LIMIT 50').all();
           return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
@@ -365,6 +366,7 @@ export default {
           const actor = body.is_system ? 'System' : (String(body.actor || '').trim() || caller);
           await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
           await env.DB.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action).run();
+          await env.DB.prepare('DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 50)').run();
           return Response.json({ ok: true }, { status: 201 });
         }
         if (request.method === 'DELETE') {
