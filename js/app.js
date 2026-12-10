@@ -1559,8 +1559,9 @@ function saveScoutingForm() {
       const sortScore = derivedVal !== null ? derivedVal : -1;
       const item = { num: t.num, name: t.name, scAvg: sc.avg, mcLabel: mc.label, derivedVal, oprVal, dprVal, ccwmVal, probCount, sortScore };
 
-      if (probCount > 2 || (oprVal !== null && oprVal < 0) || (top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
-      else if (defCount > offCount) def.push(item);
+      const isDefense = defCount > offCount;
+      if (probCount > 2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
+      else if (isDefense) def.push(item);
       else off.push(item);
     });
 
