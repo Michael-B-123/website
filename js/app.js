@@ -405,7 +405,7 @@
       if (mInput) mInput.value = nextMatch;
       const nextTeam = tbaMatchLookup[nextMatch]?.[posVal];
       const tSel = document.getElementById('matchTeamSelect');
-      if (tSel && nextTeam) tSel.value = nextTeam;
+      if (tSel) tSel.value = nextTeam || '';
     }
     } catch (err) { showFormMsg('match-msg', '⚠️ Error: ' + err.message, true); }
   }
@@ -535,15 +535,24 @@ function openDeleteAllModal() {
   document.getElementById('delete-all-modal').style.display = 'flex';
 }
 async function confirmDeleteAll() {
-  try { await apiFetch('/api/reset', { method: 'DELETE' }); } catch (_) {}
+  try {
+    await apiFetch('/api/reset', { method: 'DELETE' });
+  } catch (_) {
+    document.getElementById('delete-all-modal').style.display = 'none';
+    return;
+  }
   matchEntries.length = 0;
   pitEntries.length = 0;
+  publishedAssignments = [];
+  const schedEl = document.getElementById('published-schedule-container');
+  if (schedEl) schedEl.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
   rebuildTeamAutoHistory();
   document.getElementById('delete-all-modal').style.display = 'none';
   renderScoutingData();
   if (typeof renderPitProgress === 'function') renderPitProgress();
   if (typeof renderInsights === 'function') renderInsights();
   if (typeof renderLeaderboard === 'function') renderLeaderboard();
+  if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
 }
 function editScoutingEntry(kind, idx) {
   const list = kind === 'pit' ? pitEntries : matchEntries;
@@ -1490,6 +1499,8 @@ function saveScoutingForm() {
         const data = await apiFetch('/api/picklist?event=' + encodeURIComponent(ev));
         pickedTeamsSet = new Set((data?.picked || []).map(String));
       } catch (_) {}
+    } else {
+      pickedTeamsSet.clear();
     }
     renderPicklist();
   }
@@ -2435,11 +2446,15 @@ setInterval(() => {
       const data = await apiFetch('/api/reset', { method: 'DELETE' });
       matchEntries.length = 0;
       pitEntries.length = 0;
+      publishedAssignments = [];
+      const schedEl = document.getElementById('published-schedule-container');
+      if (schedEl) schedEl.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
       rebuildTeamAutoHistory();
       renderScoutingData();
       if (typeof renderPitProgress === 'function') renderPitProgress();
       if (typeof renderInsights === 'function') renderInsights();
       if (typeof renderLeaderboard === 'function') renderLeaderboard();
+      if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
       if (statusEl) { statusEl.textContent = '✓ All D1 data deleted.'; statusEl.style.color = 'var(--green)'; }
       if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
     } catch (err) {

@@ -242,7 +242,7 @@
         <button class="btn btn-sm" id="tab-data-match" onclick="switchDataTab('match')">📱 Match Entries</button>
         <button class="btn btn-secondary btn-sm" id="tab-data-pit" onclick="switchDataTab('pit')">📋 Pit Entries</button>
         <button class="btn btn-secondary btn-sm" onclick="exportScoutingCSV()">⬇️ Export CSV</button>
-        <button class="btn btn-secondary btn-sm" style="border-color:var(--red); color:var(--red);" onclick="openDeleteAllModal()">🗑️ Delete All</button>
+        <button class="btn btn-secondary btn-sm auth-only admin-only" style="display:none; border-color:var(--red); color:var(--red);" onclick="openDeleteAllModal()">🗑️ Delete All</button>
       </div>
     </div>
     <div class="card" id="data-match-panel">
@@ -500,7 +500,7 @@
 <div id="delete-all-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:110; align-items:center; justify-content:center;">
   <div class="card" style="width:100%; max-width:360px; border-color:var(--red);">
     <h3>⚠️ Are you sure?</h3>
-    <p class="muted" style="margin-bottom:1rem;">This will permanently delete all Match and Pit scouting entries.</p>
+    <p class="muted" style="margin-bottom:1rem;">This will permanently delete all Match Scouting, Pit Scouting, and Scouting Schedule data from D1.</p>
     <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
       <button class="btn btn-secondary btn-sm" onclick="document.getElementById('delete-all-modal').style.display='none'">Cancel</button>
       <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="confirmDeleteAll()">Yes, Delete All</button>
