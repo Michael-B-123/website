@@ -74,6 +74,14 @@ async function deleteOwnedRow(table, url, email, env, label) {
   return Response.json({ ok: true });
 }
 
+async function insertAuditRow(db, actor, action) {
+  await db.batch([
+    db.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')"),
+    db.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action),
+    db.prepare('DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 50)')
+  ]);
+}
+
 async function recordAudit(env, email, action, isSystem = false) {
   if (!env.DB || !action) return;
   try {
@@ -83,9 +91,7 @@ async function recordAudit(env, email, action, isSystem = false) {
       const row = await env.DB.prepare('SELECT name FROM team_users WHERE LOWER(email) = ?').bind(email).first();
       if (row && row.name) actor = row.name;
     }
-    await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
-    await env.DB.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action).run();
-    await env.DB.prepare('DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 50)').run();
+    await insertAuditRow(env.DB, actor, action);
   } catch (_) {}
 }
 
@@ -366,9 +372,7 @@ export default {
           const action = String(body.action || '').trim();
           if (!action) return jsonErr('action is required.', 400);
           const actor = body.is_system ? 'System' : (String(body.actor || '').trim() || caller);
-          await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
-          await env.DB.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action).run();
-          await env.DB.prepare('DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 50)').run();
+          await insertAuditRow(env.DB, actor, action);
           return Response.json({ ok: true }, { status: 201 });
         }
         if (request.method === 'DELETE') {

@@ -338,17 +338,7 @@
           const mRes = await fetch('/api/tba?event=' + encodeURIComponent(activeEvent) + '&endpoint=matches/simple', { credentials: 'same-origin' });
           if (mRes.ok) {
             const matches = await mRes.json();
-            if (Array.isArray(matches)) {
-              matches.forEach(m => {
-                const label = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('P' + m.set_number) : ('F' + m.match_number));
-                const r = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
-                const b = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
-                tbaMatchLookup[label] = {
-                  'Red 1': r[0] || '', 'Red 2': r[1] || '', 'Red 3': r[2] || '',
-                  'Blue 1': b[0] || '', 'Blue 2': b[1] || '', 'Blue 3': b[2] || ''
-                };
-              });
-            }
+            populateTbaMatchLookup(matches);
           }
         } catch (_) {}
       }
@@ -534,6 +524,19 @@ async function deletePitEntry(i) {
 function openDeleteAllModal() {
   document.getElementById('delete-all-modal').style.display = 'flex';
 }
+function resetLocalScoutingState() {
+  matchEntries.length = 0;
+  pitEntries.length = 0;
+  publishedAssignments = [];
+  const schedEl = document.getElementById('published-schedule-container');
+  if (schedEl) schedEl.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
+  rebuildTeamAutoHistory();
+  renderScoutingData();
+  if (typeof renderPitProgress === 'function') renderPitProgress();
+  if (typeof renderInsights === 'function') renderInsights();
+  if (typeof renderLeaderboard === 'function') renderLeaderboard();
+  if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
+}
 async function confirmDeleteAll() {
   try {
     await apiFetch('/api/reset', { method: 'DELETE' });
@@ -541,18 +544,8 @@ async function confirmDeleteAll() {
     document.getElementById('delete-all-modal').style.display = 'none';
     return;
   }
-  matchEntries.length = 0;
-  pitEntries.length = 0;
-  publishedAssignments = [];
-  const schedEl = document.getElementById('published-schedule-container');
-  if (schedEl) schedEl.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
-  rebuildTeamAutoHistory();
   document.getElementById('delete-all-modal').style.display = 'none';
-  renderScoutingData();
-  if (typeof renderPitProgress === 'function') renderPitProgress();
-  if (typeof renderInsights === 'function') renderInsights();
-  if (typeof renderLeaderboard === 'function') renderLeaderboard();
-  if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
+  resetLocalScoutingState();
 }
 function editScoutingEntry(kind, idx) {
   const list = kind === 'pit' ? pitEntries : matchEntries;
@@ -646,26 +639,7 @@ function editScoutingEntry(kind, idx) {
               ctx.stroke();
             });
           }
-          let drawing = false;
-          const ctx = c.getContext('2d');
-          const getPos = e => { const r = c.getBoundingClientRect(); return [(e.clientX - r.left) * (c.width / r.width), (e.clientY - r.top) * (c.height / r.height)]; };
-          c.addEventListener('pointerdown', e => {
-            drawing = true; c.setPointerCapture?.(e.pointerId); c.dataset.marked = 'true';
-            const [x, y] = getPos(e);
-            if (!c._strokes) c._strokes = [];
-            c._strokes.push([[x / c.width, y / c.height]]);
-            ctx.strokeStyle = '#f97316'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-            ctx.beginPath(); ctx.moveTo(x, y);
-          });
-          c.addEventListener('pointermove', e => {
-            if (!drawing) return;
-            const [x, y] = getPos(e);
-            ctx.lineTo(x, y); ctx.stroke();
-            if (c._strokes && c._strokes.length) c._strokes[c._strokes.length - 1].push([x / c.width, y / c.height]);
-          });
-          const stop = () => { drawing = false; };
-          c.addEventListener('pointerup', stop);
-          c.addEventListener('pointercancel', stop);
+          bindFieldDrawCanvas(c);
         }
       }
     });
@@ -912,40 +886,44 @@ renderScoutingData();
     });
   }
 
+  function bindFieldDrawCanvas(canvas, onMark) {
+    let drawing = false;
+    const ctx = canvas.getContext('2d');
+    const getPos = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return [(e.clientX - r.left) * (canvas.width / r.width), (e.clientY - r.top) * (canvas.height / r.height)];
+    };
+    canvas.addEventListener('pointerdown', e => {
+      drawing = true;
+      canvas.setPointerCapture?.(e.pointerId);
+      canvas.dataset.marked = 'true';
+      const [x, y] = getPos(e);
+      if (!canvas._strokes) canvas._strokes = [];
+      canvas._strokes.push([[x / canvas.width, y / canvas.height]]);
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      if (typeof onMark === 'function') onMark();
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!drawing) return;
+      const [x, y] = getPos(e);
+      ctx.lineTo(x, y);
+      ctx.stroke();
+      if (canvas._strokes && canvas._strokes.length) canvas._strokes[canvas._strokes.length - 1].push([x / canvas.width, y / canvas.height]);
+    });
+    const stop = () => { drawing = false; };
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+  }
+
   function initFieldDrawCanvases() {
     document.querySelectorAll('#custom-scouting-metrics canvas.field-draw-canvas, #custom-pit-metrics canvas.field-draw-canvas').forEach(canvas => {
-      let drawing = false;
-      const ctx = canvas.getContext('2d');
-      const getPos = (e) => {
-        const r = canvas.getBoundingClientRect();
-        return [(e.clientX - r.left) * (canvas.width / r.width), (e.clientY - r.top) * (canvas.height / r.height)];
-      };
-      canvas.addEventListener('pointerdown', e => {
-        drawing = true;
-        canvas.setPointerCapture?.(e.pointerId);
-        canvas.dataset.marked = 'true';
-        const [x, y] = getPos(e);
-        if (!canvas._strokes) canvas._strokes = [];
-        canvas._strokes.push([[x / canvas.width, y / canvas.height]]);
-        ctx.strokeStyle = '#f97316';
-        ctx.lineWidth = 4;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(x, y);
-        const cid = canvas.closest('#custom-scouting-metrics') ? 'custom-scouting-metrics' : 'custom-pit-metrics';
-        updateConditionalFields(cid);
-      });
-      canvas.addEventListener('pointermove', e => {
-        if (!drawing) return;
-        const [x, y] = getPos(e);
-        ctx.lineTo(x, y);
-        ctx.stroke();
-        if (canvas._strokes && canvas._strokes.length) canvas._strokes[canvas._strokes.length - 1].push([x / canvas.width, y / canvas.height]);
-      });
-      const stop = () => { drawing = false; };
-      canvas.addEventListener('pointerup', stop);
-      canvas.addEventListener('pointercancel', stop);
+      const cid = canvas.closest('#custom-scouting-metrics') ? 'custom-scouting-metrics' : 'custom-pit-metrics';
+      bindFieldDrawCanvas(canvas, () => updateConditionalFields(cid));
     });
   }
 
@@ -1017,14 +995,16 @@ renderScoutingData();
     return '';
   }
 
+  const PROTECTED_MATCH_METRICS = new Set(['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?']);
+  function isProtectedMetric(m) {
+    return Boolean(m && m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name));
+  }
+
   function renderScoutingMetrics() {
     document.getElementById('custom-scouting-metrics').innerHTML =
       scoutingMetrics.map((m, i) => m.target === 'match' ? renderFieldHTML(m, i) : '').join('');
     document.getElementById('custom-pit-metrics').innerHTML =
       scoutingMetrics.map((m, i) => m.target === 'pit' ? renderFieldHTML(m, i) : '').join('');
-
-    const PROTECTED_MATCH_METRICS = new Set(['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?']);
-    const isProtectedMetric = m => Boolean(m && m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name));
 
     const renderList = (target) => {
       const items = scoutingMetrics.map((m, i) => ({ m, i })).filter(x => x.m.target === target);
@@ -1088,7 +1068,7 @@ renderScoutingData();
     const row = document.getElementById(`metric-row-${idx}`);
     if (!row) return;
     const m = scoutingMetrics[idx];
-    const locked = m && m.target === 'match' && ['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?'].includes(m.name);
+    const locked = isProtectedMetric(m);
     const esc = (s) => (s || '').replace(/"/g, '&quot;');
     const types = [
       ['slider', 'Slider (1-5)'], ['range', 'Range (Min-Max)'], ['multi', 'Multiple Choice'],
@@ -1129,7 +1109,7 @@ renderScoutingData();
 
   function saveMetricEdit(idx) {
     const m = scoutingMetrics[idx];
-    const locked = m && m.target === 'match' && ['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?'].includes(m.name);
+    const locked = isProtectedMetric(m);
     if (!locked) {
       const name = document.getElementById(`edit-metric-${idx}`).value.trim();
       if (!name) return;
@@ -1186,7 +1166,7 @@ renderScoutingData();
 
   function removeScoutingMetric(i) {
     const m = scoutingMetrics[i];
-    if (m && m.target === 'match' && ['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?'].includes(m.name)) {
+    if (isProtectedMetric(m)) {
       const errText = `⚠️ "${m.name}" is locked (analytics-bound) and cannot be deleted.`;
       const msg = document.getElementById('builder-save-msg');
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = errText; }
@@ -2212,6 +2192,18 @@ setInterval(() => {
     showFormMsg('pit-msg', '↩️ Last pit submission undone.', true);
   }
   const tbaMatchLookup = {};
+  function populateTbaMatchLookup(matches) {
+    if (!Array.isArray(matches)) return;
+    matches.forEach(m => {
+      const label = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('P' + m.set_number) : ('F' + m.match_number));
+      const r = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
+      const b = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
+      tbaMatchLookup[label] = {
+        'Red 1': r[0] || '', 'Red 2': r[1] || '', 'Red 3': r[2] || '',
+        'Blue 1': b[0] || '', 'Blue 2': b[1] || '', 'Blue 3': b[2] || ''
+      };
+    });
+  }
   async function importTBASchedule() {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
     if (!activeEvent) {
@@ -2234,18 +2226,8 @@ setInterval(() => {
         const res = await fetch('/api/tba?event=' + encodeURIComponent(activeEvent) + '&endpoint=matches/simple', { credentials: 'same-origin' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const matches = await res.json();
-        if (Array.isArray(matches)) {
-          matches.forEach(m => {
-            const label = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('P' + m.set_number) : ('F' + m.match_number));
-            const r = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
-            const b = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
-            tbaMatchLookup[label] = {
-              'Red 1': r[0] || '', 'Red 2': r[1] || '', 'Red 3': r[2] || '',
-              'Blue 1': b[0] || '', 'Blue 2': b[1] || '', 'Blue 3': b[2] || ''
-            };
-          });
-          row = tbaMatchLookup[mKey];
-        }
+        populateTbaMatchLookup(matches);
+        row = tbaMatchLookup[mKey];
       } catch (err) {
         showFormMsg('match-msg', '⚠️ Failed to load TBA matches for ' + activeEvent + ': ' + err.message, true);
         return;
@@ -2444,17 +2426,7 @@ setInterval(() => {
     const outEl = document.getElementById('api-test-output');
     try {
       const data = await apiFetch('/api/reset', { method: 'DELETE' });
-      matchEntries.length = 0;
-      pitEntries.length = 0;
-      publishedAssignments = [];
-      const schedEl = document.getElementById('published-schedule-container');
-      if (schedEl) schedEl.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
-      rebuildTeamAutoHistory();
-      renderScoutingData();
-      if (typeof renderPitProgress === 'function') renderPitProgress();
-      if (typeof renderInsights === 'function') renderInsights();
-      if (typeof renderLeaderboard === 'function') renderLeaderboard();
-      if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
+      resetLocalScoutingState();
       if (statusEl) { statusEl.textContent = '✓ All D1 data deleted.'; statusEl.style.color = 'var(--green)'; }
       if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
     } catch (err) {
