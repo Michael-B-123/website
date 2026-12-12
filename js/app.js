@@ -1660,6 +1660,7 @@ async function saveScoutingForm() {
   const LEADERBOARD_COLS_META = [
     { key: 'num', label: 'Team #' },
     { key: 'name', label: 'Name' },
+    { key: 'rp', label: 'RP' },
     { key: 'scoutAvg', label: 'Scout Avg' },
     { key: 'stdDev', label: 'Std Dev' },
     { key: 'trendDelta', label: 'Trend' },
@@ -1737,7 +1738,7 @@ async function saveScoutingForm() {
     }
   }
 
-  let leaderboardSort = { col: 'num', dir: 'asc' };
+  let leaderboardSort = { col: 'rp', dir: 'desc' };
   function sortLeaderboard(col) {
     if (leaderboardSort.col === col) {
       leaderboardSort.dir = leaderboardSort.dir === 'asc' ? 'desc' : 'asc';
@@ -1760,6 +1761,7 @@ async function saveScoutingForm() {
     if (!thead || !tbody) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprData = tbaStatsCache[ev]?.oprs || {};
+    const rankData = tbaStatsCache[ev]?.rankings || {};
     if (ev && !tbaStatsCache[ev] && !renderLeaderboard._fetching && typeof loadTBAInsightsForTeam === 'function') {
       renderLeaderboard._fetching = true;
       loadTBAInsightsForTeam(false).finally(() => { renderLeaderboard._fetching = false; renderLeaderboard(); });
@@ -1789,6 +1791,7 @@ async function saveScoutingForm() {
       return {
         num: Number(t.num) || 0,
         name: t.name || '',
+        rp: typeof rankData[tk] === 'number' ? rankData[tk] : null,
         scoutAvg: st.avg,
         stdDev: st.stdDev,
         trend: st.trend,
@@ -1836,6 +1839,7 @@ async function saveScoutingForm() {
       switch (key) {
         case 'num': return `<td style="padding:0.45rem 0.6rem; font-weight:600;">${r.num}</td>`;
         case 'name': return `<td style="padding:0.45rem 0.6rem;">${escHtml(r.name)}</td>`;
+        case 'rp': return `<td style="padding:0.45rem 0.6rem;">${r.rp === null ? '<span class="muted">—</span>' : r.rp}</td>`;
         case 'scoutAvg': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.scoutAvg)}</td>`;
         case 'stdDev': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.stdDev)}</td>`;
         case 'trendDelta': return `<td style="padding:0.45rem 0.6rem;">${fmtTrend(r)}</td>`;
@@ -1871,7 +1875,7 @@ async function saveScoutingForm() {
     const csvVal = (r, key) => {
       if (key === 'maxClimb') return r.maxClimbLabel;
       if (key === 'reliability') return r.reliability === null ? '' : Math.round(r.reliability);
-      if (['num', 'name', 'matches', 'pitCount'].includes(key)) return r[key];
+      if (['num', 'name', 'rp', 'matches', 'pitCount'].includes(key)) return r[key] ?? '';
       return f(r[key]);
     };
     rows.forEach(r => {
@@ -3383,13 +3387,23 @@ setInterval(() => {
     if (!isFresh || forceRefresh) {
       if (box) box.textContent = 'Loading TBA stats...';
       try {
-        const [oprsRes, coprsRes, sbRes] = await Promise.all([
+        const [oprsRes, coprsRes, rankRes, sbRes] = await Promise.all([
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs', { credentials: 'same-origin' }),
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs', { credentials: 'same-origin' }),
+          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=rankings', { credentials: 'same-origin' }).catch(() => null),
           fetch('/api/statbotics?event=' + encodeURIComponent(ev), { credentials: 'same-origin' }).catch(() => null)
         ]);
         const oprs = oprsRes.ok ? await oprsRes.json() : null;
         const coprs = coprsRes.ok ? await coprsRes.json() : null;
+        const rankRaw = (rankRes && rankRes.ok) ? await rankRes.json() : null;
+        const rankings = {};
+        if (Array.isArray(rankRaw?.rankings)) {
+          rankRaw.rankings.forEach(r => {
+            if (!r?.team_key) return;
+            const val = typeof r.extra_stats?.[0] === 'number' ? r.extra_stats[0] : (typeof r.sort_orders?.[0] === 'number' ? r.sort_orders[0] : null);
+            if (val !== null) rankings[r.team_key] = val;
+          });
+        }
         const sbRaw = (sbRes && sbRes.ok) ? await sbRes.json() : null;
         const statbotics = {};
         if (Array.isArray(sbRaw)) {
@@ -3407,9 +3421,9 @@ setInterval(() => {
             }
           });
         }
-        tbaStatsCache[ev] = { oprs, coprs, statbotics, fetchedAt: Date.now() };
+        tbaStatsCache[ev] = { oprs, coprs, rankings, statbotics, fetchedAt: Date.now() };
       } catch (err) {
-        tbaStatsCache[ev] = { oprs: null, coprs: null, statbotics: null, fetchedAt: Date.now() };
+        tbaStatsCache[ev] = { oprs: null, coprs: null, rankings: null, statbotics: null, fetchedAt: Date.now() };
         if (box) box.textContent = '⚠️ Unable to load TBA stats: ' + (err && err.message ? err.message : 'Network error');
         return;
       }
