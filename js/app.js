@@ -134,6 +134,14 @@
     const ok = rows.filter(m => normalizeDetails(m.details)['Had problems?'] !== 'Yes').length;
     return (ok / rows.length) * 100;
   }
+  function getTeamDriverSkill(teamNum) {
+    const vals = matchEntries
+      .filter(e => String(e.team) === String(teamNum))
+      .map(m => Number(normalizeDetails(m.details)['Driver effectiveness']))
+      .filter(v => Number.isFinite(v) && v > 0);
+    if (!vals.length) return null;
+    return vals.reduce((a, b) => a + b, 0) / vals.length;
+  }
   function getTeamDerivedOpr(teamNum, oprVal, ev) {
     const sc = getTeamScoutAvg(teamNum);
     const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
@@ -1461,8 +1469,9 @@ async function saveScoutingForm() {
       : st.trend === 'flat'
       ? '<span class="badge">→ Steady</span>'
       : '';
+    const driveSkill = team ? getTeamDriverSkill(team) : null;
     const scoutAvgText = st.count
-      ? `<strong>${st.avg.toFixed(2)}</strong> avg (±${st.stdDev.toFixed(1)} std dev) across <strong>${st.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong> ${trendHtml}`
+      ? `<strong>${st.avg.toFixed(2)}</strong> avg (±${st.stdDev.toFixed(1)} std dev) across <strong>${st.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong> · Drive Skill: <strong>${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</strong> ${trendHtml}`
       : 'No match scouting reports submitted yet for Team ' + team + '.';
     const derivedText = derived !== null ? `<strong>${derived.toFixed(2)}</strong>` : '—';
     const splitText = `Auto: <strong>${split.auto !== null ? split.auto.toFixed(1) : '—'}</strong> · Teleop: <strong>${split.tele !== null ? split.tele.toFixed(1) : '—'}</strong>`;
@@ -1669,6 +1678,7 @@ async function saveScoutingForm() {
     { key: 'derivedOpr', label: 'Derived OPR' },
     { key: 'maxClimb', label: 'Max Climb' },
     { key: 'reliability', label: 'Reliability' },
+    { key: 'driveSkill', label: 'Drive Skill' },
     { key: 'matches', label: 'Matches' },
     { key: 'pitCount', label: 'Pit Reports' },
     { key: 'tbaOpr', label: 'TBA OPR' },
@@ -1802,6 +1812,7 @@ async function saveScoutingForm() {
         maxClimb: mc.rank >= 0 ? mc.rank : null,
         maxClimbLabel: mc.label,
         reliability: rel,
+        driveSkill: getTeamDriverSkill(t.num),
         matches: st.count,
         pitCount,
         tbaOpr,
@@ -1848,6 +1859,7 @@ async function saveScoutingForm() {
         case 'derivedOpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedOpr)}</td>`;
         case 'maxClimb': return `<td style="padding:0.45rem 0.6rem;">${r.maxClimb === null ? '<span class="muted">—</span>' : escHtml(r.maxClimbLabel)}</td>`;
         case 'reliability': return `<td style="padding:0.45rem 0.6rem;">${r.reliability === null ? '<span class="muted">—</span>' : Math.round(r.reliability) + '%'}</td>`;
+        case 'driveSkill': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.driveSkill)}</td>`;
         case 'matches': return `<td style="padding:0.45rem 0.6rem;">${r.matches}</td>`;
         case 'pitCount': return `<td style="padding:0.45rem 0.6rem;">${r.pitCount}</td>`;
         case 'tbaOpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaOpr)}</td>`;
