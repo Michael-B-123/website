@@ -39,6 +39,7 @@
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('insights', this)">Team Insights</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('leaderboard', this)">Leaderboard</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('picklist', this)">Picklist</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('comparison', this)">Comparison</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">Scouting Scheduler</button>
     </div>
@@ -252,6 +253,10 @@
     <div class="card" id="data-pit-panel" style="display:none;">
       <table><thead><tr><th>Team</th><th>Scout</th><th>Time</th><th>Actions</th></tr></thead><tbody id="data-pit-tbody"></tbody></table>
     </div>
+    <div class="card" id="scout-coverage-card" style="margin-top:1rem;">
+      <h3 style="margin-bottom:0.5rem;">📊 Scout Coverage</h3>
+      <div id="scout-coverage-list" style="display:flex; flex-wrap:wrap; gap:0.5rem;"></div>
+    </div>
   </section>
 
   <!-- ==================== 4. TEAM INSIGHTS ==================== -->
@@ -284,7 +289,10 @@
           <h2>🏆 Team Leaderboard</h2>
           <p class="muted" style="font-size:0.88rem;">All teams at the active event with scouting &amp; TBA stats. Click any column arrow to sort.</p>
         </div>
-        <button class="btn btn-secondary btn-sm" onclick="renderLeaderboard()">↻ Refresh</button>
+        <div style="display:flex; gap:0.4rem;">
+          <button class="btn btn-secondary btn-sm" onclick="exportLeaderboardCSV()">⬇️ Export CSV</button>
+          <button class="btn btn-secondary btn-sm" onclick="renderLeaderboard()">↻ Refresh</button>
+        </div>
       </div>
       <div id="leaderboard-status" class="muted" style="font-size:0.85rem; margin-bottom:0.5rem;"></div>
       <div style="overflow-x:auto;">
@@ -301,9 +309,12 @@
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
         <div>
           <h2>🎯 Alliance Picklist</h2>
-          <p class="muted" style="font-size:0.88rem;">Auto-sorted into Offense, Defense, and DNP (&gt;2 problem matches). Click any team to mark as picked across all devices.</p>
+          <p class="muted" style="font-size:0.88rem;">Auto-sorted into Offense, Defense, and DNP. Click any team to mark as picked across all devices.</p>
         </div>
-        <button class="btn btn-secondary btn-sm" onclick="loadPicklist()">↻ Refresh</button>
+        <div style="display:flex; gap:0.4rem;">
+          <button class="btn btn-secondary btn-sm" onclick="exportPicklistCSV()">⬇️ Export CSV</button>
+          <button class="btn btn-secondary btn-sm" onclick="loadPicklist()">↻ Refresh</button>
+        </div>
       </div>
       <div id="picklist-status" class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;"></div>
       <div class="grid-3">
@@ -321,6 +332,10 @@
         </div>
       </div>
     </div>
+  </section>
+
+  <section id="view-comparison" class="view">
+    <div id="comparison-content"></div>
   </section>
 
   <section id="view-event-manager" class="view">

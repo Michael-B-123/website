@@ -71,20 +71,39 @@
       }
     });
   }
-  function getTeamScoutAvg(teamNum) {
+  function getTeamScoutStats(teamNum) {
     const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
-    if (!rows.length) return { count: 0, avg: null };
+    if (!rows.length) return { count: 0, avg: null, stdDev: null, autoAvg: null, teleAvg: null, trend: null, trendDelta: 0 };
     const climbPts = { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 };
-    let total = 0;
+    const scores = [], autos = [], teles = [];
     rows.forEach(m => {
       const d = normalizeDetails(m.details);
       const autoBalls = Math.max(0, Number(d['Balls in auton']) || 0);
       const teleBalls = Math.max(0, Number(d['Balls in teleop']) || 0);
       const autoClimb = d['Auto Climb'] === 'Level 1' ? 15 : 0;
       const endClimb = climbPts[d['Endgame Climb']] || 0;
-      total += autoBalls + teleBalls + autoClimb + endClimb;
+      const a = autoBalls + autoClimb;
+      const t = teleBalls + endClimb;
+      autos.push(a);
+      teles.push(t);
+      scores.push(a + t);
     });
-    return { count: rows.length, avg: total / rows.length };
+    const avg = scores.reduce((s, v) => s + v, 0) / scores.length;
+    const autoAvg = autos.reduce((s, v) => s + v, 0) / autos.length;
+    const teleAvg = teles.reduce((s, v) => s + v, 0) / teles.length;
+    const variance = scores.reduce((s, v) => s + (v - avg) ** 2, 0) / scores.length;
+    const stdDev = Math.sqrt(variance);
+    let trend = null, trendDelta = 0;
+    if (scores.length >= 3) {
+      const recentAvg = (scores[0] + scores[1] + scores[2]) / 3;
+      trendDelta = recentAvg - avg;
+      trend = trendDelta > 2 ? 'up' : (trendDelta < -2 ? 'down' : 'flat');
+    }
+    return { count: rows.length, avg, stdDev, autoAvg, teleAvg, trend, trendDelta };
+  }
+  function getTeamScoutAvg(teamNum) {
+    const st = getTeamScoutStats(teamNum);
+    return { count: st.count, avg: st.avg };
   }
   function getTeamMaxClimb(teamNum) {
     const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
@@ -113,6 +132,43 @@
     const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
     const w = Math.min(0.7, officialMatches / 6);
     return (1 - w) * sc.avg + w * oprVal;
+  }
+  function getTeamDerivedSplit(teamNum, ev) {
+    const st = getTeamScoutStats(teamNum);
+    const coprs = tbaStatsCache[ev]?.coprs || {};
+    const tk = 'frc' + teamNum;
+    const tbaAuto = typeof coprs['Hub Auto Fuel Count']?.[tk] === 'number' ? coprs['Hub Auto Fuel Count'][tk] : null;
+    const tbaTele = typeof coprs['Hub Teleop Fuel Count']?.[tk] === 'number' ? coprs['Hub Teleop Fuel Count'][tk] : null;
+    const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
+    const w = Math.min(0.7, officialMatches / 6);
+    const fuse = (scVal, tbaVal) => {
+      if (tbaVal === null || !Number.isFinite(tbaVal)) return scVal;
+      if (scVal === null) return tbaVal;
+      return (1 - w) * scVal + w * tbaVal;
+    };
+    return { auto: fuse(st.autoAvg, tbaAuto), tele: fuse(st.teleAvg, tbaTele) };
+  }
+  function getPitMatchMismatches(teamNum) {
+    const pits = pitEntries.filter(e => String(e.team) === String(teamNum));
+    const matches = matchEntries.filter(e => String(e.team) === String(teamNum));
+    if (!pits.length || matches.length < 2) return [];
+    const flags = [];
+    const pitD = normalizeDetails(pits[0].details);
+    const ranks = { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 };
+    const pitClimbRank = ranks[pitD['Max Climb Level']] ?? -1;
+    const matchClimbRank = getTeamMaxClimb(teamNum).rank;
+    if (pitClimbRank >= 2 && matchClimbRank >= 0 && matchClimbRank < pitClimbRank) {
+      flags.push(`Pit claims ${pitD['Max Climb Level']} climb, but match scouting max is ${getTeamMaxClimb(teamNum).label}`);
+    }
+    const caps = Array.isArray(pitD['Scoring Capabilities']) ? pitD['Scoring Capabilities'] : [];
+    const totalBalls = matches.reduce((s, m) => {
+      const d = normalizeDetails(m.details);
+      return s + (Number(d['Balls in auton']) || 0) + (Number(d['Balls in teleop']) || 0);
+    }, 0);
+    if (caps.includes('Shooting') && totalBalls === 0) {
+      flags.push('Pit lists Shooting capability, but 0 balls scored across ' + matches.length + ' matches');
+    }
+    return flags;
   }
   const tbaStatsCache = {};
   const TBA_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -179,8 +235,12 @@
     if (id === 'match-schedule' && typeof renderMatchSchedule === 'function') renderMatchSchedule(false);
     if (id === 'leaderboard' && typeof renderLeaderboard === 'function') renderLeaderboard();
     if (id === 'picklist' && typeof loadPicklist === 'function') loadPicklist();
+    if (id === 'comparison' && typeof renderComparison === 'function') renderComparison();
     if (id === 'insights' && typeof renderInsights === 'function') renderInsights();
     if (id === 'scoutdata' && typeof renderScoutingData === 'function') renderScoutingData();
+  }
+  function isViewActive(id) {
+    return Boolean(document.getElementById('view-' + id)?.classList.contains('active'));
   }
   window.addEventListener('hashchange', () => {
     if (!isLoggedIn) return;
@@ -700,6 +760,15 @@ function renderScoutingData() {
     return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong></td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button></td></tr>` +
     `<tr id="p-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="4" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="4" class="muted">No pit entries yet.</td></tr>';
+  const covEl = document.getElementById('scout-coverage-list');
+  if (covEl) {
+    const counts = {};
+    matchEntries.forEach(e => { const s = e.scout || 'Scout'; counts[s] = (counts[s] || 0) + 1; });
+    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    covEl.innerHTML = sorted.length
+      ? sorted.map(([name, cnt]) => `<span class="badge badge-ok">${escHtml(name)}: ${cnt} match${cnt === 1 ? '' : 'es'}</span>`).join('')
+      : '<span class="muted" style="font-size:0.85rem;">No match scouting entries logged yet.</span>';
+  }
 }
 function switchDataTab(tab) {
   document.getElementById('data-match-panel').style.display = tab === 'match' ? 'block' : 'none';
@@ -746,7 +815,7 @@ renderScoutingData();
 // --- Admin RBAC ---
   
   function applyRolePermissions(role) {
-    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist']);
+    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist', 'comparison']);
     const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder']);
     document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
@@ -970,9 +1039,19 @@ renderScoutingData();
     if (m.type === 'pos_int' || m.type === 'pos_dec') {
       const step = m.type === 'pos_int' ? '1' : 'any';
       const ph = m.type === 'pos_int' ? 'Enter whole number (0, 1, 2...)' : 'Enter positive number...';
+      const quickBtns = m.type === 'pos_int'
+        ? `<div style="display:flex; gap:0.25rem; flex-shrink:0;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=Math.max(0,(parseInt(i.value,10)||0)-1); updateConditionalFields('${cid}')">-1</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=(parseInt(i.value,10)||0)+1; updateConditionalFields('${cid}')">+1</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=(parseInt(i.value,10)||0)+5; updateConditionalFields('${cid}')">+5</button>
+          </div>`
+        : '';
       return `<div class="scout-field" data-type="${m.type}" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
         <label style="color:var(--text);">${safeName}${reqStar}</label>${subHtml}
-        <input type="number" min="0" step="${step}" placeholder="${ph}" value="" oninput="updateConditionalFields('${cid}')" style="margin-bottom:0;" />
+        <div style="display:flex; gap:0.4rem; align-items:center;">
+          <input type="number" min="0" step="${step}" placeholder="${ph}" value="" oninput="updateConditionalFields('${cid}')" style="margin-bottom:0;" />
+          ${quickBtns}
+        </div>
       </div>`;
     }
     if (m.type === 'text') {
@@ -1264,20 +1343,34 @@ function saveScoutingForm() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const tbaOprVal = tbaStatsCache[ev]?.oprs?.oprs?.['frc' + team];
     const oprNum = (typeof tbaOprVal === 'number' && Number.isFinite(tbaOprVal)) ? tbaOprVal : null;
-    const sc = getTeamScoutAvg(team);
+    const st = getTeamScoutStats(team);
     const mc = getTeamMaxClimb(team);
     const derived = getTeamDerivedOpr(team, oprNum);
-    const scoutAvgText = sc.count
-      ? `<strong>${sc.avg.toFixed(2)}</strong> avg scouted score across <strong>${sc.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong>.`
+    const split = getTeamDerivedSplit(team, ev);
+    const trendHtml = st.trend === 'up'
+      ? `<span class="badge badge-ok" title="Last 3 matches vs overall">↑ +${st.trendDelta.toFixed(1)}</span>`
+      : st.trend === 'down'
+      ? `<span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);" title="Last 3 matches vs overall">↓ ${st.trendDelta.toFixed(1)}</span>`
+      : st.trend === 'flat'
+      ? '<span class="badge">→ Steady</span>'
+      : '';
+    const scoutAvgText = st.count
+      ? `<strong>${st.avg.toFixed(2)}</strong> avg (±${st.stdDev.toFixed(1)} std dev) across <strong>${st.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong> ${trendHtml}`
       : 'No match scouting reports submitted yet for Team ' + team + '.';
     const derivedText = derived !== null ? `<strong>${derived.toFixed(2)}</strong>` : '—';
+    const splitText = `Auto: <strong>${split.auto !== null ? split.auto.toFixed(1) : '—'}</strong> · Teleop: <strong>${split.tele !== null ? split.tele.toFixed(1) : '—'}</strong>`;
+    const mismatches = team ? getPitMatchMismatches(team) : [];
+    const mismatchHtml = mismatches.length
+      ? `<div style="margin-top:0.5rem; padding:0.45rem 0.65rem; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid var(--yellow); color:var(--yellow); font-size:0.82rem;">⚠️ <strong>Pit vs Match Check:</strong> ${mismatches.map(escHtml).join(' · ')}</div>`
+      : '';
 
     const teamPits = pitEntries.filter(e => String(e.team) === String(team));
     container.innerHTML = `<div class="grid-2">
       <div class="card">
         <h3>📊 Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
         <p>${scoutAvgText}</p>
-        <p class="muted" style="font-size:0.85rem; margin-top:0.4rem;">Derived OPR: ${derivedText}</p>
+        <p class="muted" style="font-size:0.85rem; margin-top:0.4rem;">Derived OPR: ${derivedText} &nbsp;|&nbsp; ${splitText}</p>
+        ${mismatchHtml}
       </div>
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
@@ -1306,39 +1399,6 @@ function saveScoutingForm() {
       </div>
     </div>
     <div class="card" style="margin-top:1.25rem;">
-      <h3>⚖️ Team Comparison Mode</h3>
-      <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
-        <select id="cmp-a" style="width:auto; margin:0;">${teams.map(t=>'<option value="'+t.num+'">Team '+t.num+'</option>').join('')}</select>
-        <span class="muted">vs</span>
-        <select id="cmp-b" style="width:auto; margin:0;">${teams.map((t,i)=>'<option value="'+t.num+'" '+(i===1?'selected':'')+'>Team '+t.num+'</option>').join('')}</select>
-        <button class="btn btn-sm" onclick="runTeamCompare()">Compare</button>
-      </div>
-      <div id="cmp-out"></div>
-    </div>
-    <div class="card" style="margin-top:1.25rem;">
-      <h3>⚔️ Pre-Match Strategy &amp; Alliance Simulator</h3>
-      <div class="grid-2" style="margin-bottom:0.75rem;">
-        <div>
-          <label class="muted">Red Alliance (R1, R2, R3)</label>
-          <div style="display:flex; gap:0.4rem;">
-            <select id="sim-r1">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
-            <select id="sim-r2">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
-            <select id="sim-r3">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
-          </div>
-        </div>
-        <div>
-          <label class="muted">Blue Alliance (B1, B2, B3)</label>
-          <div style="display:flex; gap:0.4rem;">
-            <select id="sim-b1">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
-            <select id="sim-b2">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
-            <select id="sim-b3">${teams.length ? teams.map(t=>'<option value="'+t.num+'">'+t.num+'</option>').join('') : '<option value="">—</option>'}</select>
-          </div>
-        </div>
-      </div>
-      <button class="btn btn-sm" onclick="runAllianceSim()">Simulate Match</button>
-      <div id="sim-result" class="muted" style="margin-top:0.75rem;"></div>
-    </div>
-    <div class="card" style="margin-top:1.25rem;">
       <h3>📋 Match-by-Match Breakdown — Team ${escHtml(team || '—')}</h3>
       ${(() => {
         const tm = matchEntries.filter(e => String(e.team) === String(team));
@@ -1358,6 +1418,87 @@ function saveScoutingForm() {
     if (typeof loadTBAInsightsForTeam === 'function') loadTBAInsightsForTeam(false);
   }
   renderInsights();
+
+  // --- Comparison, Simulator & Alliance Selection Draft Board ---
+  function renderComparison() {
+    const container = document.getElementById('comparison-content');
+    if (!container) return;
+    const teamOpts = teams.length
+      ? teams.map(t => `<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('')
+      : '<option value="">—</option>';
+    const numOpts = teams.length
+      ? teams.map(t => `<option value="${escHtml(t.num)}">${escHtml(t.num)}</option>`).join('')
+      : '<option value="">—</option>';
+    const draftOpts = '<option value="">—</option>' + numOpts;
+    container.innerHTML = `
+      <div class="card">
+        <h3>⚖️ Team Comparison Mode</h3>
+        <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+          <select id="cmp-a" style="width:auto; margin:0;">${teamOpts}</select>
+          <span class="muted">vs</span>
+          <select id="cmp-b" style="width:auto; margin:0;">${teams.map((t,i)=>'<option value="'+escHtml(t.num)+'" '+(i===1?'selected':'')+'>Team '+escHtml(t.num)+' — '+escHtml(t.name)+'</option>').join('') || '<option value="">—</option>'}</select>
+          <button class="btn btn-sm" onclick="runTeamCompare()">Compare</button>
+        </div>
+        <div id="cmp-out"></div>
+      </div>
+      <div class="card" style="margin-top:1.25rem;">
+        <h3>⚔️ Pre-Match Strategy &amp; Alliance Simulator</h3>
+        <div class="grid-2" style="margin-bottom:0.75rem;">
+          <div>
+            <label class="muted">Red Alliance (R1, R2, R3)</label>
+            <div style="display:flex; gap:0.4rem;">
+              <select id="sim-r1">${numOpts}</select>
+              <select id="sim-r2">${numOpts}</select>
+              <select id="sim-r3">${numOpts}</select>
+            </div>
+          </div>
+          <div>
+            <label class="muted">Blue Alliance (B1, B2, B3)</label>
+            <div style="display:flex; gap:0.4rem;">
+              <select id="sim-b1">${numOpts}</select>
+              <select id="sim-b2">${numOpts}</select>
+              <select id="sim-b3">${numOpts}</select>
+            </div>
+          </div>
+        </div>
+        <button class="btn btn-sm" onclick="runAllianceSim()">Simulate Match</button>
+        <div id="sim-result" class="muted" style="margin-top:0.75rem;"></div>
+      </div>
+      <div class="card" style="margin-top:1.25rem;">
+        <h3>🏆 Alliance Selection "What-If" Draft Board</h3>
+        <p class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;">Simulate picking Captain, 1st Pick, and 2nd Pick for Alliances 1–8 to see projected Derived OPR.</p>
+        <div style="overflow-x:auto;">
+          <table>
+            <thead><tr><th>Alliance</th><th>Captain</th><th>1st Pick</th><th>2nd Pick</th><th>Proj. Derived OPR</th></tr></thead>
+            <tbody>
+              ${[1,2,3,4,5,6,7,8].map(n => `<tr>
+                <td><strong>Alliance ${n}</strong></td>
+                <td><select id="draft-${n}-1" onchange="updateDraftBoard()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
+                <td><select id="draft-${n}-2" onchange="updateDraftBoard()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
+                <td><select id="draft-${n}-3" onchange="updateDraftBoard()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
+                <td id="draft-sum-${n}" class="muted">—</td>
+              </tr>`).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+  function updateDraftBoard() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+    for (let n = 1; n <= 8; n++) {
+      let sum = 0, count = 0;
+      [1, 2, 3].forEach(slot => {
+        const t = document.getElementById(`draft-${n}-${slot}`)?.value || '';
+        if (!t) return;
+        const oprVal = typeof oprMap['frc' + t] === 'number' ? oprMap['frc' + t] : null;
+        const d = getTeamDerivedOpr(t, oprVal);
+        if (d !== null) { sum += d; count++; }
+      });
+      const cell = document.getElementById(`draft-sum-${n}`);
+      if (cell) cell.innerHTML = count ? `<strong>${sum.toFixed(1)}</strong>` : '<span class="muted">—</span>';
+    }
+  }
 
   // --- Team Leaderboard ---
   let leaderboardSort = { col: 'num', dir: 'asc' };
@@ -1391,6 +1532,10 @@ function saveScoutingForm() {
       { key: 'num', label: 'Team #' },
       { key: 'name', label: 'Name' },
       { key: 'scoutAvg', label: 'Scout Avg' },
+      { key: 'stdDev', label: 'Std Dev' },
+      { key: 'trendDelta', label: 'Trend' },
+      { key: 'derivedAuto', label: 'Auto' },
+      { key: 'derivedTele', label: 'Teleop' },
       { key: 'derivedOpr', label: 'Derived OPR' },
       { key: 'maxClimb', label: 'Max Climb' },
       { key: 'reliability', label: 'Reliability' },
@@ -1414,7 +1559,8 @@ function saveScoutingForm() {
     }
 
     const rows = teams.map(t => {
-      const sc = getTeamScoutAvg(t.num);
+      const st = getTeamScoutStats(t.num);
+      const split = getTeamDerivedSplit(t.num, ev);
       const mc = getTeamMaxClimb(t.num);
       const rel = getTeamReliability(t.num);
       const pitCount = pitEntries.filter(p => String(p.team) === String(t.num)).length;
@@ -1423,12 +1569,17 @@ function saveScoutingForm() {
       return {
         num: Number(t.num) || 0,
         name: t.name || '',
-        scoutAvg: sc.avg,
+        scoutAvg: st.avg,
+        stdDev: st.stdDev,
+        trend: st.trend,
+        trendDelta: st.trend !== null ? st.trendDelta : null,
+        derivedAuto: split.auto,
+        derivedTele: split.tele,
         derivedOpr: getTeamDerivedOpr(t.num, tbaOpr),
         maxClimb: mc.rank >= 0 ? mc.rank : null,
         maxClimbLabel: mc.label,
         reliability: rel,
-        matches: sc.count,
+        matches: st.count,
         pitCount,
         tbaOpr,
         tbaDpr: typeof oprData.dprs?.[tk] === 'number' ? oprData.dprs[tk] : null,
@@ -1449,15 +1600,26 @@ function saveScoutingForm() {
       return dir === 'asc' ? va - vb : vb - va;
     });
 
+    renderLeaderboard._lastRows = rows;
     if (statusEl) {
       statusEl.textContent = rows.length + ' team(s)' + (ev ? ' · Event: ' + ev : '') + ' · Click any row to open Team Insights';
     }
     const fmt = v => v === null ? '<span class="muted">—</span>' : v.toFixed(1);
+    const fmtTrend = r => {
+      if (r.trend === 'up') return `<span style="color:var(--green);">↑ +${r.trendDelta.toFixed(1)}</span>`;
+      if (r.trend === 'down') return `<span style="color:var(--red);">↓ ${r.trendDelta.toFixed(1)}</span>`;
+      if (r.trend === 'flat') return '<span class="muted">→ 0.0</span>';
+      return '<span class="muted">—</span>';
+    };
     tbody.innerHTML = rows.map(r =>
       '<tr style="border-bottom:1px solid var(--border); cursor:pointer;" onclick="openTeamInInsights(' + r.num + ')">' +
       '<td style="padding:0.45rem 0.6rem; font-weight:600;">' + r.num + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + escHtml(r.name) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.scoutAvg) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.stdDev) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmtTrend(r) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.derivedAuto) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.derivedTele) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.derivedOpr) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + (r.maxClimb === null ? '<span class="muted">—</span>' : escHtml(r.maxClimbLabel)) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + (r.reliability === null ? '<span class="muted">—</span>' : Math.round(r.reliability) + '%') + '</td>' +
@@ -1469,18 +1631,49 @@ function saveScoutingForm() {
       '</tr>'
     ).join('');
   }
+  function exportLeaderboardCSV() {
+    const rows = renderLeaderboard._lastRows || [];
+    if (!rows.length) { showGlobalError('No leaderboard data to export.'); return; }
+    const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
+    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Team #', 'Name', 'Scout Avg', 'Std Dev', 'Trend', 'Auto', 'Teleop', 'Derived OPR', 'Max Climb', 'Reliability %', 'Matches', 'Pit Reports', 'TBA OPR', 'TBA DPR', 'TBA CCWM'];
+    const lines = [headers.map(escCsv).join(',')];
+    rows.forEach(r => {
+      const f = v => v === null ? '' : v.toFixed(1);
+      lines.push([r.num, r.name, f(r.scoutAvg), f(r.stdDev), f(r.trendDelta), f(r.derivedAuto), f(r.derivedTele), f(r.derivedOpr), r.maxClimbLabel, r.reliability === null ? '' : Math.round(r.reliability), r.matches, r.pitCount, f(r.tbaOpr), f(r.tbaDpr), f(r.tbaCcwm)].map(escCsv).join(','));
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `frc806_${ev}_leaderboard.csv`;
+    a.click();
+  }
 
   // --- Alliance Picklist (Offense / Defense / DNP) ---
   let pickedTeamsSet = new Set();
+  let picklistNotes = {};
+  async function savePicklistState() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!ev) return;
+    try {
+      await apiFetch('/api/picklist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event_key: ev, picked: Array.from(pickedTeamsSet), notes: picklistNotes })
+      });
+    } catch (_) {}
+  }
   async function loadPicklist() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (ev) {
       try {
         const data = await apiFetch('/api/picklist?event=' + encodeURIComponent(ev));
         pickedTeamsSet = new Set((data?.picked || []).map(String));
+        picklistNotes = (data?.notes && typeof data.notes === 'object') ? data.notes : {};
       } catch (_) {}
     } else {
       pickedTeamsSet.clear();
+      picklistNotes = {};
     }
     renderPicklist();
   }
@@ -1489,16 +1682,18 @@ function saveScoutingForm() {
     if (pickedTeamsSet.has(key)) pickedTeamsSet.delete(key);
     else pickedTeamsSet.add(key);
     renderPicklist();
-    const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    if (ev) {
-      try {
-        await apiFetch('/api/picklist', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ event_key: ev, picked: Array.from(pickedTeamsSet) })
-        });
-      } catch (_) {}
-    }
+    await savePicklistState();
+  }
+  async function editPicklistNote(teamNum, ev) {
+    if (ev) ev.stopPropagation();
+    const key = String(teamNum);
+    const cur = picklistNotes[key] || '';
+    const next = prompt(`Picklist note for Team ${key}:`, cur);
+    if (next === null) return;
+    if (next.trim()) picklistNotes[key] = next.trim();
+    else delete picklistNotes[key];
+    renderPicklist();
+    await savePicklistState();
   }
   function renderPicklist() {
     const offEl = document.getElementById('picklist-offense');
@@ -1569,24 +1764,50 @@ function saveScoutingForm() {
       statusEl.textContent = `${off.length} Offense · ${def.length} Defense · ${dnp.length} DNP · ${pickedTeamsSet.size} Picked` + (ev ? ` · Event: ${ev}` : '');
     }
 
+    renderPicklist._last = { off, def, dnp };
+    const canNote = currentUserRole === 'admin' || currentUserRole === 'scouting_lead';
     const renderList = (arr, emptyMsg) => arr.map((item, idx) => {
       const isPicked = pickedTeamsSet.has(String(item.num));
+      const note = picklistNotes[String(item.num)] || '';
       const f = v => v !== null ? v.toFixed(1) : '—';
       return `<div onclick="togglePicklistTeam('${escHtml(item.num)}')" style="cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
           <strong>#${idx + 1} Team ${escHtml(item.num)} — ${escHtml(item.name)}</strong>
-          ${isPicked ? '<span class="badge badge-warn">Picked</span>' : ''}
+          <div style="display:flex; gap:0.25rem; align-items:center;">
+            ${canNote ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem;" onclick="editPicklistNote('${escHtml(item.num)}', event)" title="Add/edit note">📝</button>` : ''}
+            ${isPicked ? '<span class="badge badge-warn">Picked</span>' : ''}
+          </div>
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
           Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
           OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
+        ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">📝 ${escHtml(note)}</div>` : ''}
       </div>`;
     }).join('') || `<span class="muted" style="font-size:0.84rem;">${emptyMsg}</span>`;
 
     offEl.innerHTML = renderList(off, 'No offense teams.');
     defEl.innerHTML = renderList(def, 'No defense teams.');
     dnpEl.innerHTML = renderList(dnp, 'No DNP teams.');
+  }
+  function exportPicklistCSV() {
+    const last = renderPicklist._last;
+    if (!last) { showGlobalError('Open Picklist first to export.'); return; }
+    const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
+    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const headers = ['Category', 'Rank', 'Team #', 'Name', 'Picked', 'Derived OPR', 'Scout Avg', 'Max Climb', 'OPR', 'DPR', 'CCWM', 'Problems', 'Note'];
+    const lines = [headers.map(escCsv).join(',')];
+    [['Offense', last.off], ['Defense', last.def], ['DNP', last.dnp]].forEach(([cat, arr]) => {
+      arr.forEach((item, idx) => {
+        const f = v => v !== null ? v.toFixed(1) : '';
+        lines.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), item.mcLabel, f(item.oprVal), f(item.dprVal), f(item.ccwmVal), item.probCount, picklistNotes[String(item.num)] || ''].map(escCsv).join(','));
+      });
+    });
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `frc806_${ev}_picklist.csv`;
+    a.click();
   }
   // --- 5. Scout Shift Scheduler ---
   function toMins(t) {
@@ -2139,26 +2360,62 @@ setInterval(() => {
   }
 
   function downloadBackupJSON() {
-    const data = { teams, scoutingMetrics, matchEntries, pitEntries, publishedAssignments, exportedAt: new Date().toISOString() };
+    const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
+    const data = { activeEvent, teams, scoutingMetrics, matchEntries, pitEntries, publishedAssignments, exportedAt: new Date().toISOString() };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'frc806_backup.json';
+    a.download = `frc806_${activeEvent || 'backup'}_${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
-    document.getElementById('backup-msg').textContent = '✓ Downloaded frc806_backup.json';
+    document.getElementById('backup-msg').textContent = '✓ Downloaded full JSON backup.';
   }
 
   function restoreBackupJSON(input) {
     if (!input.files || !input.files[0]) return;
+    const msgEl = document.getElementById('backup-msg');
     const r = new FileReader();
-    r.onload = e => {
+    r.onload = async e => {
       try {
         const d = JSON.parse(e.target.result);
-        if (d.teams) { teams.length = 0; teams.push(...d.teams); renderTeams(); }
-        if (d.scoutingMetrics) { scoutingMetrics.length = 0; scoutingMetrics.push(...d.scoutingMetrics); renderScoutingMetrics(); }
-        document.getElementById('backup-msg').textContent = '✓ Backup restored!';
+        const ev = (d.activeEvent || document.getElementById('eventChooser')?.value || '').trim();
+        if (!confirm(`Restore backup${ev ? ' for event ' + ev : ''} into D1? This will overwrite Form Builder & Schedule settings and upload any new match/pit entries.`)) return;
+        if (msgEl) msgEl.textContent = 'Restoring to D1...';
+        if (Array.isArray(d.teams) && d.teams.length) { teams.length = 0; teams.push(...d.teams); renderTeams(); }
+        if (Array.isArray(d.scoutingMetrics) && d.scoutingMetrics.length) {
+          scoutingMetrics.length = 0;
+          scoutingMetrics.push(...d.scoutingMetrics);
+          renderScoutingMetrics();
+          await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: scoutingMetrics }) }).catch(() => {});
+        }
+        if (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length) {
+          await apiFetch('/api/schedule', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rows: d.publishedAssignments.map(row => ({ time_slot: row.time, red1: row.slots?.[0] || '', red2: row.slots?.[1] || '', red3: row.slots?.[2] || '', blue1: row.slots?.[3] || '', blue2: row.slots?.[4] || '', blue3: row.slots?.[5] || '' })) })
+          }).catch(() => {});
+          if (typeof loadPublishedSchedule === 'function') await loadPublishedSchedule();
+        }
+        let mOk = 0, pOk = 0;
+        if (ev && Array.isArray(d.matchEntries)) {
+          for (const m of d.matchEntries) {
+            try {
+              await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m.match, team_num: m.team, position: m.pos || '', data_json: JSON.stringify(m.details || {}) }) }).then(res => { if (res.ok) mOk++; });
+            } catch (_) {}
+          }
+        }
+        if (ev && Array.isArray(d.pitEntries)) {
+          for (const p of d.pitEntries) {
+            try {
+              await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: p.team, data_json: JSON.stringify(p.details || {}) }) }).then(res => { if (res.ok) pOk++; });
+            } catch (_) {}
+          }
+        }
+        if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
+        if (msgEl) msgEl.textContent = `✓ Backup restored to D1 (${mOk} match, ${pOk} pit entries uploaded).`;
       } catch (_) {
-        document.getElementById('backup-msg').textContent = '⚠️ Invalid JSON file.';
+        if (msgEl) msgEl.textContent = '⚠️ Invalid JSON file.';
+      } finally {
+        input.value = '';
       }
     };
     r.readAsText(input.files[0]);

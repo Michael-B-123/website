@@ -228,6 +228,10 @@ async function handleScout(request, url, env) {
     const position = String(body.position || '').trim();
     if (!eventKey) return jsonErr('event_key is required.', 400);
     if (!matchNum || !teamNum) return jsonErr('match_num and team_num are required.', 400);
+    if (position) {
+      const dup = await env.DB.prepare('SELECT id FROM scouting_matches WHERE event_key = ? AND UPPER(match_num) = UPPER(?) AND position = ?').bind(eventKey, matchNum, position).first();
+      if (dup) return jsonErr(`Duplicate blocked: ${matchNum} (${position}) has already been scouted for ${eventKey}.`, 409);
+    }
     const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || body);
     const info = await env.DB.prepare('INSERT INTO scouting_matches (event_key, match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?, ?)')
       .bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
@@ -441,11 +445,20 @@ export default {
         await ensureSchema(env.DB);
         const ev = (url.searchParams.get('event') || '').trim();
         if (request.method === 'GET') {
-          if (!ev) return Response.json({ ok: true, picked: [] }, { headers: { 'Cache-Control': 'no-store' } });
+          if (!ev) return Response.json({ ok: true, picked: [], notes: {} }, { headers: { 'Cache-Control': 'no-store' } });
           const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('picklist_picked_' + ev).first();
-          let picked = [];
-          try { if (row && row.value) picked = JSON.parse(row.value); } catch (_) {}
-          return Response.json({ ok: true, picked: Array.isArray(picked) ? picked : [] }, { headers: { 'Cache-Control': 'no-store' } });
+          let picked = [], notes = {};
+          try {
+            if (row && row.value) {
+              const parsed = JSON.parse(row.value);
+              if (Array.isArray(parsed)) picked = parsed;
+              else if (parsed && typeof parsed === 'object') {
+                if (Array.isArray(parsed.picked)) picked = parsed.picked;
+                if (parsed.notes && typeof parsed.notes === 'object') notes = parsed.notes;
+              }
+            }
+          } catch (_) {}
+          return Response.json({ ok: true, picked, notes }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
           const { body, error } = await parseJsonBody(request);
@@ -453,9 +466,10 @@ export default {
           const eventKey = String(body.event_key || ev || '').trim();
           if (!eventKey) return jsonErr('event_key is required.', 400);
           const picked = Array.isArray(body.picked) ? body.picked.map(String) : [];
+          const notes = (body.notes && typeof body.notes === 'object' && !Array.isArray(body.notes)) ? body.notes : {};
           await env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)')
-            .bind('picklist_picked_' + eventKey, JSON.stringify(picked)).run();
-          return Response.json({ ok: true, picked });
+            .bind('picklist_picked_' + eventKey, JSON.stringify({ picked, notes })).run();
+          return Response.json({ ok: true, picked, notes });
         }
         return jsonErr('Method not allowed.', 405);
       }
