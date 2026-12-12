@@ -1983,14 +1983,14 @@ async function saveScoutingForm() {
         else if (d['Main Role'] === 'Shooting') offCount++;
         if (d['Had problems?'] === 'Yes') probCount++;
       });
-      const sc = getTeamScoutAvg(t.num);
+      const sc = getTeamScoutStats(t.num);
       const mc = getTeamMaxClimb(t.num);
       const oprVal = typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null;
       const dprVal = typeof dprMap['frc' + t.num] === 'number' ? dprMap['frc' + t.num] : null;
       const ccwmVal = typeof ccwmMap['frc' + t.num] === 'number' ? ccwmMap['frc' + t.num] : null;
       const derivedVal = getTeamDerivedOpr(t.num, oprVal);
       const sortScore = derivedVal !== null ? derivedVal : -1;
-      const item = { num: t.num, name: t.name, scAvg: sc.avg, mcLabel: mc.label, derivedVal, oprVal, dprVal, ccwmVal, probCount, sortScore };
+      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, derivedVal, oprVal, dprVal, ccwmVal, probCount, sortScore };
 
       const isDefense = defCount > offCount;
       if (probCount > 2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
@@ -2018,6 +2018,13 @@ async function saveScoutingForm() {
       const isPicked = pickedTeamsSet.has(String(item.num));
       const note = picklistNotes[String(item.num)] || '';
       const f = v => v !== null ? v.toFixed(1) : '—';
+      const trendHtml = item.trend === 'up'
+        ? `<span style="color:var(--green);">↑ +${item.trendDelta.toFixed(1)}</span>`
+        : item.trend === 'down'
+        ? `<span style="color:var(--red);">↓ ${item.trendDelta.toFixed(1)}</span>`
+        : item.trend === 'flat'
+        ? '<span class="muted">→ 0.0</span>'
+        : '<span class="muted">—</span>';
       return `<div onclick="togglePicklistTeam('${escHtml(item.num)}')" style="cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
           <strong>#${idx + 1} Team ${escHtml(item.num)} — ${escHtml(item.name)}</strong>
@@ -2027,7 +2034,7 @@ async function saveScoutingForm() {
           </div>
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
-          Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
+          Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
           OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
         ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">📝 ${escHtml(note)}</div>` : ''}
