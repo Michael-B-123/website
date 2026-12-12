@@ -2699,6 +2699,7 @@ setInterval(() => {
     let url = '/api/auth';
     if (kind === 'tba') url = '/api/tba?event=' + encodeURIComponent(ev) + '&test=1';
     else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev) + '&test=1';
+    else if (kind === 'statbotics') url = '/api/statbotics?event=' + encodeURIComponent(ev);
     else if (kind === 'd1') url = '/api/d1-stats';
 
     if (statusEl) { statusEl.textContent = 'Testing ' + kind.toUpperCase() + '...'; statusEl.style.color = ''; }
@@ -2749,6 +2750,15 @@ setInterval(() => {
           queryStatus = `✓ Event "${ev}" data loaded` + (data?.name ? ` (${data.name})` : '');
         } else {
           keyStatus = '✓ Configured';
+          queryStatus = '✗ ' + ((data && (data.error || data.Error)) || `HTTP ${res.status}`);
+        }
+      } else if (kind === 'statbotics') {
+        keyStatus = '✓ Public API (No Key Required)';
+        if (res.ok && Array.isArray(data)) {
+          queryStatus = `✓ Event "${ev}" loaded (${data.length} teams)`;
+        } else if (res.status === 404 || (res.ok && (!data || !data.length))) {
+          queryStatus = `○ No data published for "${ev}" yet`;
+        } else {
           queryStatus = '✗ ' + ((data && (data.error || data.Error)) || `HTTP ${res.status}`);
         }
       } else if (kind === 'auth') {
