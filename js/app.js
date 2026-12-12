@@ -816,8 +816,8 @@ renderScoutingData();
 // --- Admin RBAC ---
   
   function applyRolePermissions(role) {
-    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist', 'comparison']);
-    const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder', 'set-alliances']);
+    const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist', 'comparison', 'set-alliances']);
+    const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder']);
     document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
       const view = m ? m[1] : '';
@@ -1420,7 +1420,7 @@ function saveScoutingForm() {
   }
   renderInsights();
 
-  // --- Comparison & 3-Team Alliance Simulator ---
+  // --- Comparison, 3-Team & 6-Team Alliance Simulators ---
   function renderComparison() {
     const container = document.getElementById('comparison-content');
     if (!container) return;
@@ -1450,106 +1450,104 @@ function saveScoutingForm() {
           <select id="sim-t3" onchange="runAllianceSim()" style="width:auto; margin:0;">${numOpts}</select>
           <div id="sim-result" style="font-size:0.95rem; margin-left:0.5rem;"></div>
         </div>
+      </div>
+      <div class="card" style="margin-top:1.25rem;">
+        <h3>⚔️ 6-Team Match Simulator (Red vs Blue)</h3>
+        <p class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;">Simulate a full 3v3 match using Derived OPR.</p>
+        <div style="display:flex; gap:1rem; align-items:center; flex-wrap:wrap;">
+          <div style="display:flex; flex-direction:column; gap:0.4rem;">
+            <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+              <strong style="color:var(--red); min-width:42px;">Red:</strong>
+              <select id="sim-r1" onchange="runMatchSim()" style="width:auto; margin:0;">${numOpts}</select>
+              <select id="sim-r2" onchange="runMatchSim()" style="width:auto; margin:0;">${numOpts}</select>
+              <select id="sim-r3" onchange="runMatchSim()" style="width:auto; margin:0;">${numOpts}</select>
+            </div>
+            <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+              <strong style="color:var(--cyan); min-width:42px;">Blue:</strong>
+              <select id="sim-b1" onchange="runMatchSim()" style="width:auto; margin:0;">${numOpts}</select>
+              <select id="sim-b2" onchange="runMatchSim()" style="width:auto; margin:0;">${numOpts}</select>
+              <select id="sim-b3" onchange="runMatchSim()" style="width:auto; margin:0;">${numOpts}</select>
+            </div>
+          </div>
+          <div id="match-sim-result" style="font-size:0.95rem;"></div>
+        </div>
       </div>`;
     runAllianceSim();
+    runMatchSim();
   }
 
-  // --- Set Alliances (Lead+, Persisted in D1) ---
-  function renderSetAlliances() {
+  // --- Static TBA Alliances View ---
+  const tbaAlliancesCache = {};
+  async function renderSetAlliances(forceRefresh) {
     const container = document.getElementById('set-alliances-content');
     if (!container) return;
-    const draftOpts = '<option value="">—</option>' + (teams.length
-      ? teams.map(t => `<option value="${escHtml(t.num)}">${escHtml(t.num)}</option>`).join('')
-      : '');
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!ev) {
+      container.innerHTML = '<div class="card"><h2>🏆 Event Alliances</h2><p class="muted">No active event configured. Select an event in Event Manager.</p></div>';
+      return;
+    }
+    if (forceRefresh || !tbaAlliancesCache[ev]) {
+      container.innerHTML = '<div class="card"><h2>🏆 Event Alliances</h2><p class="muted">Loading alliances from TBA...</p></div>';
+      try {
+        const res = await fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=alliances', { credentials: 'same-origin' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const data = await res.json();
+        tbaAlliancesCache[ev] = Array.isArray(data) ? data : [];
+      } catch (err) {
+        container.innerHTML = `<div class="card"><h2>🏆 Event Alliances</h2><p style="color:var(--red);">⚠️ Failed to load TBA alliances: ${escHtml(err.message)}</p></div>`;
+        return;
+      }
+    }
+    if (forceRefresh || !tbaStatsCache[ev]) {
+      if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
+    }
+    const alliances = tbaAlliancesCache[ev] || [];
+    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+    const fmtTeam = k => {
+      if (!k) return '<span class="muted">—</span>';
+      const n = k.replace(/^frc/, '');
+      return n === '806' ? '<strong>806</strong>' : escHtml(n);
+    };
     container.innerHTML = `
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
           <div>
-            <h2>🏆 Set Alliances (1–8)</h2>
-            <p class="muted" style="font-size:0.85rem;">Configure Alliances 1–8 and save them to D1 for the active event.</p>
+            <h2>🏆 Event Alliances</h2>
+            <p class="muted" style="font-size:0.85rem;">Official TBA playoff alliances for ${escHtml(ev)}. Backup teams are shown but excluded from Projected Derived OPR.</p>
           </div>
-          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
-            <span id="alliances-save-msg" class="muted" style="font-size:0.82rem;"></span>
-            <button class="btn btn-sm" onclick="saveSetAlliances()">💾 Save Alliances</button>
-          </div>
+          <button class="btn btn-secondary btn-sm" onclick="renderSetAlliances(true)">↻ Refresh</button>
         </div>
+        ${!alliances.length ? '<p class="muted">No playoff alliances published on TBA yet for ' + escHtml(ev) + '.</p>' : `
         <div style="overflow-x:auto;">
           <table>
-            <thead><tr><th>Alliance</th><th>Captain</th><th>1st Pick</th><th>2nd Pick</th><th>Proj. Derived OPR</th></tr></thead>
+            <thead><tr><th>Alliance</th><th>Captain</th><th>1st Pick</th><th>2nd Pick</th><th>Backup</th><th>Proj. Derived OPR</th></tr></thead>
             <tbody>
-              ${[1,2,3,4,5,6,7,8].map(n => `<tr>
-                <td><strong>Alliance ${n}</strong></td>
-                <td><select id="draft-${n}-1" onchange="updateSetAlliancesScores()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
-                <td><select id="draft-${n}-2" onchange="updateSetAlliancesScores()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
-                <td><select id="draft-${n}-3" onchange="updateSetAlliancesScores()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
-                <td id="draft-sum-${n}" class="muted">—</td>
-              </tr>`).join('')}
+              ${alliances.map((a, idx) => {
+                const picks = Array.isArray(a.picks) ? a.picks : [];
+                const backupKey = picks[3] || a.backup?.in || '';
+                let sum = 0, count = 0;
+                picks.slice(0, 3).forEach(k => {
+                  const t = k.replace(/^frc/, '');
+                  const oprVal = typeof oprMap[k] === 'number' ? oprMap[k] : null;
+                  const d = getTeamDerivedOpr(t, oprVal);
+                  if (d !== null) { sum += d; count++; }
+                });
+                const backupHtml = backupKey
+                  ? `${fmtTeam(backupKey)} <span class="badge badge-warn">Backup</span>`
+                  : '<span class="muted">—</span>';
+                return `<tr>
+                  <td><strong>${escHtml(a.name || ('Alliance ' + (idx + 1)))}</strong></td>
+                  <td>${fmtTeam(picks[0])}</td>
+                  <td>${fmtTeam(picks[1])}</td>
+                  <td>${fmtTeam(picks[2])}</td>
+                  <td>${backupHtml}</td>
+                  <td>${count ? `<strong>${sum.toFixed(1)}</strong>` : '<span class="muted">—</span>'}</td>
+                </tr>`;
+              }).join('')}
             </tbody>
           </table>
-        </div>
+        </div>`}
       </div>`;
-    loadSetAlliances();
-  }
-  function updateSetAlliancesScores() {
-    const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    for (let n = 1; n <= 8; n++) {
-      let sum = 0, count = 0;
-      [1, 2, 3].forEach(slot => {
-        const t = document.getElementById(`draft-${n}-${slot}`)?.value || '';
-        if (!t) return;
-        const oprVal = typeof oprMap['frc' + t] === 'number' ? oprMap['frc' + t] : null;
-        const d = getTeamDerivedOpr(t, oprVal);
-        if (d !== null) { sum += d; count++; }
-      });
-      const cell = document.getElementById(`draft-sum-${n}`);
-      if (cell) cell.innerHTML = count ? `<strong>${sum.toFixed(1)}</strong>` : '<span class="muted">—</span>';
-    }
-  }
-  async function loadSetAlliances() {
-    const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    const msgEl = document.getElementById('alliances-save-msg');
-    if (!ev) return;
-    try {
-      const data = await apiFetch('/api/alliances?event=' + encodeURIComponent(ev));
-      const saved = data?.alliances;
-      if (saved && Array.isArray(saved.alliances)) {
-        saved.alliances.forEach((row, idx) => {
-          const n = idx + 1;
-          [0, 1, 2].forEach(s => {
-            const el = document.getElementById(`draft-${n}-${s + 1}`);
-            if (el && row[s]) el.value = row[s];
-          });
-        });
-        if (msgEl && saved.savedBy) {
-          msgEl.textContent = `Saved by ${saved.savedBy}` + (saved.savedAt ? ` · ${new Date(saved.savedAt).toLocaleTimeString()}` : '');
-        }
-      }
-    } catch (_) {}
-    updateSetAlliancesScores();
-  }
-  async function saveSetAlliances() {
-    const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    const msgEl = document.getElementById('alliances-save-msg');
-    if (!ev) { showGlobalError('Select an active event first to save alliances.'); return; }
-    const alliances = [];
-    for (let n = 1; n <= 8; n++) {
-      alliances.push([
-        document.getElementById(`draft-${n}-1`)?.value || '',
-        document.getElementById(`draft-${n}-2`)?.value || '',
-        document.getElementById(`draft-${n}-3`)?.value || ''
-      ]);
-    }
-    try {
-      await apiFetch('/api/alliances', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event_key: ev, alliances })
-      });
-      if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Alliances saved to D1!'; }
-    } catch (err) {
-      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ ' + err.message; }
-    }
   }
 
   // --- Team Leaderboard ---
@@ -2075,6 +2073,33 @@ function runAllianceSim() {
     ? `Proj. Derived OPR: <strong>${sum.toFixed(1)}</strong>`
     : '<span class="muted">Proj. Derived OPR: —</span>';
 }
+function runMatchSim() {
+  const ev = (document.getElementById('eventChooser')?.value || '').trim();
+  const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+  const out = document.getElementById('match-sim-result');
+  if (!out) return;
+  const sumFor = ids => {
+    let sum = 0, count = 0;
+    ids.forEach(id => {
+      const t = document.getElementById(id)?.value || '';
+      if (!t) return;
+      const oprVal = typeof oprMap['frc' + t] === 'number' ? oprMap['frc' + t] : null;
+      const d = getTeamDerivedOpr(t, oprVal);
+      if (d !== null) { sum += d; count++; }
+    });
+    return { sum, count };
+  };
+  const r = sumFor(['sim-r1', 'sim-r2', 'sim-r3']);
+  const b = sumFor(['sim-b1', 'sim-b2', 'sim-b3']);
+  if (!r.count && !b.count) {
+    out.innerHTML = '<span class="muted">Proj. Winner: —</span>';
+    return;
+  }
+  out.innerHTML =
+    `<span style="color:var(--red);"><strong>Red:</strong> ${r.sum.toFixed(1)}</span> &nbsp;vs&nbsp; ` +
+    `<span style="color:var(--cyan);"><strong>Blue:</strong> ${b.sum.toFixed(1)}</span> → ` +
+    `<strong>${r.sum >= b.sum ? 'RED' : 'BLUE'}</strong>`;
+}
 
 async function refreshPitDisplay() {
   const mEl = document.getElementById('pd-match');
@@ -2184,7 +2209,9 @@ setInterval(() => {
       if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
     }
 
+    const only806 = document.getElementById('schedule-only-806')?.checked !== false;
     const matches = [...(tbaMatchesCache[ev] || [])].filter(m => {
+      if (!only806) return true;
       const rKeys = m.alliances?.red?.team_keys || [];
       const bKeys = m.alliances?.blue?.team_keys || [];
       return rKeys.includes('frc806') || bKeys.includes('frc806');
@@ -2228,13 +2255,14 @@ setInterval(() => {
         : ' <span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);">Loss</span>';
     };
 
-    if (statusEl) statusEl.textContent = `${matches.length} Team 806 match(es) · Event: ${ev}`;
+    if (statusEl) statusEl.textContent = `${matches.length}${only806 ? ' Team 806' : ''} match(es) · Event: ${ev}`;
     tbody.innerHTML = matches.map(m => {
       const lbl = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('SF' + m.set_number + '-' + m.match_number) : ('F' + m.match_number));
       const rKeys = m.alliances?.red?.team_keys || [];
       const bKeys = m.alliances?.blue?.team_keys || [];
       const isRed806 = rKeys.includes('frc806');
       const isBlue806 = bKeys.includes('frc806');
+      const has806 = isRed806 || isBlue806;
       const rNoDef = projNoDef(rKeys);
       const bNoDef = projNoDef(bKeys);
       const rWithDef = projWithDef(rKeys, bKeys);
@@ -2242,13 +2270,13 @@ setInterval(() => {
       const rAct = m.alliances?.red?.score;
       const bAct = m.alliances?.blue?.score;
       const hasAct = typeof rAct === 'number' && rAct >= 0 && typeof bAct === 'number' && bAct >= 0;
-      const actWL = hasAct ? wlTag(isRed806 ? rAct : bAct, isRed806 ? bAct : rAct) : '';
+      const actWL = (hasAct && has806) ? wlTag(isRed806 ? rAct : bAct, isRed806 ? bAct : rAct) : '';
       const actHtml = hasAct
         ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span> - <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>${actWL}`
         : '<span class="muted">—</span>';
       const fmtProj = (rVal, bVal) => {
         if (rVal === null || bVal === null) return '<span class="muted">—</span>';
-        const wl = wlTag(isRed806 ? rVal : bVal, isRed806 ? bVal : rVal);
+        const wl = has806 ? wlTag(isRed806 ? rVal : bVal, isRed806 ? bVal : rVal) : '';
         return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}`;
       };
       return `<tr>

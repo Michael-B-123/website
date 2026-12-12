@@ -40,7 +40,7 @@
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('leaderboard', this)">Leaderboard</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('picklist', this)">Picklist</button>
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('comparison', this)">Comparison</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('set-alliances', this)">Set Alliances</button>
+      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('set-alliances', this)">Alliances</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">Scouting Scheduler</button>
     </div>
@@ -180,7 +180,12 @@
           <h2>📆 Match Schedule &amp; Projections</h2>
           <p class="muted" style="font-size:0.88rem;">Official TBA schedule with Team 806 highlighted, OPR + opponent negative-DPR projections, and actual scores.</p>
         </div>
-        <button class="btn btn-secondary btn-sm" onclick="renderMatchSchedule(true)">↻ Refresh</button>
+        <div style="display:flex; gap:0.65rem; align-items:center;">
+          <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.85rem; cursor:pointer; margin:0;">
+            <input type="checkbox" id="schedule-only-806" checked onchange="renderMatchSchedule(false)" style="width:auto; margin:0;" /> Only 806
+          </label>
+          <button class="btn btn-secondary btn-sm" onclick="renderMatchSchedule(true)">↻ Refresh</button>
+        </div>
       </div>
       <div id="match-schedule-status" class="muted" style="font-size:0.85rem; margin-bottom:0.5rem;"></div>
       <div style="overflow-x:auto;">
