@@ -236,6 +236,7 @@
     if (id === 'leaderboard' && typeof renderLeaderboard === 'function') renderLeaderboard();
     if (id === 'picklist' && typeof loadPicklist === 'function') loadPicklist();
     if (id === 'comparison' && typeof renderComparison === 'function') renderComparison();
+    if (id === 'set-alliances' && typeof renderSetAlliances === 'function') renderSetAlliances();
     if (id === 'insights' && typeof renderInsights === 'function') renderInsights();
     if (id === 'scoutdata' && typeof renderScoutingData === 'function') renderScoutingData();
   }
@@ -816,7 +817,7 @@ renderScoutingData();
   
   function applyRolePermissions(role) {
     const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist', 'comparison']);
-    const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder']);
+    const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder', 'set-alliances']);
     document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
       const view = m ? m[1] : '';
@@ -1419,17 +1420,16 @@ function saveScoutingForm() {
   }
   renderInsights();
 
-  // --- Comparison, Simulator & Alliance Selection Draft Board ---
+  // --- Comparison & 3-Team Alliance Simulator ---
   function renderComparison() {
     const container = document.getElementById('comparison-content');
     if (!container) return;
     const teamOpts = teams.length
       ? teams.map(t => `<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('')
       : '<option value="">—</option>';
-    const numOpts = teams.length
+    const numOpts = '<option value="">—</option>' + (teams.length
       ? teams.map(t => `<option value="${escHtml(t.num)}">${escHtml(t.num)}</option>`).join('')
-      : '<option value="">—</option>';
-    const draftOpts = '<option value="">—</option>' + numOpts;
+      : '');
     container.innerHTML = `
       <div class="card">
         <h3>⚖️ Team Comparison Mode</h3>
@@ -1442,96 +1442,55 @@ function saveScoutingForm() {
         <div id="cmp-out"></div>
       </div>
       <div class="card" style="margin-top:1.25rem;">
-        <h3>⚔️ Pre-Match Strategy &amp; Alliance Simulator</h3>
-        <div class="grid-2" style="margin-bottom:0.75rem;">
+        <h3>⚔️ 3-Team Alliance Simulator</h3>
+        <p class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;">Pick any 3 teams to see their combined projected Derived OPR.</p>
+        <div style="display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
+          <select id="sim-t1" onchange="runAllianceSim()" style="width:auto; margin:0;">${numOpts}</select>
+          <select id="sim-t2" onchange="runAllianceSim()" style="width:auto; margin:0;">${numOpts}</select>
+          <select id="sim-t3" onchange="runAllianceSim()" style="width:auto; margin:0;">${numOpts}</select>
+          <div id="sim-result" style="font-size:0.95rem; margin-left:0.5rem;"></div>
+        </div>
+      </div>`;
+    runAllianceSim();
+  }
+
+  // --- Set Alliances (Lead+, Persisted in D1) ---
+  function renderSetAlliances() {
+    const container = document.getElementById('set-alliances-content');
+    if (!container) return;
+    const draftOpts = '<option value="">—</option>' + (teams.length
+      ? teams.map(t => `<option value="${escHtml(t.num)}">${escHtml(t.num)}</option>`).join('')
+      : '');
+    container.innerHTML = `
+      <div class="card">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
           <div>
-            <label class="muted">Red Alliance (R1, R2, R3)</label>
-            <div style="display:flex; gap:0.4rem;">
-              <select id="sim-r1">${numOpts}</select>
-              <select id="sim-r2">${numOpts}</select>
-              <select id="sim-r3">${numOpts}</select>
-            </div>
+            <h2>🏆 Set Alliances (1–8)</h2>
+            <p class="muted" style="font-size:0.85rem;">Configure Alliances 1–8 and save them to D1 for the active event.</p>
           </div>
-          <div>
-            <label class="muted">Blue Alliance (B1, B2, B3)</label>
-            <div style="display:flex; gap:0.4rem;">
-              <select id="sim-b1">${numOpts}</select>
-              <select id="sim-b2">${numOpts}</select>
-              <select id="sim-b3">${numOpts}</select>
-            </div>
+          <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+            <span id="alliances-save-msg" class="muted" style="font-size:0.82rem;"></span>
+            <button class="btn btn-sm" onclick="saveSetAlliances()">💾 Save Alliances</button>
           </div>
         </div>
-        <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
-          <button class="btn btn-sm" onclick="runAllianceSim()">Simulate Match</button>
-          ${(currentUserRole === 'admin' || currentUserRole === 'scouting_lead') ? '<button class="btn btn-secondary btn-sm" onclick="saveAllianceSim()">💾 Save Simulation</button>' : ''}
-          <span id="sim-save-msg" class="muted" style="font-size:0.82rem;"></span>
-        </div>
-        <div id="sim-result" class="muted" style="margin-top:0.75rem;"></div>
-      </div>
-      <div class="card" style="margin-top:1.25rem;">
-        <h3>🏆 Alliance Selection "What-If" Draft Board</h3>
-        <p class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;">Simulate picking Captain, 1st Pick, and 2nd Pick for Alliances 1–8 to see projected Derived OPR.</p>
         <div style="overflow-x:auto;">
           <table>
             <thead><tr><th>Alliance</th><th>Captain</th><th>1st Pick</th><th>2nd Pick</th><th>Proj. Derived OPR</th></tr></thead>
             <tbody>
               ${[1,2,3,4,5,6,7,8].map(n => `<tr>
                 <td><strong>Alliance ${n}</strong></td>
-                <td><select id="draft-${n}-1" onchange="updateDraftBoard()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
-                <td><select id="draft-${n}-2" onchange="updateDraftBoard()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
-                <td><select id="draft-${n}-3" onchange="updateDraftBoard()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
+                <td><select id="draft-${n}-1" onchange="updateSetAlliancesScores()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
+                <td><select id="draft-${n}-2" onchange="updateSetAlliancesScores()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
+                <td><select id="draft-${n}-3" onchange="updateSetAlliancesScores()" style="margin:0; padding:0.25rem 0.4rem;">${draftOpts}</select></td>
                 <td id="draft-sum-${n}" class="muted">—</td>
               </tr>`).join('')}
             </tbody>
           </table>
         </div>
       </div>`;
-    loadAllianceSim();
+    loadSetAlliances();
   }
-  async function loadAllianceSim() {
-    const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    const msgEl = document.getElementById('sim-save-msg');
-    if (!ev) return;
-    try {
-      const data = await apiFetch('/api/sim?event=' + encodeURIComponent(ev));
-      const sim = data?.sim;
-      if (!sim) return;
-      ['r1','r2','r3','b1','b2','b3'].forEach(k => {
-        const el = document.getElementById('sim-' + k);
-        if (el && sim[k]) el.value = sim[k];
-      });
-      runAllianceSim();
-      if (msgEl && sim.savedBy) {
-        msgEl.textContent = `Saved by ${sim.savedBy}` + (sim.savedAt ? ` · ${new Date(sim.savedAt).toLocaleTimeString()}` : '');
-      }
-    } catch (_) {}
-  }
-  async function saveAllianceSim() {
-    const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    const msgEl = document.getElementById('sim-save-msg');
-    if (!ev) { showGlobalError('Select an active event first to save a simulation.'); return; }
-    const payload = {
-      event_key: ev,
-      r1: document.getElementById('sim-r1')?.value || '',
-      r2: document.getElementById('sim-r2')?.value || '',
-      r3: document.getElementById('sim-r3')?.value || '',
-      b1: document.getElementById('sim-b1')?.value || '',
-      b2: document.getElementById('sim-b2')?.value || '',
-      b3: document.getElementById('sim-b3')?.value || ''
-    };
-    try {
-      await apiFetch('/api/sim', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      runAllianceSim();
-      if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Simulation saved to D1!'; }
-    } catch (err) {
-      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ ' + err.message; }
-    }
-  }
-  function updateDraftBoard() {
+  function updateSetAlliancesScores() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
     for (let n = 1; n <= 8; n++) {
@@ -1545,6 +1504,51 @@ function saveScoutingForm() {
       });
       const cell = document.getElementById(`draft-sum-${n}`);
       if (cell) cell.innerHTML = count ? `<strong>${sum.toFixed(1)}</strong>` : '<span class="muted">—</span>';
+    }
+  }
+  async function loadSetAlliances() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const msgEl = document.getElementById('alliances-save-msg');
+    if (!ev) return;
+    try {
+      const data = await apiFetch('/api/alliances?event=' + encodeURIComponent(ev));
+      const saved = data?.alliances;
+      if (saved && Array.isArray(saved.alliances)) {
+        saved.alliances.forEach((row, idx) => {
+          const n = idx + 1;
+          [0, 1, 2].forEach(s => {
+            const el = document.getElementById(`draft-${n}-${s + 1}`);
+            if (el && row[s]) el.value = row[s];
+          });
+        });
+        if (msgEl && saved.savedBy) {
+          msgEl.textContent = `Saved by ${saved.savedBy}` + (saved.savedAt ? ` · ${new Date(saved.savedAt).toLocaleTimeString()}` : '');
+        }
+      }
+    } catch (_) {}
+    updateSetAlliancesScores();
+  }
+  async function saveSetAlliances() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const msgEl = document.getElementById('alliances-save-msg');
+    if (!ev) { showGlobalError('Select an active event first to save alliances.'); return; }
+    const alliances = [];
+    for (let n = 1; n <= 8; n++) {
+      alliances.push([
+        document.getElementById(`draft-${n}-1`)?.value || '',
+        document.getElementById(`draft-${n}-2`)?.value || '',
+        document.getElementById(`draft-${n}-3`)?.value || ''
+      ]);
+    }
+    try {
+      await apiFetch('/api/alliances', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ event_key: ev, alliances })
+      });
+      if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Alliances saved to D1!'; }
+    } catch (err) {
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ ' + err.message; }
     }
   }
 
@@ -2053,28 +2057,23 @@ function saveScoutingForm() {
     updateScoutAssignment();
   }
 
-// --- Alliance Simulator (TBA OPR + Scout Avg) ---
+// --- 3-Team Alliance Simulator (Derived OPR) ---
 function runAllianceSim() {
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
   const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-  const scoreFor = teamNum => {
-    if (!teamNum) return 0;
-    const tbaVal = oprMap['frc' + teamNum];
-    if (typeof tbaVal === 'number' && Number.isFinite(tbaVal)) return tbaVal;
-    const sc = getTeamScoutAvg(teamNum);
-    return sc.avg !== null ? sc.avg : 0;
-  };
-  const r = ['sim-r1', 'sim-r2', 'sim-r3'].reduce((s, id) => s + scoreFor(document.getElementById(id)?.value), 0);
-  const b = ['sim-b1', 'sim-b2', 'sim-b3'].reduce((s, id) => s + scoreFor(document.getElementById(id)?.value), 0);
   const out = document.getElementById('sim-result');
   if (!out) return;
-  if (r === 0 && b === 0) {
-    out.textContent = 'No TBA OPR or scouting data available yet for the selected teams.';
-    return;
-  }
-  out.innerHTML =
-    '<strong>Red Alliance Est.:</strong> ' + r.toFixed(1) + ' &nbsp;|&nbsp; <strong>Blue Alliance Est.:</strong> ' + b.toFixed(1) +
-    ' → <strong>Projected Winner: ' + (r >= b ? 'RED' : 'BLUE') + '</strong>';
+  let sum = 0, count = 0;
+  ['sim-t1', 'sim-t2', 'sim-t3'].forEach(id => {
+    const teamNum = document.getElementById(id)?.value || '';
+    if (!teamNum) return;
+    const oprVal = typeof oprMap['frc' + teamNum] === 'number' ? oprMap['frc' + teamNum] : null;
+    const d = getTeamDerivedOpr(teamNum, oprVal);
+    if (d !== null) { sum += d; count++; }
+  });
+  out.innerHTML = count
+    ? `Proj. Derived OPR: <strong>${sum.toFixed(1)}</strong>`
+    : '<span class="muted">Proj. Derived OPR: —</span>';
 }
 
 async function refreshPitDisplay() {
@@ -2574,9 +2573,12 @@ setInterval(() => {
       const sc = getTeamScoutAvg(t);
       const pitCount = pitEntries.filter(e => String(e.team) === String(t)).length;
       const tKey = 'frc' + t;
+      const oprVal = typeof oprs.oprs?.[tKey] === 'number' ? oprs.oprs[tKey] : null;
+      const derived = getTeamDerivedOpr(t, oprVal);
       return `<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">
         <strong>Team ${escHtml(t)}</strong>
         <p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">
+          Derived OPR: <strong>${derived !== null ? derived.toFixed(2) : '—'}</strong><br/>
           Scout Avg: <strong>${sc.avg !== null ? sc.avg.toFixed(2) : '—'}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'})<br/>
           Pit Reports: <strong>${pitCount}</strong><br/>
           TBA OPR: <strong>${fmt(oprs.oprs?.[tKey])}</strong> | DPR: <strong>${fmt(oprs.dprs?.[tKey])}</strong> | CCWM: <strong>${fmt(oprs.ccwms?.[tKey])}</strong>
