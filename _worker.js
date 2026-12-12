@@ -179,7 +179,7 @@ async function handleAuth(request, env) {
 
 async function proxyJsonApi({ apiKey, requireKey = true, missingMsg, url, headers = {}, label, cacheControl }) {
   if (requireKey && !apiKey) return jsonErr(missingMsg, 500);
-  const res = await fetch(url, { headers: { ...headers, Accept: 'application/json' } });
+  const res = await fetch(url, { headers: { ...headers, Accept: 'application/json', 'User-Agent': 'FRC806-Scouting-Platform/1.0' } });
   const text = await res.text();
   let parsed = null;
   try { parsed = JSON.parse(text); } catch (_) {
