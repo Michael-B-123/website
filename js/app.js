@@ -125,13 +125,16 @@
     const ok = rows.filter(m => normalizeDetails(m.details)['Had problems?'] !== 'Yes').length;
     return (ok / rows.length) * 100;
   }
-  function getTeamDerivedOpr(teamNum, oprVal) {
+  function getTeamDerivedOpr(teamNum, oprVal, ev) {
     const sc = getTeamScoutAvg(teamNum);
-    if (oprVal === null || !Number.isFinite(oprVal)) return sc.avg;
-    if (sc.avg === null) return oprVal;
+    const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
+    const sbEpa = tbaStatsCache[activeEv]?.statbotics?.[String(teamNum)]?.total;
+    const extVal = (oprVal !== null && Number.isFinite(oprVal)) ? oprVal : (typeof sbEpa === 'number' && Number.isFinite(sbEpa) ? sbEpa : null);
+    if (extVal === null) return sc.avg;
+    if (sc.avg === null) return extVal;
     const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
     const w = Math.min(0.7, officialMatches / 6);
-    return (1 - w) * sc.avg + w * oprVal;
+    return (1 - w) * sc.avg + w * extVal;
   }
   function getTeamDerivedSplit(teamNum, ev) {
     const st = getTeamScoutStats(teamNum);
@@ -1592,6 +1595,7 @@ function saveScoutingForm() {
       { key: 'matches', label: 'Matches' },
       { key: 'pitCount', label: 'Pit Reports' },
       { key: 'tbaOpr', label: 'TBA OPR' },
+      { key: 'sbEpa', label: 'SB EPA' },
       { key: 'tbaDpr', label: 'TBA DPR' },
       { key: 'tbaCcwm', label: 'TBA CCWM' }
     ];
@@ -1632,6 +1636,7 @@ function saveScoutingForm() {
         matches: st.count,
         pitCount,
         tbaOpr,
+        sbEpa: typeof tbaStatsCache[ev]?.statbotics?.[String(t.num)]?.total === 'number' ? tbaStatsCache[ev].statbotics[String(t.num)].total : null,
         tbaDpr: typeof oprData.dprs?.[tk] === 'number' ? oprData.dprs[tk] : null,
         tbaCcwm: typeof oprData.ccwms?.[tk] === 'number' ? oprData.ccwms[tk] : null
       };
@@ -1676,6 +1681,7 @@ function saveScoutingForm() {
       '<td style="padding:0.45rem 0.6rem;">' + r.matches + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + r.pitCount + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaOpr) + '</td>' +
+      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.sbEpa) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaDpr) + '</td>' +
       '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaCcwm) + '</td>' +
       '</tr>'
@@ -1686,11 +1692,11 @@ function saveScoutingForm() {
     if (!rows.length) { showGlobalError('No leaderboard data to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
     const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const headers = ['Team #', 'Name', 'Scout Avg', 'Std Dev', 'Trend', 'Auto', 'Teleop', 'Derived OPR', 'Max Climb', 'Reliability %', 'Matches', 'Pit Reports', 'TBA OPR', 'TBA DPR', 'TBA CCWM'];
+    const headers = ['Team #', 'Name', 'Scout Avg', 'Std Dev', 'Trend', 'Auto', 'Teleop', 'Derived OPR', 'Max Climb', 'Reliability %', 'Matches', 'Pit Reports', 'TBA OPR', 'SB EPA', 'TBA DPR', 'TBA CCWM'];
     const lines = [headers.map(escCsv).join(',')];
     rows.forEach(r => {
       const f = v => v === null ? '' : v.toFixed(1);
-      lines.push([r.num, r.name, f(r.scoutAvg), f(r.stdDev), f(r.trendDelta), f(r.derivedAuto), f(r.derivedTele), f(r.derivedOpr), r.maxClimbLabel, r.reliability === null ? '' : Math.round(r.reliability), r.matches, r.pitCount, f(r.tbaOpr), f(r.tbaDpr), f(r.tbaCcwm)].map(escCsv).join(','));
+      lines.push([r.num, r.name, f(r.scoutAvg), f(r.stdDev), f(r.trendDelta), f(r.derivedAuto), f(r.derivedTele), f(r.derivedOpr), r.maxClimbLabel, r.reliability === null ? '' : Math.round(r.reliability), r.matches, r.pitCount, f(r.tbaOpr), f(r.sbEpa), f(r.tbaDpr), f(r.tbaCcwm)].map(escCsv).join(','));
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
@@ -2208,6 +2214,18 @@ setInterval(() => {
     if (forceRefresh || !tbaStatsCache[ev]) {
       if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
     }
+    if (forceRefresh || !tbaStatsCache[ev]?.sbMatches) {
+      try {
+        const sbRes = await fetch('/api/statbotics?event=' + encodeURIComponent(ev) + '&endpoint=matches', { credentials: 'same-origin' });
+        if (sbRes.ok) {
+          const sbList = await sbRes.json();
+          const sbMap = {};
+          if (Array.isArray(sbList)) sbList.forEach(sm => { if (sm.key) sbMap[sm.key] = sm; });
+          if (!tbaStatsCache[ev]) tbaStatsCache[ev] = { oprs: null, coprs: null, statbotics: null, fetchedAt: Date.now() };
+          tbaStatsCache[ev].sbMatches = sbMap;
+        }
+      } catch (_) {}
+    }
 
     const only806 = document.getElementById('schedule-only-806')?.checked !== false;
     const matches = [...(tbaMatchesCache[ev] || [])].filter(m => {
@@ -2274,10 +2292,15 @@ setInterval(() => {
       const actHtml = hasAct
         ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span> - <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>${actWL}`
         : '<span class="muted">—</span>';
+      const sbMatch = tbaStatsCache[ev]?.sbMatches?.[m.key];
+      const sbProb = typeof sbMatch?.pred?.red_win_prob === 'number'
+        ? (isBlue806 ? (1 - sbMatch.pred.red_win_prob) : sbMatch.pred.red_win_prob)
+        : null;
+      const sbBadge = sbProb !== null ? ` <span class="badge" title="Statbotics Win Probability">SB ${Math.round(sbProb * 100)}%</span>` : '';
       const fmtProj = (rVal, bVal) => {
-        if (rVal === null || bVal === null) return '<span class="muted">—</span>';
+        if (rVal === null || bVal === null) return sbBadge || '<span class="muted">—</span>';
         const wl = has806 ? wlTag(isRed806 ? rVal : bVal, isRed806 ? bVal : rVal) : '';
-        return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}`;
+        return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}${sbBadge}`;
       };
       return `<tr>
         <td><strong>${escHtml(lbl)}</strong></td>
@@ -2603,10 +2626,11 @@ setInterval(() => {
       const tKey = 'frc' + t;
       const oprVal = typeof oprs.oprs?.[tKey] === 'number' ? oprs.oprs[tKey] : null;
       const derived = getTeamDerivedOpr(t, oprVal);
+      const sbEpa = tbaStatsCache[ev]?.statbotics?.[String(t)]?.total;
       return `<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">
         <strong>Team ${escHtml(t)}</strong>
         <p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">
-          Derived OPR: <strong>${derived !== null ? derived.toFixed(2) : '—'}</strong><br/>
+          Derived OPR: <strong>${derived !== null ? derived.toFixed(2) : '—'}</strong> · SB EPA: <strong>${typeof sbEpa === 'number' ? sbEpa.toFixed(2) : '—'}</strong><br/>
           Scout Avg: <strong>${sc.avg !== null ? sc.avg.toFixed(2) : '—'}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'})<br/>
           Pit Reports: <strong>${pitCount}</strong><br/>
           TBA OPR: <strong>${fmt(oprs.oprs?.[tKey])}</strong> | DPR: <strong>${fmt(oprs.dprs?.[tKey])}</strong> | CCWM: <strong>${fmt(oprs.ccwms?.[tKey])}</strong>
@@ -3142,15 +3166,33 @@ setInterval(() => {
     if (!isFresh || forceRefresh) {
       if (box) box.textContent = 'Loading TBA stats...';
       try {
-        const [oprsRes, coprsRes] = await Promise.all([
+        const [oprsRes, coprsRes, sbRes] = await Promise.all([
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs', { credentials: 'same-origin' }),
-          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs', { credentials: 'same-origin' })
+          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs', { credentials: 'same-origin' }),
+          fetch('/api/statbotics?event=' + encodeURIComponent(ev), { credentials: 'same-origin' }).catch(() => null)
         ]);
         const oprs = oprsRes.ok ? await oprsRes.json() : null;
         const coprs = coprsRes.ok ? await coprsRes.json() : null;
-        tbaStatsCache[ev] = { oprs, coprs, fetchedAt: Date.now() };
+        const sbRaw = (sbRes && sbRes.ok) ? await sbRes.json() : null;
+        const statbotics = {};
+        if (Array.isArray(sbRaw)) {
+          sbRaw.forEach(item => {
+            const tn = String(item.team || '');
+            const ep = item.epa?.breakdown || {};
+            if (tn) {
+              statbotics[tn] = {
+                total: typeof ep.total_points === 'number' ? ep.total_points : null,
+                auto: typeof ep.auto_points === 'number' ? ep.auto_points : null,
+                teleop: typeof ep.teleop_points === 'number' ? ep.teleop_points : null,
+                endgame: typeof ep.endgame_points === 'number' ? ep.endgame_points : null,
+                unitless: typeof item.epa?.unitless === 'number' ? item.epa.unitless : null
+              };
+            }
+          });
+        }
+        tbaStatsCache[ev] = { oprs, coprs, statbotics, fetchedAt: Date.now() };
       } catch (err) {
-        tbaStatsCache[ev] = { oprs: null, coprs: null, fetchedAt: Date.now() };
+        tbaStatsCache[ev] = { oprs: null, coprs: null, statbotics: null, fetchedAt: Date.now() };
         if (box) box.textContent = '⚠️ Unable to load TBA stats: ' + (err && err.message ? err.message : 'Network error');
         return;
       }
@@ -3168,6 +3210,7 @@ setInterval(() => {
     const opr = entry?.oprs?.oprs?.[tKey];
     const dpr = entry?.oprs?.dprs?.[tKey];
     const ccwm = entry?.oprs?.ccwms?.[tKey];
+    const sb = entry?.statbotics?.[String(team)] || null;
     const coprs = entry?.coprs || {};
     const fmt = v => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
     const coprKeys = ['Hub Auto Fuel Count', 'Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'totalTowerPoints', 'rp'];
@@ -3176,16 +3219,26 @@ setInterval(() => {
       .map(k => `<span class="badge">${k}: ${fmt(coprs[k][tKey])}</span>`)
       .join(' ');
 
-    if (opr === undefined && dpr === undefined && !coprItems) {
-      box.textContent = `No TBA OPR/COPR data published yet for Team ${team} at ${ev}.`;
+    if (opr === undefined && dpr === undefined && !coprItems && !sb) {
+      box.textContent = `No TBA OPR/COPR or Statbotics EPA data published yet for Team ${team} at ${ev}.`;
       return;
     }
     const syncedAt = new Date(entry.fetchedAt).toLocaleTimeString();
+    const sbHtml = sb
+      ? `<div style="display:flex; gap:0.6rem; flex-wrap:wrap; margin-bottom:0.45rem; font-size:0.84rem;">
+          <span><strong>SB EPA:</strong> ${fmt(sb.total)}</span>
+          <span><strong>Auto:</strong> ${fmt(sb.auto)}</span>
+          <span><strong>Teleop:</strong> ${fmt(sb.teleop)}</span>
+          <span><strong>Endgame:</strong> ${fmt(sb.endgame)}</span>
+          ${sb.unitless !== null ? `<span><strong>Norm:</strong> ${Math.round(sb.unitless)}</span>` : ''}
+        </div>`
+      : '';
     box.innerHTML = `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.45rem;">
       <span><strong>OPR:</strong> ${fmt(opr)}</span>
       <span><strong>DPR:</strong> ${fmt(dpr)}</span>
       <span><strong>CCWM:</strong> ${fmt(ccwm)}</span>
     </div>
+    ${sbHtml}
     ${coprItems ? `<div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.35rem;">${coprItems}</div>` : ''}
     <div class="muted" style="font-size:0.76rem;">Cached for 5 mins • Last synced: ${syncedAt}</div>`;
   }

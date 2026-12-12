@@ -206,6 +206,27 @@ async function handleNexus(url, env) {
   });
 }
 
+async function handleStatbotics(url) {
+  const event = (url.searchParams.get('event') || '').trim();
+  const endpoint = (url.searchParams.get('endpoint') || 'team_events').trim();
+  if (!event) return jsonErr('Missing ?event= parameter.', 400);
+  if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid Statbotics event key format.', 400);
+  if (!['team_events', 'matches'].includes(endpoint)) return jsonErr('Invalid Statbotics endpoint.', 400);
+  const sbUrl = endpoint === 'matches'
+    ? `https://api.statbotics.io/v3/matches?event=${encodeURIComponent(event)}&limit=200`
+    : `https://api.statbotics.io/v3/team_events?event=${encodeURIComponent(event)}&limit=100`;
+  const res = await fetch(sbUrl, { headers: { Accept: 'application/json' } });
+  const text = await res.text();
+  let parsed = null;
+  try { parsed = JSON.parse(text); } catch (_) {
+    return jsonErr(`Statbotics returned a non-JSON response (HTTP ${res.status}).`, res.ok ? 502 : res.status);
+  }
+  if (!res.ok) {
+    return jsonErr((parsed && (parsed.detail || parsed.error || parsed.message)) || `Statbotics API error (HTTP ${res.status})`, res.status);
+  }
+  return Response.json(parsed, { status: 200, headers: { 'Cache-Control': 'public, max-age=120' } });
+}
+
 async function handleScout(request, url, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
   if (request.method === 'GET') {
@@ -435,6 +456,7 @@ export default {
       }
       if (url.pathname === '/api/tba') { await ensureSchema(env.DB); return await handleTba(request, url, env); }
       if (url.pathname === '/api/nexus') { await ensureSchema(env.DB); return await handleNexus(url, env); }
+      if (url.pathname === '/api/statbotics') return await handleStatbotics(url);
       if (url.pathname === '/api/scout') { await ensureSchema(env.DB); return await handleScout(request, url, env); }
       if (url.pathname === '/api/pit') { await ensureSchema(env.DB); return await handlePit(request, url, env); }
       if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
