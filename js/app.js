@@ -27,6 +27,15 @@
   function escHtml(str) {
     return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }
+  function downloadBlob(content, filename, mimeType) {
+    const blob = new Blob([content], { type: mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   function normalizeDetails(details) {
     if (details && typeof details === 'object' && !Array.isArray(details)) return details;
     if (typeof details === 'string') {
@@ -138,18 +147,30 @@
   }
   function getTeamDerivedSplit(teamNum, ev) {
     const st = getTeamScoutStats(teamNum);
-    const coprs = tbaStatsCache[ev]?.coprs || {};
+    const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
+    const coprs = tbaStatsCache[activeEv]?.coprs || {};
+    const sb = tbaStatsCache[activeEv]?.statbotics?.[String(teamNum)] || null;
     const tk = 'frc' + teamNum;
-    const tbaAuto = typeof coprs['Hub Auto Fuel Count']?.[tk] === 'number' ? coprs['Hub Auto Fuel Count'][tk] : null;
-    const tbaTele = typeof coprs['Hub Teleop Fuel Count']?.[tk] === 'number' ? coprs['Hub Teleop Fuel Count'][tk] : null;
+    const coprAuto = typeof coprs['Hub Auto Fuel Count']?.[tk] === 'number'
+      ? coprs['Hub Auto Fuel Count'][tk] + (typeof coprs['autoTowerPoints']?.[tk] === 'number' ? coprs['autoTowerPoints'][tk] : 0)
+      : null;
+    const coprTele = typeof coprs['Hub Teleop Fuel Count']?.[tk] === 'number'
+      ? coprs['Hub Teleop Fuel Count'][tk] +
+        (typeof coprs['Hub Endgame Fuel Count']?.[tk] === 'number' ? coprs['Hub Endgame Fuel Count'][tk] : 0) +
+        (typeof coprs['endgameTowerPoints']?.[tk] === 'number'
+          ? coprs['endgameTowerPoints'][tk]
+          : (typeof coprs['autoTowerPoints']?.[tk] !== 'number' && typeof coprs['totalTowerPoints']?.[tk] === 'number' ? coprs['totalTowerPoints'][tk] : 0))
+      : null;
+    const extAuto = coprAuto !== null ? coprAuto : (typeof sb?.auto === 'number' && Number.isFinite(sb.auto) ? sb.auto : null);
+    const extTele = coprTele !== null ? coprTele : (typeof sb?.teleop === 'number' && Number.isFinite(sb.teleop) ? sb.teleop + (typeof sb.endgame === 'number' && Number.isFinite(sb.endgame) ? sb.endgame : 0) : null);
     const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
     const w = Math.min(0.7, officialMatches / 6);
-    const fuse = (scVal, tbaVal) => {
-      if (tbaVal === null || !Number.isFinite(tbaVal)) return scVal;
-      if (scVal === null) return tbaVal;
-      return (1 - w) * scVal + w * tbaVal;
+    const fuse = (scVal, extVal) => {
+      if (extVal === null || !Number.isFinite(extVal)) return scVal;
+      if (scVal === null) return extVal;
+      return (1 - w) * scVal + w * extVal;
     };
-    return { auto: fuse(st.autoAvg, tbaAuto), tele: fuse(st.teleAvg, tbaTele) };
+    return { auto: fuse(st.autoAvg, extAuto), tele: fuse(st.teleAvg, extTele) };
   }
   function getPitMatchMismatches(teamNum) {
     const pits = pitEntries.filter(e => String(e.team) === String(teamNum));
@@ -185,13 +206,16 @@
   });
 
   async function apiFetch(url, options = {}) {
+    const { silent = false, ...fetchOpts } = options;
     let res;
     try {
-      res = await fetch(url, { credentials: 'same-origin', ...options });
+      res = await fetch(url, { credentials: 'same-origin', ...fetchOpts });
     } catch (err) {
       const msg = 'Network error reaching ' + url + ': ' + (err && err.message ? err.message : 'Offline or blocked');
-      showGlobalError(msg);
-      throw new Error(msg);
+      if (!silent) showGlobalError(msg);
+      const netErr = new Error(msg);
+      netErr.isNetworkError = true;
+      throw netErr;
     }
     const text = await res.text();
     let data = null;
@@ -202,13 +226,17 @@
     }
     if (!res.ok) {
       const msg = (data && (data.error || data.Error || data.message)) || ('Request failed (HTTP ' + res.status + ')');
-      showGlobalError(msg);
-      throw new Error(msg);
+      if (!silent) showGlobalError(msg);
+      const httpErr = new Error(msg);
+      httpErr.status = res.status;
+      throw httpErr;
     }
     if (data && data.ok === false) {
       const msg = data.error || data.Error || 'API returned an error.';
-      showGlobalError(msg);
-      throw new Error(msg);
+      if (!silent) showGlobalError(msg);
+      const apiErr = new Error(msg);
+      apiErr.status = res.status;
+      throw apiErr;
     }
     return data;
   }
@@ -247,6 +275,16 @@
   function isViewActive(id) {
     return Boolean(document.getElementById('view-' + id)?.classList.contains('active'));
   }
+  function refreshDependentViews() {
+    if (typeof renderScoutingData === 'function') renderScoutingData();
+    if (typeof renderPitProgress === 'function') renderPitProgress();
+    if (isViewActive('insights') && typeof renderInsights === 'function') renderInsights();
+    if (isViewActive('leaderboard') && typeof renderLeaderboard === 'function') renderLeaderboard();
+    if (isViewActive('picklist') && typeof renderPicklist === 'function') renderPicklist();
+    if (isViewActive('comparison') && typeof renderComparison === 'function') renderComparison();
+    if (isViewActive('set-alliances') && typeof renderSetAlliances === 'function') renderSetAlliances(false);
+    if (isViewActive('match-schedule') && typeof renderMatchSchedule === 'function') renderMatchSchedule(false);
+  }
   window.addEventListener('hashchange', () => {
     if (!isLoggedIn) return;
     const h = (location.hash || '').replace(/^#/, '');
@@ -271,7 +309,14 @@
     });
 
     const roleSel = document.getElementById('roleSelect');
-    if (roleSel) roleSel.value = currentUserRole;
+    if (roleSel) {
+      const adminOpt = roleSel.querySelector('option[value="admin"]');
+      if (adminOpt) {
+        adminOpt.hidden = currentUserRole !== 'admin';
+        adminOpt.disabled = currentUserRole !== 'admin';
+      }
+      roleSel.value = currentUserRole;
+    }
     const badge = document.getElementById('userBadge');
     if (badge) {
       badge.textContent = currentUserEmail ? (currentUserEmail + ' (' + currentUserRole + ')') : currentUserRole;
@@ -285,6 +330,9 @@
     if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
     if (typeof restoreActiveEvent === 'function') restoreActiveEvent();
     if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
+    if (!isOffline && typeof getOfflineQueue === 'function' && getOfflineQueue().length > 0 && typeof syncOfflineQueue === 'function') {
+      syncOfflineQueue();
+    }
 
     const hashView = (location.hash || '').replace(/^#/, '');
     const initialView = (hashView && document.getElementById('view-' + hashView)) ? hashView : 'match';
@@ -436,22 +484,25 @@
         const res = await apiFetch('/api/scout', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          silent: true
         });
         savedId = res && res.id ? res.id : null;
         const qb = document.getElementById('queue-badge');
         if (qb) { qb.textContent = 'Online'; qb.className = 'badge badge-ok'; }
         showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">↩️ Undo</button>`, false);
-      } catch (_) {
+      } catch (err) {
+        if (err && !err.isNetworkError && (!err.status || err.status < 500)) {
+          showFormMsg('match-msg', '⚠️ ' + err.message, true);
+          return;
+        }
         enqueueOfflineItem('/api/scout', payload);
         showFormMsg('match-msg', `⚠️ Network unavailable — Match report for Team ${team} saved to offline queue!`, false);
       }
     }
     matchEntries.unshift({ id: savedId, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
     rebuildTeamAutoHistory();
-    renderScoutingData();
-    if (typeof renderInsights === 'function') renderInsights();
-    if (typeof renderLeaderboard === 'function') renderLeaderboard();
+    refreshDependentViews();
     clearCanvas();
     const mMatch = matchVal.match(/^([A-Z]+)(\d+)$/);
     if (mMatch) {
@@ -487,20 +538,22 @@
           const res = await apiFetch('/api/pit', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload)
+            body: JSON.stringify(payload),
+            silent: true
           });
           savedId = res && res.id ? res.id : null;
           showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">↩️ Undo</button>`, false);
-        } catch (_) {
+        } catch (err) {
+          if (err && !err.isNetworkError && (!err.status || err.status < 500)) {
+            showFormMsg('pit-msg', '⚠️ ' + err.message, true);
+            return;
+          }
           enqueueOfflineItem('/api/pit', payload);
           showFormMsg('pit-msg', `⚠️ Network unavailable — Pit report for Team ${team} saved to offline queue!`, false);
         }
       }
       pitEntries.unshift({ id: savedId, team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
-      renderScoutingData();
-      renderPitProgress();
-      if (typeof renderInsights === 'function') renderInsights();
-      if (typeof renderLeaderboard === 'function') renderLeaderboard();
+      refreshDependentViews();
       renderScoutingMetrics();
     } catch (err) { showFormMsg('pit-msg', '⚠️ Error: ' + err.message, true); }
   }
@@ -568,23 +621,24 @@ async function deleteMatchEntry(i) {
   const entry = matchEntries[i];
   if (entry && entry.id) {
     try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
+  } else if (entry && typeof getOfflineQueue === 'function') {
+    const q = getOfflineQueue().filter(item => !(item.url === '/api/scout' && item.body?.match_num === entry.match && item.body?.position === entry.pos));
+    saveOfflineQueue(q);
   }
   matchEntries.splice(i, 1);
   rebuildTeamAutoHistory();
-  renderScoutingData();
-  if (typeof renderInsights === 'function') renderInsights();
-  if (typeof renderLeaderboard === 'function') renderLeaderboard();
+  refreshDependentViews();
 }
 async function deletePitEntry(i) {
   const entry = pitEntries[i];
   if (entry && entry.id) {
     try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
+  } else if (entry && typeof getOfflineQueue === 'function') {
+    const q = getOfflineQueue().filter(item => !(item.url === '/api/pit' && String(item.body?.team_num) === String(entry.team)));
+    saveOfflineQueue(q);
   }
   pitEntries.splice(i, 1);
-  renderScoutingData();
-  if (typeof renderPitProgress === 'function') renderPitProgress();
-  if (typeof renderInsights === 'function') renderInsights();
-  if (typeof renderLeaderboard === 'function') renderLeaderboard();
+  refreshDependentViews();
 }
 function openDeleteAllModal() {
   document.getElementById('delete-all-modal').style.display = 'flex';
@@ -596,10 +650,7 @@ function resetLocalScoutingState() {
   const schedEl = document.getElementById('published-schedule-container');
   if (schedEl) schedEl.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
   rebuildTeamAutoHistory();
-  renderScoutingData();
-  if (typeof renderPitProgress === 'function') renderPitProgress();
-  if (typeof renderInsights === 'function') renderInsights();
-  if (typeof renderLeaderboard === 'function') renderLeaderboard();
+  refreshDependentViews();
   if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
 }
 async function confirmDeleteAll() {
@@ -744,17 +795,14 @@ async function saveEditedEntry(kind, idx) {
     }
     entry.details = updated;
     if (kind === 'match') rebuildTeamAutoHistory();
-    renderScoutingData();
-    if (typeof renderInsights === 'function') renderInsights();
-    if (typeof renderLeaderboard === 'function') renderLeaderboard();
+    refreshDependentViews();
   } catch (_) {}
 }
 function renderScoutingData() {
   const mt = document.getElementById('data-match-tbody');
   const pt = document.getElementById('data-pit-tbody');
-  const banner = document.getElementById('data-flags-banner');
-  if (banner) banner.style.display = 'none';
-  const canEdit = currentUserRole === 'admin' || currentUserRole === 'scouting_lead';
+  const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+  const canEdit = role === 'admin' || role === 'scouting_lead';
   if (mt) mt.innerHTML = matchEntries.map((e, i) => {
     const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">✏️</button>` : '';
     return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button></td></tr>` +
@@ -819,6 +867,15 @@ renderScoutingData();
 
 // --- Admin RBAC ---
   
+  function getEffectiveRole() {
+    const sel = document.getElementById('roleSelect');
+    const chosen = sel ? sel.value : '';
+    const actual = typeof currentUserRole === 'string' && currentUserRole ? currentUserRole : 'scout';
+    if (actual === 'admin') return chosen || 'admin';
+    if (actual === 'scouting_lead') return chosen === 'scout' ? 'scout' : 'scouting_lead';
+    return 'scout';
+  }
+
   function applyRolePermissions(role) {
     const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist', 'comparison', 'set-alliances']);
     const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder', 'customize-leaderboard']);
@@ -830,15 +887,35 @@ renderScoutingData();
       else if (role === 'scouting_lead') btn.style.display = leadAllowed.has(view) ? '' : 'none';
       else btn.style.display = scoutAllowed.has(view) ? '' : 'none';
     });
+    document.querySelectorAll('.admin-only:not(.nav-btn)').forEach(el => {
+      el.style.display = (isLoggedIn && role === 'admin') ? '' : 'none';
+    });
+    if (isLoggedIn) {
+      const activeSection = document.querySelector('[id^="view-"].active');
+      if (activeSection) {
+        const activeView = activeSection.id.replace(/^view-/, '');
+        const allowed = role === 'admin' || (role === 'scouting_lead' ? leadAllowed.has(activeView) : scoutAllowed.has(activeView));
+        if (!allowed && typeof switchView === 'function') {
+          const matchBtn = document.querySelector(".nav-btn[onclick*=\"switchView('match'\"]");
+          switchView('match', matchBtn || undefined);
+        }
+      }
+    }
   }
 
   function renderAdmin() {
-    const role = document.getElementById('roleSelect').value;
+    const role = getEffectiveRole();
+    const sel = document.getElementById('roleSelect');
+    if (sel && sel.value !== role) sel.value = role;
     const badge = document.getElementById('userBadge');
     if (badge && isLoggedIn) {
       badge.textContent = currentUserEmail ? `${currentUserEmail} (${role})` : role;
     }
     applyRolePermissions(role);
+    if (isLoggedIn) {
+      if (typeof renderScoutingData === 'function') renderScoutingData();
+      if (typeof renderPicklist === 'function') renderPicklist();
+    }
   }
   renderAdmin();
 
@@ -846,9 +923,26 @@ renderScoutingData();
   function updateTheme(color, skipSave) {
     if (!color) return;
     try { localStorage.setItem('frc806_theme_color', color); } catch (_) {}
-    if (!skipSave && typeof logAudit === 'function') logAudit('Changed accent color to ' + color);
+    if (!skipSave && typeof logAudit === 'function') logAudit('Changed accent color to ' + color, true);
+    let r = 255, g = 255, b = 255;
+    const hex = String(color).trim().replace(/^#/, '');
+    if (/^[0-9a-f]{3}$/i.test(hex)) {
+      r = parseInt(hex[0] + hex[0], 16);
+      g = parseInt(hex[1] + hex[1], 16);
+      b = parseInt(hex[2] + hex[2], 16);
+    } else if (/^[0-9a-f]{6}$/i.test(hex)) {
+      r = parseInt(hex.slice(0, 2), 16);
+      g = parseInt(hex.slice(2, 4), 16);
+      b = parseInt(hex.slice(4, 6), 16);
+    }
+    const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+    const accentText = lum > 0.55 ? '#000000' : '#ffffff';
+    const shift = lum > 0.55 ? -28 : 28;
+    const toHex = v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
+    const accentHover = `#${toHex(r + shift)}${toHex(g + shift)}${toHex(b + shift)}`;
     document.documentElement.style.setProperty('--accent', color);
-    document.documentElement.style.setProperty('--accent-hover', color);
+    document.documentElement.style.setProperty('--accent-hover', accentHover);
+    document.documentElement.style.setProperty('--accent-text', accentText);
     const inp = document.getElementById('themeColor');
     if (inp) inp.value = color;
     if (!skipSave && currentUserRole === 'admin') {
@@ -862,7 +956,7 @@ renderScoutingData();
   function toggleThemeMode(mode, skipSave) {
     const m = mode === 'light' ? 'light' : 'dark';
     try { localStorage.setItem('frc806_theme_mode', m); } catch (_) {}
-    if (!skipSave && typeof logAudit === 'function') logAudit('Switched theme to ' + m + ' mode');
+    if (!skipSave && typeof logAudit === 'function') logAudit('Switched theme to ' + m + ' mode', true);
     const r = document.documentElement.style;
     if (m === 'light') {
       r.setProperty('--bg', '#f8fafc');
@@ -1311,24 +1405,32 @@ async function clearAuditLog() {
 })();
 
 let formDirty = false;
-function saveScoutingForm() {
+async function saveScoutingForm() {
   const msg = document.getElementById('builder-save-msg');
   if (!formDirty) {
     msg.style.color = 'var(--muted)';
     msg.textContent = 'No changes to save.';
     return;
   }
-  formDirty = false;
-  formUndoStack.length = 0;
-  updateFormUndoBtn();
-  msg.style.color = 'var(--green)';
-  msg.textContent = '✓ Scouting form changes saved to D1!';
-  if (typeof logAudit === 'function') logAudit('Saved Scouting Form Builder changes');
-  apiFetch('/api/settings', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scouting_metrics: scoutingMetrics })
-  }).catch(() => {});
+  msg.style.color = 'var(--muted)';
+  msg.textContent = 'Saving...';
+  try {
+    await apiFetch('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scouting_metrics: scoutingMetrics })
+    });
+    formDirty = false;
+    formUndoStack.length = 0;
+    updateFormUndoBtn();
+    msg.style.color = 'var(--green)';
+    msg.textContent = '✓ Scouting form changes saved to D1!';
+    if (typeof logAudit === 'function') logAudit('Saved Scouting Form Builder changes');
+  } catch (err) {
+    formDirty = true;
+    msg.style.color = 'var(--red)';
+    msg.textContent = '✗ Failed to save: ' + (err?.message || 'Error');
+  }
 }
 
 
@@ -1775,11 +1877,7 @@ function saveScoutingForm() {
     rows.forEach(r => {
       lines.push(cols.map(c => csvVal(r, c.key)).map(escCsv).join(','));
     });
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `frc806_${ev}_leaderboard.csv`;
-    a.click();
+    downloadBlob(lines.join('\n'), `frc806_${ev}_leaderboard.csv`, 'text/csv;charset=utf-8;');
   }
 
   // --- Alliance Picklist (Offense / Defense / DNP) ---
@@ -1898,7 +1996,8 @@ function saveScoutingForm() {
     }
 
     renderPicklist._last = { off, def, dnp };
-    const canNote = currentUserRole === 'admin' || currentUserRole === 'scouting_lead';
+    const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+    const canNote = effRole === 'admin' || effRole === 'scouting_lead';
     const renderList = (arr, emptyMsg) => arr.map((item, idx) => {
       const isPicked = pickedTeamsSet.has(String(item.num));
       const note = picklistNotes[String(item.num)] || '';
@@ -1936,11 +2035,7 @@ function saveScoutingForm() {
         lines.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), item.mcLabel, f(item.oprVal), f(item.dprVal), f(item.ccwmVal), item.probCount, picklistNotes[String(item.num)] || ''].map(escCsv).join(','));
       });
     });
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `frc806_${ev}_picklist.csv`;
-    a.click();
+    downloadBlob(lines.join('\n'), `frc806_${ev}_picklist.csv`, 'text/csv;charset=utf-8;');
   }
   // --- 5. Scout Shift Scheduler ---
   function toMins(t) {
@@ -2048,8 +2143,8 @@ function saveScoutingForm() {
           opt.style.backgroundColor = '#dc2626';
           opt.style.color = '#ffffff';
         } else {
-          opt.style.backgroundColor = '#000000';
-          opt.style.color = '#ffffff';
+          opt.style.backgroundColor = '';
+          opt.style.color = '';
         }
       });
     });
@@ -2083,7 +2178,7 @@ function saveScoutingForm() {
     }
   }
 
-  function saveSchedule() {
+  async function saveSchedule() {
     const out = document.getElementById('sched-output');
     const msg = document.getElementById('sched-save-msg');
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
@@ -2120,22 +2215,29 @@ function saveScoutingForm() {
       strong.textContent = sel.value;
       sel.replaceWith(strong);
     });
-    document.getElementById('published-schedule-container').innerHTML = clone.innerHTML;
-    msg.style.color = 'var(--green)';
-    msg.textContent = '✓ Schedule published to Scouting Schedule tab!';
-    if (typeof logAudit === 'function') logAudit('Published new Scout Shift Schedule');
-    apiFetch('/api/schedule', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        rows: publishedAssignments.map(r => ({
-          time_slot: r.time,
-          red1: r.slots[0] || '', red2: r.slots[1] || '', red3: r.slots[2] || '',
-          blue1: r.slots[3] || '', blue2: r.slots[4] || '', blue3: r.slots[5] || ''
-        }))
-      })
-    }).catch(() => {});
-    updateScoutAssignment();
+    msg.style.color = 'var(--muted)';
+    msg.textContent = 'Publishing schedule...';
+    try {
+      await apiFetch('/api/schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          rows: publishedAssignments.map(r => ({
+            time_slot: r.time,
+            red1: r.slots[0] || '', red2: r.slots[1] || '', red3: r.slots[2] || '',
+            blue1: r.slots[3] || '', blue2: r.slots[4] || '', blue3: r.slots[5] || ''
+          }))
+        })
+      });
+      document.getElementById('published-schedule-container').innerHTML = clone.innerHTML;
+      msg.style.color = 'var(--green)';
+      msg.textContent = '✓ Schedule published to Scouting Schedule tab!';
+      if (typeof logAudit === 'function') logAudit('Published new Scout Shift Schedule');
+      updateScoutAssignment();
+    } catch (err) {
+      msg.style.color = 'var(--red)';
+      msg.textContent = '✗ Failed to publish schedule: ' + (err?.message || 'Error');
+    }
   }
 
 // --- 3-Team Alliance Simulator (Derived OPR) ---
@@ -2265,6 +2367,16 @@ setInterval(() => {
 }, 30000);
 
   const tbaMatchesCache = {};
+  const sbMatchesCache = {};
+  function formatTbaMatchLabel(m) {
+    if (!m) return '';
+    if (m.comp_level === 'qm') return 'Q' + m.match_number;
+    if (m.comp_level === 'ef') return 'EF' + m.set_number + '-' + m.match_number;
+    if (m.comp_level === 'qf') return 'QF' + m.set_number + '-' + m.match_number;
+    if (m.comp_level === 'sf') return 'SF' + m.set_number + '-' + m.match_number;
+    if (m.comp_level === 'f') return 'F' + m.match_number;
+    return String(m.comp_level || '').toUpperCase() + (m.match_number || '');
+  }
   async function renderMatchSchedule(forceRefresh) {
     const tbody = document.getElementById('match-schedule-tbody');
     const statusEl = document.getElementById('match-schedule-status');
@@ -2291,15 +2403,14 @@ setInterval(() => {
     if (forceRefresh || !tbaStatsCache[ev]) {
       if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
     }
-    if (forceRefresh || !tbaStatsCache[ev]?.sbMatches) {
+    if (forceRefresh || !sbMatchesCache[ev]) {
       try {
         const sbRes = await fetch('/api/statbotics?event=' + encodeURIComponent(ev) + '&endpoint=matches', { credentials: 'same-origin' });
         if (sbRes.ok) {
           const sbList = await sbRes.json();
           const sbMap = {};
           if (Array.isArray(sbList)) sbList.forEach(sm => { if (sm.key) sbMap[sm.key] = sm; });
-          if (!tbaStatsCache[ev]) tbaStatsCache[ev] = { oprs: null, coprs: null, statbotics: null, fetchedAt: Date.now() };
-          tbaStatsCache[ev].sbMatches = sbMap;
+          sbMatchesCache[ev] = sbMap;
         }
       } catch (_) {}
     }
@@ -2315,8 +2426,9 @@ setInterval(() => {
     matches.sort((a, b) => (order[a.comp_level] || 9) - (order[b.comp_level] || 9) || (a.set_number - b.set_number) || (a.match_number - b.match_number));
 
     if (!matches.length) {
-      if (statusEl) statusEl.textContent = `No Team 806 TBA matches published yet for ${ev}.`;
-      tbody.innerHTML = '<tr><td colspan="6" class="muted">No Team 806 matches scheduled yet.</td></tr>';
+      const scope = only806 ? 'Team 806 ' : '';
+      if (statusEl) statusEl.textContent = `No ${scope}TBA matches published yet for ${ev}.`;
+      tbody.innerHTML = `<tr><td colspan="6" class="muted">No ${scope}matches scheduled yet.</td></tr>`;
       return;
     }
 
@@ -2352,7 +2464,7 @@ setInterval(() => {
 
     if (statusEl) statusEl.textContent = `${matches.length}${only806 ? ' Team 806' : ''} match(es) · Event: ${ev}`;
     tbody.innerHTML = matches.map(m => {
-      const lbl = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('SF' + m.set_number + '-' + m.match_number) : ('F' + m.match_number));
+      const lbl = formatTbaMatchLabel(m);
       const rKeys = m.alliances?.red?.team_keys || [];
       const bKeys = m.alliances?.blue?.team_keys || [];
       const isRed806 = rKeys.includes('frc806');
@@ -2369,22 +2481,31 @@ setInterval(() => {
       const actHtml = hasAct
         ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span> - <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>${actWL}`
         : '<span class="muted">—</span>';
-      const sbMatch = tbaStatsCache[ev]?.sbMatches?.[m.key];
-      const sbProb = typeof sbMatch?.pred?.red_win_prob === 'number'
-        ? (isBlue806 ? (1 - sbMatch.pred.red_win_prob) : sbMatch.pred.red_win_prob)
-        : null;
-      const sbBadge = sbProb !== null ? ` <span class="badge" title="Statbotics Win Probability">SB ${Math.round(sbProb * 100)}%</span>` : '';
-      const fmtProj = (rVal, bVal) => {
-        if (rVal === null || bVal === null) return sbBadge || '<span class="muted">—</span>';
+      const sbMatch = sbMatchesCache[ev]?.[m.key];
+      const rawRedProb = typeof sbMatch?.pred?.red_win_prob === 'number' ? sbMatch.pred.red_win_prob : null;
+      let sbBadge = '';
+      if (rawRedProb !== null) {
+        if (has806) {
+          const sbProb = isBlue806 ? (1 - rawRedProb) : rawRedProb;
+          sbBadge = ` <span class="badge" title="Statbotics Win Probability">SB ${Math.round(sbProb * 100)}%</span>`;
+        } else {
+          const favRed = rawRedProb >= 0.5;
+          const pct = Math.round((favRed ? rawRedProb : (1 - rawRedProb)) * 100);
+          sbBadge = ` <span class="badge" style="color:${favRed ? 'var(--red)' : 'var(--cyan)'};" title="Statbotics Win Probability">SB ${favRed ? 'R' : 'B'} ${pct}%</span>`;
+        }
+      }
+      const fmtProj = (rVal, bVal, withSb) => {
+        const badge = withSb ? sbBadge : '';
+        if (rVal === null || bVal === null) return badge || '<span class="muted">—</span>';
         const wl = has806 ? wlTag(isRed806 ? rVal : bVal, isRed806 ? bVal : rVal) : '';
-        return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}${sbBadge}`;
+        return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}${badge}`;
       };
       return `<tr>
         <td><strong>${escHtml(lbl)}</strong></td>
         <td style="${isRed806 ? 'background:rgba(239,68,68,0.14); border-radius:4px;' : ''}">${fmtTeams(rKeys)}</td>
         <td style="${isBlue806 ? 'background:rgba(56,189,248,0.14); border-radius:4px;' : ''}">${fmtTeams(bKeys)}</td>
-        <td>${fmtProj(rNoDef, bNoDef)}</td>
-        <td>${fmtProj(rWithDef, bWithDef)}</td>
+        <td>${fmtProj(rNoDef, bNoDef, false)}</td>
+        <td>${fmtProj(rWithDef, bWithDef, true)}</td>
         <td>${actHtml}</td>
       </tr>`;
     }).join('');
@@ -2423,8 +2544,10 @@ setInterval(() => {
     const input = document.getElementById('newEventKeyInput');
     const msg = document.getElementById('addEventMsg');
     const key = (input.value || '').trim().toLowerCase();
+    msg.style.color = '';
     msg.textContent = '';
     if (!key || !/^\d{4}[a-z0-9]+$/.test(key)) {
+      msg.style.color = 'var(--red)';
       msg.textContent = '⚠️ Invalid TBA event key (expected e.g. 2026nytr).';
       return;
     }
@@ -2437,7 +2560,7 @@ setInterval(() => {
       if (!tRes.ok) throw new Error('Could not load event team list (HTTP ' + tRes.status + ')');
       const tList = await tRes.json();
       if (!Array.isArray(tList) || !tList.some(t => Number(t.team_number) === 806)) {
-        msg.style.color = '#f87171';
+        msg.style.color = 'var(--red)';
         msg.textContent = '⚠️ Event "' + key + '" does not include Team 806.';
         return;
       }
@@ -2456,12 +2579,11 @@ setInterval(() => {
       }
       sel.value = key;
       input.value = '';
-      onEventChange();
-      try {
-        const nRes = await fetch('/api/nexus?event=' + encodeURIComponent(key));
-        if (nRes.ok && typeof refreshPitDisplay === 'function') refreshPitDisplay();
-      } catch (_) {}
+      await onEventChange();
+      msg.style.color = 'var(--green)';
+      msg.textContent = '✓ Added and activated event "' + key + '".';
     } catch (err) {
+      msg.style.color = 'var(--red)';
       msg.textContent = '⚠️ TBA inaccessible (no API key configured or invalid event "' + key + '").';
     }
   }
@@ -2470,7 +2592,7 @@ setInterval(() => {
     const msg = document.getElementById('addEventMsg');
     const ev = (sel?.value || '').trim();
     if (!ev) {
-      if (msg) { msg.style.color = '#f87171'; msg.textContent = '⚠️ Select an event first to delete.'; }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ Select an event first to delete.'; }
       return;
     }
     if (!confirm('Permanently delete event "' + ev + '" and ALL of its Match Scouting and Pit Scouting data from D1?')) return;
@@ -2481,11 +2603,14 @@ setInterval(() => {
       sel.value = '';
       if (typeof tbaStatsCache !== 'undefined') delete tbaStatsCache[ev];
       if (typeof tbaMatchesCache !== 'undefined') delete tbaMatchesCache[ev];
+      if (typeof sbMatchesCache !== 'undefined') delete sbMatchesCache[ev];
+      if (typeof tbaAlliancesCache !== 'undefined') delete tbaAlliancesCache[ev];
       if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
+      if (typeof picklistNotes !== 'undefined') picklistNotes = {};
       await onEventChange();
       if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data.'; }
     } catch (err) {
-      if (msg) { msg.style.color = '#f87171'; msg.textContent = '⚠️ ' + err.message; }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ ' + err.message; }
     }
   }
   async function onEventChange(skipSave) {
@@ -2530,18 +2655,13 @@ setInterval(() => {
     if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
     if (!skipSave && typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
     if (typeof refreshPitDisplay === 'function') refreshPitDisplay();
-    if (document.getElementById('view-picklist')?.classList.contains('active') && typeof loadPicklist === 'function') loadPicklist();
-    if (document.getElementById('view-match-schedule')?.classList.contains('active') && typeof renderMatchSchedule === 'function') renderMatchSchedule(false);
+    if (isViewActive('picklist') && typeof loadPicklist === 'function') loadPicklist();
   }
 
   function downloadBackupJSON() {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
-    const data = { activeEvent, teams, scoutingMetrics, matchEntries, pitEntries, publishedAssignments, exportedAt: new Date().toISOString() };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `frc806_${activeEvent || 'backup'}_${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
+    const data = { activeEvent, teams, scoutingMetrics, leaderboardColOrder, matchEntries, pitEntries, publishedAssignments, exportedAt: new Date().toISOString() };
+    downloadBlob(JSON.stringify(data, null, 2), `frc806_${activeEvent || 'backup'}_${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
     document.getElementById('backup-msg').textContent = '✓ Downloaded full JSON backup.';
   }
 
@@ -2562,6 +2682,11 @@ setInterval(() => {
           renderScoutingMetrics();
           await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: scoutingMetrics }) }).catch(() => {});
         }
+        if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) {
+          applyLeaderboardColOrder(d.leaderboardColOrder);
+          if (typeof renderCustomizeLeaderboard === 'function') renderCustomizeLeaderboard();
+          await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ leaderboard_cols: leaderboardColOrder }) }).catch(() => {});
+        }
         if (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length) {
           await apiFetch('/api/schedule', {
             method: 'POST',
@@ -2572,14 +2697,14 @@ setInterval(() => {
         }
         let mOk = 0, pOk = 0;
         if (ev && Array.isArray(d.matchEntries)) {
-          for (const m of d.matchEntries) {
+          for (const m of [...d.matchEntries].reverse()) {
             try {
               await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m.match, team_num: m.team, position: m.pos || '', data_json: JSON.stringify(m.details || {}) }) }).then(res => { if (res.ok) mOk++; });
             } catch (_) {}
           }
         }
         if (ev && Array.isArray(d.pitEntries)) {
-          for (const p of d.pitEntries) {
+          for (const p of [...d.pitEntries].reverse()) {
             try {
               await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: p.team, data_json: JSON.stringify(p.details || {}) }) }).then(res => { if (res.ok) pOk++; });
             } catch (_) {}
@@ -2605,9 +2730,7 @@ setInterval(() => {
       }
     }
     rebuildTeamAutoHistory();
-    renderScoutingData();
-    if (typeof renderInsights === 'function') renderInsights();
-    if (typeof renderLeaderboard === 'function') renderLeaderboard();
+    refreshDependentViews();
     showFormMsg('match-msg', '↩️ Last match submission undone.', true);
   }
   async function undoLastPit() {
@@ -2617,23 +2740,24 @@ setInterval(() => {
         try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) {}
       }
     }
-    renderScoutingData();
-    renderPitProgress();
-    if (typeof renderInsights === 'function') renderInsights();
-    if (typeof renderLeaderboard === 'function') renderLeaderboard();
+    refreshDependentViews();
     showFormMsg('pit-msg', '↩️ Last pit submission undone.', true);
   }
   const tbaMatchLookup = {};
   function populateTbaMatchLookup(matches) {
     if (!Array.isArray(matches)) return;
     matches.forEach(m => {
-      const label = m.comp_level === 'qm' ? ('Q' + m.match_number) : (m.comp_level === 'sf' ? ('P' + m.set_number) : ('F' + m.match_number));
       const r = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
       const b = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
-      tbaMatchLookup[label] = {
+      const row = {
         'Red 1': r[0] || '', 'Red 2': r[1] || '', 'Red 3': r[2] || '',
         'Blue 1': b[0] || '', 'Blue 2': b[1] || '', 'Blue 3': b[2] || ''
       };
+      const label = formatTbaMatchLabel(m);
+      if (label) tbaMatchLookup[label] = row;
+      if (m.comp_level === 'sf' && m.match_number === 1 && m.set_number != null) {
+        tbaMatchLookup['P' + m.set_number] = row;
+      }
     });
   }
   async function importTBASchedule() {
@@ -2887,10 +3011,7 @@ setInterval(() => {
     pitEntries.length = 0;
     Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
     if (!ev) {
-      if (typeof renderScoutingData === 'function') renderScoutingData();
-      if (typeof renderPitProgress === 'function') renderPitProgress();
-      if (typeof renderInsights === 'function') renderInsights();
-      if (typeof renderLeaderboard === 'function') renderLeaderboard();
+      refreshDependentViews();
       return;
     }
     try {
@@ -2925,10 +3046,7 @@ setInterval(() => {
         });
       }
       rebuildTeamAutoHistory();
-      if (typeof renderScoutingData === 'function') renderScoutingData();
-      if (typeof renderPitProgress === 'function') renderPitProgress();
-      if (typeof renderInsights === 'function') renderInsights();
-      if (typeof renderLeaderboard === 'function') renderLeaderboard();
+      refreshDependentViews();
     } catch (_) {}
   }
 
@@ -3024,16 +3142,13 @@ setInterval(() => {
       showFormMsg('admin-users-banner', 'No unsaved user changes.', false);
       return;
     }
-    const updatedLabels = [];
+    const updatedLabels = changed.map(u => u.name ? u.name + ' (' + u.email + ')' : u.email);
     try {
-      for (const u of changed) {
-        await apiFetch('/api/users', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(u)
-        });
-        updatedLabels.push(u.name ? u.name + ' (' + u.email + ')' : u.email);
-      }
+      await apiFetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ users: changed })
+      });
       showFormMsg('admin-users-banner', '✓ Updated ' + updatedLabels.length + ' user(s): <strong>' + updatedLabels.join(', ') + '</strong>', false);
       loadAdminUsers();
     } catch (err) {
@@ -3074,7 +3189,8 @@ setInterval(() => {
     try {
       const text = await file.text();
       const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      let imported = 0, skipped = 0;
+      const batchUsers = [];
+      let skipped = 0;
       for (let i = 0; i < lines.length; i++) {
         const parts = (lines[i].match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, idx) => idx % 2 === 0).map(s => s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
         const email = (parts[0] || '').toLowerCase();
@@ -3083,14 +3199,16 @@ setInterval(() => {
         if (!email || !email.includes('@')) { skipped++; continue; }
         const existing = adminUsersSnapshot.find(u => u.email.toLowerCase() === email);
         const role = existing ? existing.role : 'scout';
+        batchUsers.push({ email, name, role });
+      }
+      if (batchUsers.length) {
         await apiFetch('/api/users', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, name, role })
+          body: JSON.stringify({ users: batchUsers })
         });
-        imported++;
       }
-      if (msgEl) msgEl.textContent = '✓ Imported ' + imported + ' user(s)' + (skipped ? ' (' + skipped + ' skipped)' : '') + '.';
+      if (msgEl) msgEl.textContent = '✓ Imported ' + batchUsers.length + ' user(s)' + (skipped ? ' (' + skipped + ' skipped)' : '') + '.';
       loadAdminUsers();
     } catch (err) {
       if (msgEl) msgEl.textContent = '⚠️ CSV import failed: ' + err.message;
@@ -3141,9 +3259,9 @@ setInterval(() => {
           <th style="padding:0.45rem; color:var(--red);">Red 1</th>
           <th style="padding:0.45rem; color:var(--red);">Red 2</th>
           <th style="padding:0.45rem; color:var(--red);">Red 3</th>
-          <th style="padding:0.45rem; color:var(--accent);">Blue 1</th>
-          <th style="padding:0.45rem; color:var(--accent);">Blue 2</th>
-          <th style="padding:0.45rem; color:var(--accent);">Blue 3</th>
+          <th style="padding:0.45rem; color:var(--cyan);">Blue 1</th>
+          <th style="padding:0.45rem; color:var(--cyan);">Blue 2</th>
+          <th style="padding:0.45rem; color:var(--cyan);">Blue 3</th>
         </tr></thead>
         <tbody>${rows.map(r => `<tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.45rem;">${escHtml(r.time_slot)}</td>
@@ -3179,19 +3297,25 @@ setInterval(() => {
     const remaining = [];
     let syncedMatches = 0;
     let syncedPits = 0;
+    let dropped = 0;
     const syncedTeams = [];
     for (const item of q) {
       try {
         await apiFetch(item.url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(item.body)
+          body: JSON.stringify(item.body),
+          silent: true
         });
         if (item.url === '/api/scout') syncedMatches++;
         else if (item.url === '/api/pit') syncedPits++;
         if (item.body && item.body.team_num) syncedTeams.push('Team ' + item.body.team_num);
-      } catch (_) {
-        remaining.push(item);
+      } catch (err) {
+        if (err?.isNetworkError || err?.status === 401 || (err?.status >= 500)) {
+          remaining.push(item);
+        } else {
+          dropped++;
+        }
       }
     }
     saveOfflineQueue(remaining);
@@ -3204,6 +3328,9 @@ setInterval(() => {
       const msg = `✓ Back online! Synced ${parts.join(' & ')} to D1${teamSummary}.`;
       showSyncNotification(msg);
       if (typeof loadD1ScoutingData === 'function') loadD1ScoutingData();
+    }
+    if (dropped > 0 && typeof showGlobalError === 'function') {
+      showGlobalError(`⚠️ Dropped ${dropped} queued submission(s) rejected by the server.`);
     }
   }
 
@@ -3362,9 +3489,5 @@ setInterval(() => {
       });
       lines.push([...base, ...vals].map(escCsv).join(','));
     });
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `frc806_${ev}_${isPit ? 'pit' : 'match'}.csv`;
-    a.click();
+    downloadBlob(lines.join('\n'), `frc806_${ev}_${isPit ? 'pit' : 'match'}.csv`, 'text/csv;charset=utf-8;');
   }

@@ -254,11 +254,10 @@
       </div>
     </div>
     <div class="card" id="data-match-panel">
-      <div id="data-flags-banner" style="display:none; margin-bottom:0.75rem; padding:0.5rem 0.75rem; border-radius:6px; background:rgba(239,68,68,0.12); border:1px solid var(--red); color:var(--red); font-size:0.85rem;"></div>
-      <table><thead><tr><th>Match</th><th>Team</th><th>Pos</th><th>Scout</th><th>Time</th><th>Actions</th></tr></thead><tbody id="data-match-tbody"></tbody></table>
+      <div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Team</th><th>Pos</th><th>Scout</th><th>Time</th><th>Actions</th></tr></thead><tbody id="data-match-tbody"></tbody></table></div>
     </div>
     <div class="card" id="data-pit-panel" style="display:none;">
-      <table><thead><tr><th>Team</th><th>Scout</th><th>Time</th><th>Actions</th></tr></thead><tbody id="data-pit-tbody"></tbody></table>
+      <div style="overflow-x:auto;"><table><thead><tr><th>Team</th><th>Scout</th><th>Time</th><th>Actions</th></tr></thead><tbody id="data-pit-tbody"></tbody></table></div>
     </div>
     <div class="card" id="scout-coverage-card" style="margin-top:1rem;">
       <h3 style="margin-bottom:0.5rem;">📊 Scout Coverage</h3>
@@ -455,7 +454,7 @@
         <button class="btn btn-secondary" id="saveSchedBtn" style="display:none;" onclick="saveSchedule()">Save &amp; Publish Schedule</button>
         <span id="sched-save-msg" class="muted" style="font-size:0.85rem;"></span>
       </div>
-      <div id="sched-output" style="margin-top:1.25rem;"></div>
+      <div id="sched-output" style="margin-top:1.25rem; overflow-x:auto;"></div>
     </div>
   </section>
 
@@ -504,7 +503,7 @@
   <section id="view-admin-apis" class="view">
     <div class="card">
       <h2>🔌 Test Connections</h2>
-      <p class="muted" style="margin-bottom:1rem;">Verify Cloudflare Access, The Blue Alliance, FRC Nexus, and D1 Database connectivity.</p>
+      <p class="muted" style="margin-bottom:1rem;">Verify Cloudflare Access, The Blue Alliance, FRC Nexus, Statbotics, and D1 Database connectivity.</p>
       <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:1rem;">
         <input type="text" id="api-test-event" placeholder="TBA / Nexus Event Key (e.g. 2026nyny)" value="2026nyny" style="max-width:280px; margin:0;" />
         <button class="btn btn-sm" onclick="testAdminApi('auth')">Test Auth (/api/auth)</button>
@@ -525,6 +524,8 @@
   <a href="https://www.thebluealliance.com" target="_blank" rel="noopener noreferrer" style="color:var(--muted); text-decoration:underline;">Powered by The Blue Alliance</a>
   &nbsp;·&nbsp;
   <a href="https://frc.nexus" target="_blank" rel="noopener noreferrer" style="color:var(--muted); text-decoration:underline;">Live queue data via FRC Nexus</a>
+  &nbsp;·&nbsp;
+  <a href="https://www.statbotics.io" target="_blank" rel="noopener noreferrer" style="color:var(--muted); text-decoration:underline;">EPA &amp; win probabilities via Statbotics</a>
 </footer>
 
 <!-- Delete All Confirmation Modal -->
