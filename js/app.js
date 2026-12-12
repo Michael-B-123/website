@@ -150,7 +150,7 @@
     if (extVal === null) return sc.avg;
     if (sc.avg === null) return extVal;
     const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
-    const w = Math.min(0.7, officialMatches / 6);
+    const w = Math.min(0.5, officialMatches / 6);
     return (1 - w) * sc.avg + w * extVal;
   }
   function getTeamDerivedSplit(teamNum, ev) {
@@ -172,7 +172,7 @@
     const extAuto = coprAuto !== null ? coprAuto : (typeof sb?.auto === 'number' && Number.isFinite(sb.auto) ? sb.auto : null);
     const extTele = coprTele !== null ? coprTele : (typeof sb?.teleop === 'number' && Number.isFinite(sb.teleop) ? sb.teleop + (typeof sb.endgame === 'number' && Number.isFinite(sb.endgame) ? sb.endgame : 0) : null);
     const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
-    const w = Math.min(0.7, officialMatches / 6);
+    const w = Math.min(0.5, officialMatches / 6);
     const fuse = (scVal, extVal) => {
       if (extVal === null || !Number.isFinite(extVal)) return scVal;
       if (scVal === null) return extVal;
