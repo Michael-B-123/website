@@ -473,6 +473,37 @@ export default {
         }
         return jsonErr('Method not allowed.', 405);
       }
+      if (url.pathname === '/api/sim') {
+        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+        const caller = extractAccessEmail(request);
+        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        await ensureSchema(env.DB);
+        const ev = (url.searchParams.get('event') || '').trim();
+        if (request.method === 'GET') {
+          if (!ev) return Response.json({ ok: true, sim: null }, { headers: { 'Cache-Control': 'no-store' } });
+          const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('alliance_sim_' + ev).first();
+          let sim = null;
+          try { if (row && row.value) sim = JSON.parse(row.value); } catch (_) {}
+          return Response.json({ ok: true, sim }, { headers: { 'Cache-Control': 'no-store' } });
+        }
+        if (request.method === 'POST') {
+          if (!(await isLeadOrAdminEmail(caller, env))) return jsonErr('Scouting Lead or Admin access required to save simulations.', 403);
+          const { body, error } = await parseJsonBody(request);
+          if (error) return error;
+          const eventKey = String(body.event_key || ev || '').trim();
+          if (!eventKey) return jsonErr('event_key is required.', 400);
+          const sim = {
+            r1: String(body.r1 || ''), r2: String(body.r2 || ''), r3: String(body.r3 || ''),
+            b1: String(body.b1 || ''), b2: String(body.b2 || ''), b3: String(body.b3 || ''),
+            savedBy: caller,
+            savedAt: new Date().toISOString()
+          };
+          await env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)')
+            .bind('alliance_sim_' + eventKey, JSON.stringify(sim)).run();
+          return Response.json({ ok: true, sim });
+        }
+        return jsonErr('Method not allowed.', 405);
+      }
       if (url.pathname === '/api/d1-stats' && request.method === 'GET') {
         if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
         const caller = extractAccessEmail(request);

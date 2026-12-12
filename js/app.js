@@ -1461,7 +1461,11 @@ function saveScoutingForm() {
             </div>
           </div>
         </div>
-        <button class="btn btn-sm" onclick="runAllianceSim()">Simulate Match</button>
+        <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+          <button class="btn btn-sm" onclick="runAllianceSim()">Simulate Match</button>
+          ${(currentUserRole === 'admin' || currentUserRole === 'scouting_lead') ? '<button class="btn btn-secondary btn-sm" onclick="saveAllianceSim()">💾 Save Simulation</button>' : ''}
+          <span id="sim-save-msg" class="muted" style="font-size:0.82rem;"></span>
+        </div>
         <div id="sim-result" class="muted" style="margin-top:0.75rem;"></div>
       </div>
       <div class="card" style="margin-top:1.25rem;">
@@ -1482,6 +1486,50 @@ function saveScoutingForm() {
           </table>
         </div>
       </div>`;
+    loadAllianceSim();
+  }
+  async function loadAllianceSim() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const msgEl = document.getElementById('sim-save-msg');
+    if (!ev) return;
+    try {
+      const data = await apiFetch('/api/sim?event=' + encodeURIComponent(ev));
+      const sim = data?.sim;
+      if (!sim) return;
+      ['r1','r2','r3','b1','b2','b3'].forEach(k => {
+        const el = document.getElementById('sim-' + k);
+        if (el && sim[k]) el.value = sim[k];
+      });
+      runAllianceSim();
+      if (msgEl && sim.savedBy) {
+        msgEl.textContent = `Saved by ${sim.savedBy}` + (sim.savedAt ? ` · ${new Date(sim.savedAt).toLocaleTimeString()}` : '');
+      }
+    } catch (_) {}
+  }
+  async function saveAllianceSim() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const msgEl = document.getElementById('sim-save-msg');
+    if (!ev) { showGlobalError('Select an active event first to save a simulation.'); return; }
+    const payload = {
+      event_key: ev,
+      r1: document.getElementById('sim-r1')?.value || '',
+      r2: document.getElementById('sim-r2')?.value || '',
+      r3: document.getElementById('sim-r3')?.value || '',
+      b1: document.getElementById('sim-b1')?.value || '',
+      b2: document.getElementById('sim-b2')?.value || '',
+      b3: document.getElementById('sim-b3')?.value || ''
+    };
+    try {
+      await apiFetch('/api/sim', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      runAllianceSim();
+      if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Simulation saved to D1!'; }
+    } catch (err) {
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ ' + err.message; }
+    }
   }
   function updateDraftBoard() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
