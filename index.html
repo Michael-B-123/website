@@ -43,6 +43,7 @@
       <button class="nav-btn auth-only" style="display:none;" onclick="switchView('set-alliances', this)">Alliances</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">Scouting Scheduler</button>
+      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('customize-leaderboard', this)">Customize Leaderboard</button>
     </div>
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
       <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('event-manager', this)">Event Manager</button>
@@ -346,6 +347,10 @@
 
   <section id="view-set-alliances" class="view">
     <div id="set-alliances-content"></div>
+  </section>
+
+  <section id="view-customize-leaderboard" class="view">
+    <div id="customize-leaderboard-content"></div>
   </section>
 
   <section id="view-event-manager" class="view">

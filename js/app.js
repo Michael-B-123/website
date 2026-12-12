@@ -240,6 +240,7 @@
     if (id === 'picklist' && typeof loadPicklist === 'function') loadPicklist();
     if (id === 'comparison' && typeof renderComparison === 'function') renderComparison();
     if (id === 'set-alliances' && typeof renderSetAlliances === 'function') renderSetAlliances();
+    if (id === 'customize-leaderboard' && typeof renderCustomizeLeaderboard === 'function') renderCustomizeLeaderboard();
     if (id === 'insights' && typeof renderInsights === 'function') renderInsights();
     if (id === 'scoutdata' && typeof renderScoutingData === 'function') renderScoutingData();
   }
@@ -820,7 +821,7 @@ renderScoutingData();
   
   function applyRolePermissions(role) {
     const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist', 'comparison', 'set-alliances']);
-    const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder']);
+    const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder', 'customize-leaderboard']);
     document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
       const view = m ? m[1] : '';
@@ -1553,7 +1554,87 @@ function saveScoutingForm() {
       </div>`;
   }
 
-  // --- Team Leaderboard ---
+  // --- Team Leaderboard & Customize Columns ---
+  const LEADERBOARD_COLS_META = [
+    { key: 'num', label: 'Team #' },
+    { key: 'name', label: 'Name' },
+    { key: 'scoutAvg', label: 'Scout Avg' },
+    { key: 'stdDev', label: 'Std Dev' },
+    { key: 'trendDelta', label: 'Trend' },
+    { key: 'derivedAuto', label: 'Auto' },
+    { key: 'derivedTele', label: 'Teleop' },
+    { key: 'derivedOpr', label: 'Derived OPR' },
+    { key: 'maxClimb', label: 'Max Climb' },
+    { key: 'reliability', label: 'Reliability' },
+    { key: 'matches', label: 'Matches' },
+    { key: 'pitCount', label: 'Pit Reports' },
+    { key: 'tbaOpr', label: 'TBA OPR' },
+    { key: 'sbEpa', label: 'SB EPA' },
+    { key: 'tbaDpr', label: 'TBA DPR' },
+    { key: 'tbaCcwm', label: 'TBA CCWM' }
+  ];
+  let leaderboardColOrder = LEADERBOARD_COLS_META.map(c => c.key);
+  function applyLeaderboardColOrder(order) {
+    if (!Array.isArray(order)) return;
+    const valid = new Set(LEADERBOARD_COLS_META.map(c => c.key));
+    const next = order.filter(k => valid.has(k));
+    LEADERBOARD_COLS_META.forEach(c => { if (!next.includes(c.key)) next.push(c.key); });
+    leaderboardColOrder = next;
+  }
+  function getOrderedLeaderboardCols() {
+    const byKey = Object.fromEntries(LEADERBOARD_COLS_META.map(c => [c.key, c]));
+    return leaderboardColOrder.map(k => byKey[k]).filter(Boolean);
+  }
+  function renderCustomizeLeaderboard() {
+    const container = document.getElementById('customize-leaderboard-content');
+    if (!container) return;
+    const cols = getOrderedLeaderboardCols();
+    container.innerHTML = `
+      <div class="card" style="max-width:600px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+          <div>
+            <h2>🛠️ Customize Leaderboard</h2>
+            <p class="muted" style="font-size:0.85rem;">Reorder Leaderboard columns. Columns cannot be renamed or deleted.</p>
+          </div>
+          <div style="display:flex; gap:0.5rem; align-items:center;">
+            <span id="lb-order-msg" class="muted" style="font-size:0.82rem;"></span>
+            <button class="btn btn-sm" onclick="saveLeaderboardColOrder()">💾 Save Order</button>
+          </div>
+        </div>
+        <div style="display:flex; flex-direction:column; gap:0.4rem;">
+          ${cols.map((c, idx) => `
+            <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.45rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.88rem;">
+              <span><strong>${idx + 1}.</strong> ${escHtml(c.label)}</span>
+              <div style="display:flex; gap:0.25rem;">
+                <button class="btn btn-secondary btn-sm" onclick="moveLeaderboardCol(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
+                <button class="btn btn-secondary btn-sm" onclick="moveLeaderboardCol(${idx}, 1)" ${idx === cols.length - 1 ? 'disabled' : ''}>↓</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>`;
+  }
+  function moveLeaderboardCol(idx, dir) {
+    const swap = idx + dir;
+    if (swap < 0 || swap >= leaderboardColOrder.length) return;
+    [leaderboardColOrder[idx], leaderboardColOrder[swap]] = [leaderboardColOrder[swap], leaderboardColOrder[idx]];
+    renderCustomizeLeaderboard();
+  }
+  async function saveLeaderboardColOrder() {
+    const msgEl = document.getElementById('lb-order-msg');
+    try {
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ leaderboard_cols: leaderboardColOrder })
+      });
+      if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Order saved to D1!'; }
+      if (isViewActive('leaderboard')) renderLeaderboard();
+    } catch (err) {
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ ' + err.message; }
+    }
+  }
+
   let leaderboardSort = { col: 'num', dir: 'asc' };
   function sortLeaderboard(col) {
     if (leaderboardSort.col === col) {
@@ -1581,24 +1662,7 @@ function saveScoutingForm() {
       renderLeaderboard._fetching = true;
       loadTBAInsightsForTeam(false).finally(() => { renderLeaderboard._fetching = false; renderLeaderboard(); });
     }
-    const cols = [
-      { key: 'num', label: 'Team #' },
-      { key: 'name', label: 'Name' },
-      { key: 'scoutAvg', label: 'Scout Avg' },
-      { key: 'stdDev', label: 'Std Dev' },
-      { key: 'trendDelta', label: 'Trend' },
-      { key: 'derivedAuto', label: 'Auto' },
-      { key: 'derivedTele', label: 'Teleop' },
-      { key: 'derivedOpr', label: 'Derived OPR' },
-      { key: 'maxClimb', label: 'Max Climb' },
-      { key: 'reliability', label: 'Reliability' },
-      { key: 'matches', label: 'Matches' },
-      { key: 'pitCount', label: 'Pit Reports' },
-      { key: 'tbaOpr', label: 'TBA OPR' },
-      { key: 'sbEpa', label: 'SB EPA' },
-      { key: 'tbaDpr', label: 'TBA DPR' },
-      { key: 'tbaCcwm', label: 'TBA CCWM' }
-    ];
+    const cols = getOrderedLeaderboardCols();
     thead.innerHTML = '<tr>' + cols.map(c => {
       const active = leaderboardSort.col === c.key;
       const arrow = active ? (leaderboardSort.dir === 'asc' ? '▲' : '▼') : '⇅';
@@ -1666,24 +1730,30 @@ function saveScoutingForm() {
       if (r.trend === 'flat') return '<span class="muted">→ 0.0</span>';
       return '<span class="muted">—</span>';
     };
+    const cellFor = (r, key) => {
+      switch (key) {
+        case 'num': return `<td style="padding:0.45rem 0.6rem; font-weight:600;">${r.num}</td>`;
+        case 'name': return `<td style="padding:0.45rem 0.6rem;">${escHtml(r.name)}</td>`;
+        case 'scoutAvg': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.scoutAvg)}</td>`;
+        case 'stdDev': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.stdDev)}</td>`;
+        case 'trendDelta': return `<td style="padding:0.45rem 0.6rem;">${fmtTrend(r)}</td>`;
+        case 'derivedAuto': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedAuto)}</td>`;
+        case 'derivedTele': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedTele)}</td>`;
+        case 'derivedOpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedOpr)}</td>`;
+        case 'maxClimb': return `<td style="padding:0.45rem 0.6rem;">${r.maxClimb === null ? '<span class="muted">—</span>' : escHtml(r.maxClimbLabel)}</td>`;
+        case 'reliability': return `<td style="padding:0.45rem 0.6rem;">${r.reliability === null ? '<span class="muted">—</span>' : Math.round(r.reliability) + '%'}</td>`;
+        case 'matches': return `<td style="padding:0.45rem 0.6rem;">${r.matches}</td>`;
+        case 'pitCount': return `<td style="padding:0.45rem 0.6rem;">${r.pitCount}</td>`;
+        case 'tbaOpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaOpr)}</td>`;
+        case 'sbEpa': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.sbEpa)}</td>`;
+        case 'tbaDpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaDpr)}</td>`;
+        case 'tbaCcwm': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaCcwm)}</td>`;
+        default: return '<td></td>';
+      }
+    };
     tbody.innerHTML = rows.map(r =>
       '<tr style="border-bottom:1px solid var(--border); cursor:pointer;" onclick="openTeamInInsights(' + r.num + ')">' +
-      '<td style="padding:0.45rem 0.6rem; font-weight:600;">' + r.num + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + escHtml(r.name) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.scoutAvg) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.stdDev) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmtTrend(r) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.derivedAuto) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.derivedTele) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.derivedOpr) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + (r.maxClimb === null ? '<span class="muted">—</span>' : escHtml(r.maxClimbLabel)) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + (r.reliability === null ? '<span class="muted">—</span>' : Math.round(r.reliability) + '%') + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + r.matches + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + r.pitCount + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaOpr) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.sbEpa) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaDpr) + '</td>' +
-      '<td style="padding:0.45rem 0.6rem;">' + fmt(r.tbaCcwm) + '</td>' +
+      cols.map(c => cellFor(r, c.key)).join('') +
       '</tr>'
     ).join('');
   }
@@ -1692,11 +1762,18 @@ function saveScoutingForm() {
     if (!rows.length) { showGlobalError('No leaderboard data to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
     const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const headers = ['Team #', 'Name', 'Scout Avg', 'Std Dev', 'Trend', 'Auto', 'Teleop', 'Derived OPR', 'Max Climb', 'Reliability %', 'Matches', 'Pit Reports', 'TBA OPR', 'SB EPA', 'TBA DPR', 'TBA CCWM'];
+    const cols = getOrderedLeaderboardCols();
+    const headers = cols.map(c => c.label);
     const lines = [headers.map(escCsv).join(',')];
+    const f = v => v === null ? '' : v.toFixed(1);
+    const csvVal = (r, key) => {
+      if (key === 'maxClimb') return r.maxClimbLabel;
+      if (key === 'reliability') return r.reliability === null ? '' : Math.round(r.reliability);
+      if (['num', 'name', 'matches', 'pitCount'].includes(key)) return r[key];
+      return f(r[key]);
+    };
     rows.forEach(r => {
-      const f = v => v === null ? '' : v.toFixed(1);
-      lines.push([r.num, r.name, f(r.scoutAvg), f(r.stdDev), f(r.trendDelta), f(r.derivedAuto), f(r.derivedTele), f(r.derivedOpr), r.maxClimbLabel, r.reliability === null ? '' : Math.round(r.reliability), r.matches, r.pitCount, f(r.tbaOpr), f(r.sbEpa), f(r.tbaDpr), f(r.tbaCcwm)].map(escCsv).join(','));
+      lines.push(cols.map(c => csvVal(r, c.key)).map(escCsv).join(','));
     });
     const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
     const a = document.createElement('a');
@@ -2868,6 +2945,9 @@ setInterval(() => {
         scoutingMetrics.push(...settings.scouting_metrics);
         formUndoStack.length = 0;
         if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+      }
+      if (settings && Array.isArray(settings.leaderboard_cols) && typeof applyLeaderboardColOrder === 'function') {
+        applyLeaderboardColOrder(settings.leaderboard_cols);
       }
       if (settings && Array.isArray(settings.events)) {
         settings.events.forEach(evObj => {

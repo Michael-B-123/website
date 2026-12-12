@@ -416,23 +416,31 @@ export default {
           (results || []).forEach(r => { map[r.key] = r.value; });
           let events = [];
           let scoutingMetrics = null;
+          let leaderboardCols = null;
           try { events = JSON.parse(map.events || '[]'); } catch (_) {}
           try { if (map.scouting_metrics) scoutingMetrics = JSON.parse(map.scouting_metrics); } catch (_) {}
+          try { if (map.leaderboard_cols) leaderboardCols = JSON.parse(map.leaderboard_cols); } catch (_) {}
           return Response.json({
             ok: true,
             active_event: map.active_event || '',
             events,
             theme_color: map.theme_color || '',
             theme_mode: map.theme_mode || '',
-            scouting_metrics: scoutingMetrics
+            scouting_metrics: scoutingMetrics,
+            leaderboard_cols: leaderboardCols
           }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
           const email = extractAccessEmail(request);
           if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
-          if (!(await isAdminEmail(email, env))) return jsonErr('Admin access required to update settings.', 403);
           const { body, error } = await parseJsonBody(request);
           if (error) return error;
+          const onlyLeaderboard = Array.isArray(body.leaderboard_cols) && body.active_event === undefined && !Array.isArray(body.events) && body.theme_color === undefined && body.theme_mode === undefined && !Array.isArray(body.scouting_metrics);
+          if (onlyLeaderboard) {
+            if (!(await isLeadOrAdminEmail(email, env))) return jsonErr('Scouting Lead or Admin access required to customize leaderboard.', 403);
+          } else if (!(await isAdminEmail(email, env))) {
+            return jsonErr('Admin access required to update settings.', 403);
+          }
           const stmts = [];
           if (body.active_event !== undefined) {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('active_event', String(body.active_event || '').trim()));
@@ -448,6 +456,9 @@ export default {
           }
           if (Array.isArray(body.scouting_metrics)) {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics', JSON.stringify(body.scouting_metrics)));
+          }
+          if (Array.isArray(body.leaderboard_cols)) {
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('leaderboard_cols', JSON.stringify(body.leaderboard_cols.map(String))));
           }
           if (stmts.length) await env.DB.batch(stmts);
           return Response.json({ ok: true });
