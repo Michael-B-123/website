@@ -213,8 +213,16 @@
     showGlobalError(msg);
   });
 
+  let simMode = false;
+
   async function apiFetch(url, options = {}) {
     const { silent = false, ...fetchOpts } = options;
+    const method = String(fetchOpts.method || 'GET').toUpperCase();
+    if (simMode && method !== 'GET') {
+      const simErr = new Error('Disabled in Simulation Mode — exit Sim Mode to save to D1.');
+      if (!silent) showGlobalError(simErr.message);
+      throw simErr;
+    }
     let res;
     try {
       res = await fetch(url, { credentials: 'same-origin', ...fetchOpts });
@@ -445,6 +453,7 @@
   let isOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
   const teamAutoHistory = {};
   async function saveScoutEntry() {
+    if (simMode) { showFormMsg('match-msg', '⚠️ Simulation Mode is active — exit Sim Mode before submitting real scouting data.', true); return; }
     try {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
     if (!activeEvent) { showFormMsg('match-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
@@ -525,6 +534,7 @@
   }
 
   async function savePitReport() {
+    if (simMode) { showFormMsg('pit-msg', '⚠️ Simulation Mode is active — exit Sim Mode before submitting real pit data.', true); return; }
     try {
       const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
       if (!activeEvent) { showFormMsg('pit-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
@@ -3315,6 +3325,7 @@ setInterval(() => {
     saveOfflineQueue(q);
   }
   async function syncOfflineQueue() {
+    if (simMode) return;
     const q = getOfflineQueue();
     if (!q.length) return;
     const remaining = [];
@@ -3523,4 +3534,97 @@ setInterval(() => {
       lines.push([...base, ...vals].map(escCsv).join(','));
     });
     downloadBlob(lines.join('\n'), `frc806_${ev}_${isPit ? 'pit' : 'match'}.csv`, 'text/csv;charset=utf-8;');
+  }
+
+// --- Simulation Mode (Local-only synthetic scouting data) ---
+  async function enterSimMode() {
+    const msgEl = document.getElementById('addEventMsg');
+    if (!teams.length) {
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ Select or add an event with teams first.'; }
+      return;
+    }
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (ev && !tbaStatsCache[ev] && typeof loadTBAInsightsForTeam === 'function') {
+      if (msgEl) { msgEl.style.color = 'var(--muted)'; msgEl.textContent = 'Loading TBA stats for simulation...'; }
+      await loadTBAInsightsForTeam(false);
+    }
+    simMode = true;
+    const banner = document.getElementById('sim-mode-banner');
+    if (banner) banner.style.display = 'block';
+
+    matchEntries.length = 0;
+    pitEntries.length = 0;
+    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+
+    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+    const dprMap = tbaStatsCache[ev]?.oprs?.dprs || {};
+    const climbs = ['No', 'Level 1', 'Level 2', 'Level 3'];
+    const drives = ['Swerve', 'Tank', 'Mecanum'];
+    const intakes = ['Over-the-bumper', 'Under-the-bumper', 'Chute/Station'];
+    const positions = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
+
+    teams.forEach((t, tIdx) => {
+      const tk = 'frc' + t.num;
+      const opr = typeof oprMap[tk] === 'number' ? oprMap[tk] : null;
+      const dpr = typeof dprMap[tk] === 'number' ? dprMap[tk] : null;
+      const isDef = (opr !== null && dpr !== null)
+        ? (opr < 15 || (dpr > opr * 1.15 && opr < 25))
+        : (tIdx % 4 === 3);
+      const basePts = opr !== null ? Math.max(4, opr) : (isDef ? 10 : 28);
+      const matchCount = 4 + (tIdx % 3);
+
+      for (let m = 1; m <= matchCount; m++) {
+        const variance = (Math.random() - 0.5) * 0.45 * basePts;
+        const total = Math.max(0, Math.round(basePts + variance));
+        const autoBalls = Math.max(0, Math.round((total * 0.25) / 2));
+        const teleBalls = Math.max(0, Math.round(total * 0.7));
+        const hadProb = (opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12);
+        const climbIdx = isDef ? Math.min(2, Math.floor(Math.random() * 3)) : Math.min(3, Math.floor(Math.random() * 4));
+        matchEntries.push({
+          id: null,
+          match: 'Q' + (m * 3 + (tIdx % 3)),
+          team: String(t.num),
+          pos: positions[(tIdx + m) % positions.length],
+          scout: 'SimBot',
+          time: 'Sim',
+          details: normalizeDetails({
+            'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
+            'Balls in auton': autoBalls,
+            'Balls in teleop': teleBalls,
+            'Climb': climbs[climbIdx],
+            'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
+            'Speed': Math.min(5, Math.max(1, Math.round(2 + Math.random() * 3))),
+            'Had problems?': hadProb ? 'Yes' : 'No'
+          })
+        });
+      }
+
+      pitEntries.push({
+        id: null,
+        team: String(t.num),
+        scout: 'SimBot',
+        time: 'Sim',
+        details: normalizeDetails({
+          'Drivetrain': drives[tIdx % drives.length],
+          'Intake Type': intakes[tIdx % intakes.length],
+          'Climb Capability': climbs[isDef ? 1 : 3]
+        })
+      });
+    });
+
+    rebuildTeamAutoHistory();
+    refreshDependentViews();
+    if (msgEl) { msgEl.style.color = 'var(--yellow)'; msgEl.textContent = `🧪 Simulation Mode active: generated ${matchEntries.length} match & ${pitEntries.length} pit test entries (local only).`; }
+  }
+
+  async function exitSimMode() {
+    simMode = false;
+    const banner = document.getElementById('sim-mode-banner');
+    if (banner) banner.style.display = 'none';
+    const msgEl = document.getElementById('addEventMsg');
+    if (msgEl) { msgEl.style.color = ''; msgEl.textContent = ''; }
+    matchEntries.length = 0;
+    pitEntries.length = 0;
+    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+    await loadD1ScoutingData();
   }

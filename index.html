@@ -65,6 +65,14 @@
     </div>
   </div>
 
+  <!-- Simulation Mode Banner -->
+  <div id="sim-mode-banner" class="card" style="display:none; border-color:var(--yellow); background:rgba(245,158,11,0.14); margin-bottom:1rem; padding:0.75rem 1rem;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+      <span style="color:var(--yellow); font-size:0.92rem; font-weight:600;">🧪 Simulation Mode Active — Local test data only; D1 writes are disabled.</span>
+      <button class="btn btn-sm" style="background:var(--yellow); color:#000;" onclick="exitSimMode()">Exit Sim &amp; Reload Real Data</button>
+    </div>
+  </div>
+
   <!-- ==================== CLOUDFLARE ACCESS LOGIN GATE ==================== -->
   <section id="view-login" class="view active">
     <div class="card" style="max-width:440px; margin:3rem auto; text-align:center; padding:2rem;">
@@ -361,6 +369,7 @@
         <input id="newEventKeyInput" type="text" placeholder="Exact TBA key (e.g. 2026nytr)" style="width:220px; margin:0; padding:0.4rem 0.6rem;">
         <button class="btn btn-sm" onclick="addTBAEvent()">+ Add Event</button>
         <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteSelectedEvent()">🗑️ Delete Event</button>
+        <button class="btn btn-secondary btn-sm" onclick="enterSimMode()" title="Generate local-only synthetic match &amp; pit data for testing derived stats">🧪 Sim Test Data</button>
       </div>
       <div id="addEventMsg" style="font-size:0.85rem; color:#f87171; margin-top:0.5rem;"></div>
       <div id="event-teams-readonly" style="margin-top:1rem;">
