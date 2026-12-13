@@ -1598,7 +1598,7 @@ async function saveScoutingForm() {
             const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
             const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">✏️</button>` : '';
             return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td><strong>${escHtml(m.match)}</strong></td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button></td></tr>` +
-              `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${renderDetailChips(m.details)}</td></tr>`;
+              `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
           }).join('') + '</tbody></table></div>';
       })()}
     </div>`;
