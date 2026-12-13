@@ -3575,10 +3575,10 @@ setInterval(() => {
 
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
     const dprMap = tbaStatsCache[ev]?.oprs?.dprs || {};
+    const coprAutoMap = tbaStatsCache[ev]?.coprs?.['Hub Auto Fuel Count'] || {};
     const autoClimbs = ['None', 'Level 1'];
     const endgameClimbs = ['None', 'Level 1', 'Level 2', 'Level 3'];
     const shooters = ['Single turret', 'Double turret', 'Drum', 'No shooter'];
-    const speeds = ['Very fast', 'Fast', 'Average', 'Slow', 'Very Slow'];
     const problemOpts = ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Stuttered (kept moving and stopping)'];
     const drives = ['Swerve', 'Tank', 'Mecanum'];
     const positions = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
@@ -3587,6 +3587,7 @@ setInterval(() => {
       const tk = 'frc' + t.num;
       const opr = typeof oprMap[tk] === 'number' ? oprMap[tk] : null;
       const dpr = typeof dprMap[tk] === 'number' ? dprMap[tk] : null;
+      const coprAuto = typeof coprAutoMap[tk] === 'number' ? coprAutoMap[tk] : null;
       const isDef = (opr !== null && dpr !== null)
         ? (opr < 15 || (dpr > opr * 1.15 && opr < 25))
         : (tIdx % 4 === 3);
@@ -3596,8 +3597,12 @@ setInterval(() => {
       for (let m = 1; m <= matchCount; m++) {
         const variance = (Math.random() - 0.5) * 0.45 * basePts;
         const total = Math.max(0, Math.round(basePts + variance));
-        const hasAuton = isDef ? (Math.random() < 0.6) : (Math.random() < 0.9);
-        const autoBalls = hasAuton ? Math.max(0, Math.round((total * 0.25) / 2)) : '';
+        const hasAuton = (coprAuto !== null && coprAuto >= 3) ? true : (isDef ? (Math.random() < 0.6) : (Math.random() < 0.9));
+        const autoBalls = hasAuton
+          ? (coprAuto !== null && coprAuto >= 3
+            ? Math.max(1, Math.round(coprAuto + (Math.random() - 0.5) * 0.35 * coprAuto))
+            : Math.max(0, Math.round((total * 0.25) / 2)))
+          : '';
         const teleBalls = Math.max(0, Math.round(total * 0.7));
         const hadProb = (opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12);
         const climbIdx = isDef ? Math.min(2, Math.floor(Math.random() * 3)) : Math.min(3, Math.floor(Math.random() * 4));
