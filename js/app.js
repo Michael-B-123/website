@@ -722,14 +722,15 @@ async function confirmDeleteAll() {
   document.getElementById('delete-all-modal').style.display = 'none';
   resetLocalScoutingState();
 }
-function editScoutingEntry(kind, idx) {
+function editScoutingEntry(kind, idx, detailRowId) {
   const list = kind === 'pit' ? pitEntries : matchEntries;
   const entry = list[idx];
-  const row = document.getElementById((kind === 'pit' ? 'p-det-' : 'm-det-') + idx);
+  const rowId = detailRowId || ((kind === 'pit' ? 'p-det-' : 'm-det-') + idx);
+  const row = document.getElementById(rowId);
   if (!entry || !row) return;
   row.style.display = 'table-row';
   const d = normalizeDetails(entry.details);
-  const colSpan = kind === 'pit' ? 4 : 6;
+  const colSpan = rowId.startsWith('ins-') ? 9 : (kind === 'pit' ? 4 : 6);
   const containerId = `edit-form-${kind}-${idx}`;
   const targetMetrics = scoutingMetrics.map((m, i) => ({ m, i })).filter(x => x.m.target === kind);
   const metricNames = new Set(targetMetrics.map(x => x.m.name));
@@ -744,7 +745,7 @@ function editScoutingEntry(kind, idx) {
     </div>
     <div style="display:flex; gap:0.4rem;">
       <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx})">💾 Save Changes</button>
-      <button class="btn btn-secondary btn-sm" onclick="renderScoutingData()">Cancel</button>
+      <button class="btn btn-secondary btn-sm" onclick="${rowId.startsWith('ins-') ? 'renderInsights()' : 'renderScoutingData()'}">Cancel</button>
     </div>
   </td>`;
 
@@ -1045,6 +1046,7 @@ renderScoutingData();
 
   // --- 3. Scouting Form Builder (Match + Pit) ---
   const scoutingMetrics = [
+    { target: 'match', name: 'Drivetrain Type', type: 'single', opts: ['Swerve', 'Tank', 'Mecanum'], required: true },
     { target: 'match', name: 'Shooter type', type: 'single', opts: ['Single turret', 'Double turret', 'Drum', 'No shooter', 'Other'], required: true },
     { target: 'match', name: 'Has an auton?', type: 'single', opts: ['Yes', 'No'], required: true },
     { target: 'match', name: 'Autonomous Path Drawing', type: 'field', showIf: 'Yes', required: true },
@@ -1232,7 +1234,7 @@ renderScoutingData();
     return '';
   }
 
-  const PROTECTED_MATCH_METRICS = new Set(['Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?']);
+  const PROTECTED_MATCH_METRICS = new Set(['Drivetrain Type', 'Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?']);
   function isProtectedMetric(m) {
     return Boolean(m && m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name));
   }
@@ -1571,14 +1573,19 @@ async function saveScoutingForm() {
       ${(() => {
         const tm = matchEntries.filter(e => String(e.team) === String(team));
         if (!tm.length) return '<p class="muted" style="font-size:0.88rem;">No match scouting entries yet for Team ' + escHtml(team || '—') + '.</p>';
-        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th></tr></thead><tbody>' +
+        const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+        const canEdit = role === 'admin' || role === 'scouting_lead';
+        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th><th></th></tr></thead><tbody>' +
           tm.map(m => {
+            const globalIdx = matchEntries.indexOf(m);
             const d = normalizeDetails(m.details);
             const autoL = d['Auto Climb'] && d['Auto Climb'] !== 'None' ? 'A:' + String(d['Auto Climb']).replace('Level ', 'L') : '';
             const teleL = d['Endgame Climb'] && d['Endgame Climb'] !== 'None' ? 'T:' + String(d['Endgame Climb']).replace('Level ', 'L') : '';
             const climb = [autoL, teleL].filter(Boolean).join(', ') || 'None';
             const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
-            return `<tr><td><strong>${escHtml(m.match)}</strong></td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td></tr>`;
+            const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">✏️</button>` : '';
+            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td><strong>${escHtml(m.match)}</strong></td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button></td></tr>` +
+              `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${renderDetailChips(m.details)}</td></tr>`;
           }).join('') + '</tbody></table></div>';
       })()}
     </div>`;
@@ -3647,6 +3654,7 @@ setInterval(() => {
         const hadProb = (opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12);
         const endgameClimb = (maxClimb !== 'None' && Math.random() < 0.75) ? maxClimb : 'None';
         const matchObj = {
+          'Drivetrain Type': drives[tIdx % drives.length],
           'Shooter type': isDef ? shooters[3] : shooters[tIdx % 3],
           'Has an auton?': hasAuton ? 'Yes' : 'No',
           'Auto Climb': (maxClimb !== 'None' && hasAuton && Math.random() < 0.25) ? autoClimbs[1] : autoClimbs[0],
