@@ -1609,9 +1609,9 @@ async function saveScoutingForm() {
             const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
             const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">✏️</button>` : '';
             const tbaM = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev].find(tmObj => formatTbaMatchLabel(tmObj).toUpperCase() === String(m.match || '').toUpperCase()) : null;
-            const matchHref = tbaM?.key ? `https://www.thebluealliance.com/match/${encodeURIComponent(tbaM.key)}` : (ev ? `https://www.thebluealliance.com/event/${encodeURIComponent(ev)}#results` : '');
+            const matchHref = getMatchVideoUrl(tbaM, ev);
             const matchCell = matchHref
-              ? `<a href="${matchHref}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="Open on The Blue Alliance">${escHtml(m.match)} 🎥</a>`
+              ? `<a href="${matchHref}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${tbaM ? 'Open match video / TBA page' : 'Open event results on TBA'}">${escHtml(m.match)} 🎥</a>`
               : `<strong>${escHtml(m.match)}</strong>`;
             return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button></td></tr>` +
               `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
@@ -2752,8 +2752,9 @@ setInterval(() => {
           ? ` <span class="badge badge-warn" title="Missing scouted robots (${scoutedCount}/6)">⚠️ ${scoutedCount}/6</span>`
           : ` <span class="badge badge-ok" title="All 6 robots scouted">✓ 6/6</span>`)
         : '';
-      const matchLink = m.key
-        ? `<a href="https://www.thebluealliance.com/match/${encodeURIComponent(m.key)}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700; text-decoration:none;" title="Open match on The Blue Alliance">${escHtml(lbl)} 🎥</a>`
+      const matchHref = getMatchVideoUrl(m, ev);
+      const matchLink = matchHref
+        ? `<a href="${matchHref}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700; text-decoration:none;" title="Open match video / TBA page">${escHtml(lbl)} 🎥</a>`
         : `<strong>${escHtml(lbl)}</strong>`;
       return `<tr>
         <td>${matchLink}${scoutAlert}</td>
@@ -3734,6 +3735,14 @@ setInterval(() => {
 
 // --- Cached TBA OPR / DPR / CCWM / COPRs for Team Insights (5-minute cache) ---
 
+  function getMatchVideoUrl(m, ev) {
+    const vids = Array.isArray(m?.videos) ? m.videos : [];
+    const yt = vids.find(v => v && v.type === 'youtube' && v.key);
+    if (yt) return `https://www.youtube.com/watch?v=${encodeURIComponent(yt.key)}`;
+    if (m?.key) return `https://www.thebluealliance.com/match/${encodeURIComponent(m.key)}`;
+    return ev ? `https://www.thebluealliance.com/event/${encodeURIComponent(ev)}#results` : '';
+  }
+
   async function loadTBAInsightsForTeam(forceRefresh) {
     const box = document.getElementById('insights-tba-box');
     const team = (document.getElementById('insightsTeamSelect')?.value || '').trim();
@@ -3750,12 +3759,19 @@ setInterval(() => {
     if (!isFresh || forceRefresh) {
       if (box) box.textContent = 'Loading TBA stats...';
       try {
-        const [oprsRes, coprsRes, rankRes, sbRes] = await Promise.all([
+        const [oprsRes, coprsRes, rankRes, sbRes, matchesRes] = await Promise.all([
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs', { credentials: 'same-origin' }),
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs', { credentials: 'same-origin' }),
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=rankings', { credentials: 'same-origin' }).catch(() => null),
-          fetch('/api/statbotics?event=' + encodeURIComponent(ev), { credentials: 'same-origin' }).catch(() => null)
+          fetch('/api/statbotics?event=' + encodeURIComponent(ev), { credentials: 'same-origin' }).catch(() => null),
+          (!tbaMatchesCache[ev] || forceRefresh)
+            ? fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches', { credentials: 'same-origin' }).catch(() => null)
+            : Promise.resolve(null)
         ]);
+        if (matchesRes && matchesRes.ok) {
+          const mList = await matchesRes.json();
+          if (Array.isArray(mList)) tbaMatchesCache[ev] = mList;
+        }
         const oprs = oprsRes.ok ? await oprsRes.json() : null;
         const coprs = coprsRes.ok ? await coprsRes.json() : null;
         const rankRaw = (rankRes && rankRes.ok) ? await rankRes.json() : null;
