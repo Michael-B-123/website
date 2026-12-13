@@ -1052,6 +1052,7 @@ renderScoutingData();
   }
 
   // --- 3. Scouting Form Builder (Match + Pit) ---
+  const CODE_FORM_UPDATED_AT = '2026-12-13T17:02:00Z';
   const scoutingMetrics = [
     { target: 'match', name: 'Drivetrain Type', type: 'single', opts: ['Swerve', 'Tank', 'Mecanum'], required: true },
     { target: 'match', name: 'Shooter type', type: 'single', opts: ['Single turret', 'Double turret', 'Drum', 'No shooter', 'Other'], required: true },
@@ -1488,7 +1489,7 @@ async function saveScoutingForm() {
     await apiFetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scouting_metrics: scoutingMetrics })
+      body: JSON.stringify({ scouting_metrics: scoutingMetrics, scouting_metrics_updated_at: new Date().toISOString() })
     });
     formDirty = false;
     formUndoStack.length = 0;
@@ -3153,10 +3154,14 @@ setInterval(() => {
       if (settings && settings.theme_color && typeof updateTheme === 'function') updateTheme(settings.theme_color, true);
       if (settings && settings.theme_mode && typeof toggleThemeMode === 'function') toggleThemeMode(settings.theme_mode, true);
       if (settings && Array.isArray(settings.scouting_metrics) && settings.scouting_metrics.length) {
-        scoutingMetrics.length = 0;
-        scoutingMetrics.push(...settings.scouting_metrics);
-        formUndoStack.length = 0;
-        if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+        const d1Time = Date.parse(settings.scouting_metrics_updated_at || '') || 0;
+        const codeTime = Date.parse(CODE_FORM_UPDATED_AT) || 0;
+        if (d1Time > codeTime) {
+          scoutingMetrics.length = 0;
+          scoutingMetrics.push(...settings.scouting_metrics);
+          formUndoStack.length = 0;
+          if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+        }
       }
       if (settings && Array.isArray(settings.leaderboard_cols) && typeof applyLeaderboardColOrder === 'function') {
         applyLeaderboardColOrder(settings.leaderboard_cols);

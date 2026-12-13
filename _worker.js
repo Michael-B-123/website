@@ -443,6 +443,7 @@ export default {
             theme_color: map.theme_color || '',
             theme_mode: map.theme_mode || '',
             scouting_metrics: scoutingMetrics,
+            scouting_metrics_updated_at: map.scouting_metrics_updated_at || '',
             leaderboard_cols: leaderboardCols
           }, { headers: { 'Cache-Control': 'no-store' } });
         }
@@ -472,6 +473,7 @@ export default {
           }
           if (Array.isArray(body.scouting_metrics)) {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics', JSON.stringify(body.scouting_metrics)));
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics_updated_at', String(body.scouting_metrics_updated_at || new Date().toISOString())));
           }
           if (Array.isArray(body.leaderboard_cols)) {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('leaderboard_cols', JSON.stringify(body.leaderboard_cols.map(String))));
