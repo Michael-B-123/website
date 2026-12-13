@@ -2383,6 +2383,12 @@ async function saveScoutingForm() {
   }
 
   async function deleteCurrentSchedule() {
+    const msg = document.getElementById('sched-save-msg');
+    if (!publishedAssignments.length) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ No published schedule to delete.'; }
+      else if (typeof showGlobalError === 'function') showGlobalError('No published schedule to delete.');
+      return;
+    }
     if (!confirm('Delete the current published scouting schedule from D1?')) return;
     try {
       await apiFetch('/api/schedule', {
