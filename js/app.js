@@ -1067,8 +1067,9 @@ renderScoutingData();
     { target: 'match', name: 'Had problems?', type: 'single', opts: ['Yes', 'No'], required: true },
     { target: 'match', name: 'Problems', subtitle: "broke = couldn't drive", type: 'multi', opts: ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Major part fell off', 'Something fell off', 'Stuttered (kept moving and stopping)', 'Other'], showIf: 'Yes', required: true },
     { target: 'pit', name: 'Drivetrain Type', type: 'single', opts: ['Swerve', 'Tank', 'Mecanum'], required: true },
-    { target: 'pit', name: 'Max Climb Level', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], required: true },
-    { target: 'pit', name: 'Scoring Capabilities', type: 'single', opts: ['Shooting', 'None'], required: true },
+    { target: 'pit', name: 'Scoring Capabilities', type: 'multi', opts: ['Shooting', 'Climb', 'None'], required: true },
+    { target: 'pit', name: 'Max Climb Level', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], showIf: 'Climb', required: true },
+    { target: 'pit', name: 'Est. Balls Per Second (BPS)', type: 'pos_dec', showIf: 'Shooting', required: true },
     { target: 'match', name: 'General Comments', type: 'text', required: false },
     { target: 'pit', name: 'General Comments', type: 'text', required: false }
   ];
@@ -3692,16 +3693,19 @@ setInterval(() => {
         });
       }
 
+      const pitCaps = isDef ? (maxClimb !== 'None' ? ['Climb'] : ['None']) : (maxClimb !== 'None' ? ['Shooting', 'Climb'] : ['Shooting']);
+      const pitObj = {
+        'Drivetrain Type': drives[tIdx % drives.length],
+        'Scoring Capabilities': pitCaps
+      };
+      if (maxClimb !== 'None') pitObj['Max Climb Level'] = maxClimb;
+      if (pitCaps.includes('Shooting')) pitObj['Est. Balls Per Second (BPS)'] = Number((1.5 + Math.random() * 2.5).toFixed(1));
       pitEntries.push({
         id: null,
         team: String(t.num),
         scout: 'SimBot',
         time: 'Sim',
-        details: normalizeDetails({
-          'Drivetrain Type': drives[tIdx % drives.length],
-          'Max Climb Level': maxClimb,
-          'Scoring Capabilities': isDef ? 'None' : 'Shooting'
-        })
+        details: normalizeDetails(pitObj)
       });
     });
 
