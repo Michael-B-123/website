@@ -153,14 +153,25 @@
 
   <!-- ==================== LIVE PIT DISPLAY ==================== -->
   <section id="view-pitdisplay" class="view">
-    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:1rem;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem; margin-bottom:0.75rem;">
       <div>
         <h2>📺 Live Pit Display (Nexus Queue)</h2>
         <p class="muted">Auto-refreshing pit kiosk for FRC 806 • <span id="pd-sync">Nexus Sync: —</span></p>
       </div>
-      <button class="btn btn-secondary" onclick="document.getElementById('view-pitdisplay').requestFullscreen?.()">⛶ Fullscreen Kiosk</button>
+      <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
+        <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.85rem; cursor:pointer; margin:0;">
+          <input type="checkbox" id="pd-autorotate" onchange="togglePitDisplayAutoRotate(this.checked)" style="width:auto; margin:0;" /> Auto-Rotate (10s)
+        </label>
+        <button class="btn btn-secondary" onclick="document.getElementById('view-pitdisplay').requestFullscreen?.()">⛶ Fullscreen Kiosk</button>
+      </div>
     </div>
-    <div class="grid-3">
+    <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:1rem;">
+      <button class="btn btn-sm" id="pd-tab-all" onclick="setPitDisplaySubtab('all')">All Panels</button>
+      <button class="btn btn-secondary btn-sm" id="pd-tab-next" onclick="setPitDisplaySubtab('next')">Next Match</button>
+      <button class="btn btn-secondary btn-sm" id="pd-tab-brief" onclick="setPitDisplaySubtab('brief')">Alliance Brief</button>
+      <button class="btn btn-secondary btn-sm" id="pd-tab-rankings" onclick="setPitDisplaySubtab('rankings')">Live Rankings</button>
+    </div>
+    <div id="pd-next-panel" class="grid-3">
       <div class="card">
         <span class="muted">NEXT MATCH</span>
         <h2 id="pd-match" style="font-size:2rem; margin-top:0.25rem;">—</h2>
@@ -176,9 +187,13 @@
         <h2 id="pd-opponents" style="font-size:1.5rem; margin-top:0.25rem;">—</h2>
       </div>
     </div>
-    <div class="card" style="margin-top:1.25rem;">
+    <div id="pd-brief-card" class="card" style="margin-top:1.25rem;">
       <h3>⚔️ Pre-Match Alliance Report (Next Match for 806)</h3>
       <div id="pd-alliance-brief" class="muted" style="font-size:0.88rem;">Waiting for next Team 806 match from Nexus...</div>
+    </div>
+    <div id="pd-rankings-card" class="card" style="margin-top:1.25rem;">
+      <h3>🏆 Live Event Rankings</h3>
+      <div id="pd-rankings-body" class="muted" style="font-size:0.88rem;">Select an active event to load TBA rankings.</div>
     </div>
   </section>
 
@@ -239,6 +254,7 @@
         <button class="btn btn-sm" style="background:#3b82f6; color:#fff;" onclick="setWbColor('#3b82f6')">Blue Pen</button>
         <button class="btn btn-sm" style="background:#eab308; color:#000;" onclick="setWbColor('#eab308')">Yellow</button>
         <button class="btn btn-sm" style="background:#ffffff; color:#000;" onclick="setWbColor('#ffffff')">White</button>
+        <button class="btn btn-secondary btn-sm" onclick="loadNextMatchToWhiteboard()">📥 Load Next 806 Match</button>
         <button class="btn btn-secondary btn-sm" onclick="undoWbStroke()">↩️ Undo</button>
         <button class="btn btn-secondary btn-sm" onclick="clearWhiteboard()">Clear</button>
       </div>
@@ -259,6 +275,8 @@
         <button class="btn btn-sm" id="tab-data-match" onclick="switchDataTab('match')">📱 Match Entries</button>
         <button class="btn btn-secondary btn-sm" id="tab-data-pit" onclick="switchDataTab('pit')">📋 Pit Entries</button>
         <button class="btn btn-secondary btn-sm" onclick="exportScoutingCSV()">⬇️ Export CSV</button>
+        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('import-scouting-file').click()">⬆️ Import CSV/JSON</button>
+        <input type="file" id="import-scouting-file" accept=".csv,.json" style="display:none;" onchange="importScoutingFile(this)" />
         <button class="btn btn-secondary btn-sm auth-only admin-only" style="display:none; border-color:var(--red); color:var(--red);" onclick="openDeleteAllModal()">🗑️ Delete All</button>
       </div>
     </div>
@@ -331,6 +349,14 @@
           <button class="btn btn-secondary btn-sm" onclick="loadPicklist()">↻ Refresh</button>
         </div>
       </div>
+      <div id="picklist-weights" style="display:flex; gap:0.75rem; flex-wrap:wrap; align-items:center; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.55rem 0.75rem; margin-bottom:0.75rem; font-size:0.82rem;">
+        <strong style="margin-right:0.25rem;">⚖️ Custom Offense Weights:</strong>
+        <label style="display:flex; align-items:center; gap:0.35rem; margin:0;">Scoring <input type="range" id="pw-opr" min="0" max="2" step="0.1" value="1" oninput="renderPicklist()" style="width:75px; margin:0;" /><span id="pw-opr-val">1.0</span></label>
+        <label style="display:flex; align-items:center; gap:0.35rem; margin:0;">Auto <input type="range" id="pw-auto" min="0" max="2" step="0.1" value="0" oninput="renderPicklist()" style="width:75px; margin:0;" /><span id="pw-auto-val">0.0</span></label>
+        <label style="display:flex; align-items:center; gap:0.35rem; margin:0;">Climb <input type="range" id="pw-climb" min="0" max="2" step="0.1" value="0" oninput="renderPicklist()" style="width:75px; margin:0;" /><span id="pw-climb-val">0.0</span></label>
+        <label style="display:flex; align-items:center; gap:0.35rem; margin:0;">Reliability <input type="range" id="pw-rel" min="0" max="2" step="0.1" value="0" oninput="renderPicklist()" style="width:75px; margin:0;" /><span id="pw-rel-val">0.0</span></label>
+        <button class="btn btn-secondary btn-sm" onclick="resetPicklistWeights()">Reset</button>
+      </div>
       <div id="picklist-status" class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;"></div>
       <div class="grid-3">
         <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
@@ -371,6 +397,8 @@
         <button class="btn btn-sm" onclick="addTBAEvent()">+ Add Event</button>
         <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteSelectedEvent()">🗑️ Delete Event</button>
         <button class="btn btn-secondary btn-sm" onclick="enterSimMode()" title="Generate local-only synthetic match &amp; pit data for testing derived stats">🧪 Sim Test Data</button>
+        <button class="btn btn-secondary btn-sm" onclick="archiveCurrentEvent()" title="Download JSON + CSV snapshot for the active event">📦 Archive Event</button>
+        <button class="btn btn-secondary btn-sm" id="toggle-lock-event-btn" onclick="toggleLockCurrentEvent()" title="Lock or unlock D1 writes for this event">🔓 Lock Event</button>
       </div>
       <div id="addEventMsg" style="font-size:0.85rem; color:#f87171; margin-top:0.5rem;"></div>
       <div id="event-teams-readonly" style="margin-top:1rem;">

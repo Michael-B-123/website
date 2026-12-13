@@ -238,6 +238,15 @@
         if (canShoot && shooterTypes.size === 1 && shooterTypes.has('No shooter')) {
           flags.push('Pit lists Shooting capability, but match scouting lists "No shooter"');
         }
+        const bps = Number(pitD['Est. Balls Per Second (BPS)']);
+        if (Number.isFinite(bps) && bps > 0) {
+          const avgTeleBalls = matches.reduce((s, m) => s + (Number(normalizeDetails(m.details)['Balls in teleop']) || 0), 0) / matches.length;
+          if (bps >= 3 && avgTeleBalls < 8) {
+            flags.push(`Pit lists ${bps} BPS, but avg teleop balls is ${avgTeleBalls.toFixed(1)} across ${matches.length} matches`);
+          } else if (bps <= 1 && avgTeleBalls > 25) {
+            flags.push(`Pit lists ${bps} BPS, but avg teleop balls is ${avgTeleBalls.toFixed(1)} across ${matches.length} matches`);
+          }
+        }
       }
     }
     return flags;
@@ -1208,10 +1217,12 @@ renderScoutingData();
       const step = m.type === 'pos_int' ? '1' : 'any';
       const ph = m.type === 'pos_int' ? 'Enter whole number (0, 1, 2...)' : 'Enter positive number...';
       const quickBtns = m.type === 'pos_int'
-        ? `<div style="display:flex; gap:0.25rem; flex-shrink:0;">
+        ? `<div style="display:flex; gap:0.25rem; flex-shrink:0; flex-wrap:wrap;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=Math.max(0,(parseInt(i.value,10)||0)-5); updateConditionalFields('${cid}')">-5</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=Math.max(0,(parseInt(i.value,10)||0)-1); updateConditionalFields('${cid}')">-1</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=(parseInt(i.value,10)||0)+1; updateConditionalFields('${cid}')">+1</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=(parseInt(i.value,10)||0)+5; updateConditionalFields('${cid}')">+5</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=(parseInt(i.value,10)||0)+10; updateConditionalFields('${cid}')">+10</button>
           </div>`
         : '';
       return `<div class="scout-field" data-type="${m.type}" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
@@ -1597,7 +1608,12 @@ async function saveScoutingForm() {
             const climb = [autoL, teleL].filter(Boolean).join(', ') || 'None';
             const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
             const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">✏️</button>` : '';
-            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td><strong>${escHtml(m.match)}</strong></td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button></td></tr>` +
+            const tbaM = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev].find(tmObj => formatTbaMatchLabel(tmObj).toUpperCase() === String(m.match || '').toUpperCase()) : null;
+            const matchHref = tbaM?.key ? `https://www.thebluealliance.com/match/${encodeURIComponent(tbaM.key)}` : (ev ? `https://www.thebluealliance.com/event/${encodeURIComponent(ev)}#results` : '');
+            const matchCell = matchHref
+              ? `<a href="${matchHref}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="Open on The Blue Alliance">${escHtml(m.match)} 🎥</a>`
+              : `<strong>${escHtml(m.match)}</strong>`;
+            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button></td></tr>` +
               `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
           }).join('') + '</tbody></table></div>';
       })()}
@@ -2048,6 +2064,14 @@ async function saveScoutingForm() {
       .sort((a, b) => b.derivedVal - a.derivedVal || (Number(a.num) - Number(b.num)));
     const top32Set = rankedForTop32.length > 32 ? new Set(rankedForTop32.slice(0, 32).map(x => x.num)) : null;
 
+    const wOpr = parseFloat(document.getElementById('pw-opr')?.value ?? '1');
+    const wAuto = parseFloat(document.getElementById('pw-auto')?.value ?? '0');
+    const wClimb = parseFloat(document.getElementById('pw-climb')?.value ?? '0');
+    const wRel = parseFloat(document.getElementById('pw-rel')?.value ?? '0');
+    const setWVal = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v.toFixed(1); };
+    setWVal('pw-opr-val', wOpr); setWVal('pw-auto-val', wAuto); setWVal('pw-climb-val', wClimb); setWVal('pw-rel-val', wRel);
+    const customWeightsActive = (wOpr !== 1 || wAuto !== 0 || wClimb !== 0 || wRel !== 0);
+
     const off = [], def = [], dnp = [];
     teams.forEach(t => {
       const tm = matchEntries.filter(e => String(e.team) === String(t.num));
@@ -2059,13 +2083,18 @@ async function saveScoutingForm() {
         if (d['Had problems?'] === 'Yes') probCount++;
       });
       const sc = getTeamScoutStats(t.num);
+      const split = getTeamDerivedSplit(t.num, ev);
       const mc = getTeamMaxClimb(t.num);
+      const rel = getTeamReliability(t.num);
       const oprVal = typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null;
       const dprVal = typeof dprMap['frc' + t.num] === 'number' ? dprMap['frc' + t.num] : null;
       const ccwmVal = typeof ccwmMap['frc' + t.num] === 'number' ? ccwmMap['frc' + t.num] : null;
       const derivedVal = getTeamDerivedOpr(t.num, oprVal);
-      const sortScore = derivedVal !== null ? derivedVal : -1;
-      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, derivedVal, oprVal, dprVal, ccwmVal, probCount, sortScore };
+      const climbPts = mc.rank > 0 ? mc.rank * 10 : 0;
+      const relBonus = rel !== null ? (rel / 100) * 20 : 0;
+      const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (climbPts * wClimb) + (relBonus * wRel);
+      const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -1);
+      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, derivedVal, oprVal, dprVal, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
 
       const isDefense = defCount > offCount;
       if (probCount > 2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
@@ -2109,7 +2138,7 @@ async function saveScoutingForm() {
           </div>
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
-          Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
+          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
           OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
         ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">📝 ${escHtml(note)}</div>` : ''}
@@ -2119,6 +2148,11 @@ async function saveScoutingForm() {
     offEl.innerHTML = renderList(off, 'No offense teams.');
     defEl.innerHTML = renderList(def, 'No defense teams.');
     dnpEl.innerHTML = renderList(dnp, 'No DNP teams.');
+  }
+  function resetPicklistWeights() {
+    const defaults = { 'pw-opr': '1', 'pw-auto': '0', 'pw-climb': '0', 'pw-rel': '0' };
+    Object.entries(defaults).forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.value = v; });
+    renderPicklist();
   }
   function exportPicklistCSV() {
     const last = renderPicklist._last;
@@ -2452,6 +2486,35 @@ function runMatchSim() {
     `<strong>${r.sum >= b.sum ? 'RED' : 'BLUE'}</strong>`;
 }
 
+let pitDisplaySubtab = 'all';
+let pitDisplayRotateTimer = null;
+function setPitDisplaySubtab(tab) {
+  pitDisplaySubtab = ['all', 'next', 'brief', 'rankings'].includes(tab) ? tab : 'all';
+  ['all', 'next', 'brief', 'rankings'].forEach(t => {
+    const btn = document.getElementById('pd-tab-' + t);
+    if (btn) btn.className = 'btn btn-sm' + (t === pitDisplaySubtab ? '' : ' btn-secondary');
+  });
+  const nextEl = document.getElementById('pd-next-panel');
+  const briefEl = document.getElementById('pd-brief-card');
+  const rankEl = document.getElementById('pd-rankings-card');
+  if (nextEl) nextEl.style.display = (pitDisplaySubtab === 'all' || pitDisplaySubtab === 'next') ? '' : 'none';
+  if (briefEl) briefEl.style.display = (pitDisplaySubtab === 'all' || pitDisplaySubtab === 'brief') ? '' : 'none';
+  if (rankEl) rankEl.style.display = (pitDisplaySubtab === 'all' || pitDisplaySubtab === 'rankings') ? '' : 'none';
+}
+function togglePitDisplayAutoRotate(enabled) {
+  if (pitDisplayRotateTimer) { clearInterval(pitDisplayRotateTimer); pitDisplayRotateTimer = null; }
+  if (!enabled) return;
+  const order = ['next', 'brief', 'rankings'];
+  let idx = Math.max(0, order.indexOf(pitDisplaySubtab));
+  setPitDisplaySubtab(order[idx]);
+  pitDisplayRotateTimer = setInterval(() => {
+    if (!document.hidden && isViewActive('pitdisplay')) {
+      idx = (idx + 1) % order.length;
+      setPitDisplaySubtab(order[idx]);
+    }
+  }, 10000);
+}
+
 async function refreshPitDisplay() {
   const mEl = document.getElementById('pd-match');
   const qEl = document.getElementById('pd-queue');
@@ -2459,6 +2522,7 @@ async function refreshPitDisplay() {
   const pEl = document.getElementById('pd-partners');
   const oEl = document.getElementById('pd-opponents');
   const sEl = document.getElementById('pd-sync');
+  const rankBody = document.getElementById('pd-rankings-body');
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
   if (!ev) {
     if (mEl) mEl.textContent = '—';
@@ -2467,7 +2531,23 @@ async function refreshPitDisplay() {
     if (pEl) pEl.textContent = 'Partners: —';
     if (oEl) oEl.textContent = '—';
     if (sEl) sEl.textContent = 'No active event selected';
+    if (rankBody) rankBody.textContent = 'Select an active event to load TBA rankings.';
     return;
+  }
+  if (rankBody) {
+    const rankMap = tbaStatsCache[ev]?.rankings || {};
+    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
+    const ranked = teams.map(t => ({
+      num: String(t.num),
+      name: t.name || '',
+      rp: typeof rankMap['frc' + t.num] === 'number' ? rankMap['frc' + t.num] : null,
+      opr: typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null
+    })).sort((a, b) => (b.rp ?? -1) - (a.rp ?? -1) || (b.opr ?? -999) - (a.opr ?? -999));
+    if (ranked.length) {
+      rankBody.innerHTML = `<div style="overflow-x:auto;"><table><thead><tr><th>#</th><th>Team</th><th>RP</th><th>TBA OPR</th></tr></thead><tbody>${ranked.slice(0, 16).map((r, i) => `<tr style="${r.num === '806' ? 'background:rgba(56,189,248,0.14); font-weight:700;' : ''}"><td>${i + 1}</td><td>${escHtml(r.num)} — ${escHtml(r.name)}</td><td>${r.rp !== null ? r.rp : '—'}</td><td>${r.opr !== null ? r.opr.toFixed(1) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+    } else {
+      rankBody.textContent = 'No ranking data loaded yet.';
+    }
   }
   try {
     const res = await fetch('/api/nexus?event=' + encodeURIComponent(ev), { credentials: 'same-origin', cache: 'no-store' });
@@ -2666,8 +2746,17 @@ setInterval(() => {
         const wl = has806 ? wlTag(isRed806 ? rVal : bVal, isRed806 ? bVal : rVal) : '';
         return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}${badge}`;
       };
+      const scoutedCount = matchEntries.filter(e => String(e.match || '').trim().toUpperCase() === lbl.toUpperCase()).length;
+      const scoutAlert = hasAct
+        ? (scoutedCount < 6
+          ? ` <span class="badge badge-warn" title="Missing scouted robots (${scoutedCount}/6)">⚠️ ${scoutedCount}/6</span>`
+          : ` <span class="badge badge-ok" title="All 6 robots scouted">✓ 6/6</span>`)
+        : '';
+      const matchLink = m.key
+        ? `<a href="https://www.thebluealliance.com/match/${encodeURIComponent(m.key)}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700; text-decoration:none;" title="Open match on The Blue Alliance">${escHtml(lbl)} 🎥</a>`
+        : `<strong>${escHtml(lbl)}</strong>`;
       return `<tr>
-        <td><strong>${escHtml(lbl)}</strong></td>
+        <td>${matchLink}${scoutAlert}</td>
         <td style="${isRed806 ? 'background:rgba(239,68,68,0.14); border-radius:4px;' : ''}">${fmtTeams(rKeys)}</td>
         <td style="${isBlue806 ? 'background:rgba(56,189,248,0.14); border-radius:4px;' : ''}">${fmtTeams(bKeys)}</td>
         <td>${fmtProj(rNoDef, bNoDef, false)}</td>
@@ -2821,6 +2910,7 @@ setInterval(() => {
     if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
     if (!skipSave && typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
     if (typeof refreshPitDisplay === 'function') refreshPitDisplay();
+    if (typeof updateLockEventBtn === 'function') updateLockEventBtn(ev);
     if (isViewActive('picklist') && typeof loadPicklist === 'function') loadPicklist();
   }
 
@@ -3014,6 +3104,7 @@ setInterval(() => {
   let wbStrokes = [];
   let wbDrawing = false;
   let wbCurrent = null;
+  let wbMatchOverlay = null;
 
   function setWbColor(c) { wbColor = c; }
   function renderWhiteboard() {
@@ -3021,6 +3112,28 @@ setInterval(() => {
     if (!c) return;
     drawRebuiltField(c);
     const ctx = c.getContext('2d');
+    if (wbMatchOverlay) {
+      ctx.save();
+      ctx.font = 'bold 16px system-ui, sans-serif';
+      ctx.textBaseline = 'top';
+      const { label, redTeams, blueTeams } = wbMatchOverlay;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.fillRect(10, 10, 210, 92);
+      ctx.fillRect(c.width - 220, 10, 210, 92);
+      ctx.fillStyle = '#f87171';
+      ctx.fillText(`RED (${label || 'Next'})`, 20, 18);
+      redTeams.slice(0, 3).forEach((t, i) => {
+        ctx.fillStyle = String(t) === '806' ? '#fde047' : '#ffffff';
+        ctx.fillText(`R${i + 1}: ${t}`, 20, 40 + i * 20);
+      });
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillText(`BLUE (${label || 'Next'})`, c.width - 210, 18);
+      blueTeams.slice(0, 3).forEach((t, i) => {
+        ctx.fillStyle = String(t) === '806' ? '#fde047' : '#ffffff';
+        ctx.fillText(`B${i + 1}: ${t}`, c.width - 210, 40 + i * 20);
+      });
+      ctx.restore();
+    }
     wbStrokes.forEach(s => {
       if (s.pts.length < 2) return;
       ctx.strokeStyle = s.color;
@@ -3034,7 +3147,41 @@ setInterval(() => {
     });
   }
   function undoWbStroke() { wbStrokes.pop(); renderWhiteboard(); }
-  function clearWhiteboard() { wbStrokes = []; renderWhiteboard(); }
+  function clearWhiteboard() { wbStrokes = []; wbMatchOverlay = null; renderWhiteboard(); }
+  async function loadNextMatchToWhiteboard() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!ev) { showGlobalError('Select an active event in Event Manager first.'); return; }
+    let overlay = null;
+    try {
+      const res = await fetch('/api/nexus?event=' + encodeURIComponent(ev), { credentials: 'same-origin', cache: 'no-store' });
+      if (res.ok) {
+        const nx = await res.json();
+        const m = (nx.matches || []).find(x => x.status !== 'On field' && ((x.redTeams || []).includes('806') || (x.blueTeams || []).includes('806')));
+        if (m) overlay = { label: m.label || 'Next', redTeams: m.redTeams || [], blueTeams: m.blueTeams || [] };
+      }
+    } catch (_) {}
+    if (!overlay && Array.isArray(tbaMatchesCache[ev])) {
+      const m = tbaMatchesCache[ev].find(x => {
+        const r = x.alliances?.red?.team_keys || [];
+        const b = x.alliances?.blue?.team_keys || [];
+        const unplayed = (x.alliances?.red?.score ?? -1) < 0;
+        return unplayed && (r.includes('frc806') || b.includes('frc806'));
+      });
+      if (m) {
+        overlay = {
+          label: formatTbaMatchLabel(m),
+          redTeams: (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, '')),
+          blueTeams: (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''))
+        };
+      }
+    }
+    if (!overlay) {
+      showGlobalError('No upcoming Team 806 match found in Nexus or TBA.');
+      return;
+    }
+    wbMatchOverlay = overlay;
+    renderWhiteboard();
+  }
   (function initWhiteboard() {
     const c = document.getElementById('wbCanvas');
     if (!c) return;
@@ -3237,6 +3384,10 @@ setInterval(() => {
       if (settings && Array.isArray(settings.leaderboard_cols) && typeof applyLeaderboardColOrder === 'function') {
         applyLeaderboardColOrder(settings.leaderboard_cols);
       }
+      if (settings && Array.isArray(settings.locked_events)) {
+        lockedEventsSet.clear();
+        settings.locked_events.forEach(k => { if (k) lockedEventsSet.add(String(k)); });
+      }
       if (settings && Array.isArray(settings.events)) {
         settings.events.forEach(evObj => {
           const k = typeof evObj === 'string' ? evObj : evObj.key;
@@ -3412,6 +3563,19 @@ setInterval(() => {
     } catch (_) {}
   }
 
+  function getRecentActiveScouts(mins = 20) {
+    const active = new Set();
+    const cutoff = Date.now() - mins * 60 * 1000;
+    [...matchEntries, ...pitEntries].forEach(e => {
+      const name = String(e.scout || '').trim().toLowerCase();
+      if (!name) return;
+      if (e.time === 'Just now') { active.add(name); return; }
+      const ts = Date.parse(e.time || '');
+      if (Number.isFinite(ts) && ts >= cutoff) active.add(name);
+    });
+    return active;
+  }
+
   async function loadPublishedSchedule() {
     const container = document.getElementById('published-schedule-container');
     if (!container) return;
@@ -3423,6 +3587,14 @@ setInterval(() => {
         time: r.time_slot,
         slots: [r.red1, r.red2, r.red3, r.blue1, r.blue2, r.blue3]
       }));
+      const activeScouts = getRecentActiveScouts(20);
+      const fmtSlot = name => {
+        const clean = String(name || '').trim();
+        if (!clean) return '<strong>—</strong>';
+        const isOnline = activeScouts.has(clean.toLowerCase());
+        const dot = isOnline ? ' <span style="color:var(--green);" title="Active (submitted within 20m)">●</span>' : '';
+        return `<strong>${escHtml(clean)}</strong>${dot}`;
+      };
       container.innerHTML = `<div style="overflow-x:auto;"><table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
         <thead><tr style="border-bottom:1px solid var(--border); text-align:left;">
           <th style="padding:0.45rem;">Time</th>
@@ -3435,12 +3607,12 @@ setInterval(() => {
         </tr></thead>
         <tbody>${rows.map(r => `<tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.45rem;">${escHtml(r.time_slot)}</td>
-          <td style="padding:0.45rem;"><strong>${escHtml(r.red1 || '—')}</strong></td>
-          <td style="padding:0.45rem;"><strong>${escHtml(r.red2 || '—')}</strong></td>
-          <td style="padding:0.45rem;"><strong>${escHtml(r.red3 || '—')}</strong></td>
-          <td style="padding:0.45rem;"><strong>${escHtml(r.blue1 || '—')}</strong></td>
-          <td style="padding:0.45rem;"><strong>${escHtml(r.blue2 || '—')}</strong></td>
-          <td style="padding:0.45rem;"><strong>${escHtml(r.blue3 || '—')}</strong></td>
+          <td style="padding:0.45rem;">${fmtSlot(r.red1)}</td>
+          <td style="padding:0.45rem;">${fmtSlot(r.red2)}</td>
+          <td style="padding:0.45rem;">${fmtSlot(r.red3)}</td>
+          <td style="padding:0.45rem;">${fmtSlot(r.blue1)}</td>
+          <td style="padding:0.45rem;">${fmtSlot(r.blue2)}</td>
+          <td style="padding:0.45rem;">${fmtSlot(r.blue3)}</td>
         </tr>`).join('')}</tbody>
       </table></div>`;
       if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
@@ -3801,3 +3973,172 @@ setInterval(() => {
     Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
     await loadD1ScoutingData();
   }
+
+// --- Event Lock & Archive Snapshot (#19) ---
+  const lockedEventsSet = new Set();
+  function updateLockEventBtn(ev) {
+    const btn = document.getElementById('toggle-lock-event-btn');
+    if (!btn) return;
+    const key = (ev !== undefined ? ev : (document.getElementById('eventChooser')?.value || '')).trim();
+    const isLocked = Boolean(key && lockedEventsSet.has(key));
+    btn.textContent = isLocked ? '🔒 Unlock Event' : '🔓 Lock Event';
+    btn.style.borderColor = isLocked ? 'var(--yellow)' : '';
+    btn.style.color = isLocked ? 'var(--yellow)' : '';
+  }
+  async function toggleLockCurrentEvent() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const msg = document.getElementById('addEventMsg');
+    if (!ev) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ Select an event first.'; } return; }
+    const nextLocked = !lockedEventsSet.has(ev);
+    if (nextLocked) lockedEventsSet.add(ev);
+    else lockedEventsSet.delete(ev);
+    try {
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ locked_events: [...lockedEventsSet] })
+      });
+      updateLockEventBtn(ev);
+      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = nextLocked ? `🔒 Event "${ev}" locked (read-only).` : `🔓 Event "${ev}" unlocked.`; }
+      if (typeof logAudit === 'function') logAudit(`${nextLocked ? 'Locked' : 'Unlocked'} event ${ev}`);
+    } catch (err) {
+      if (nextLocked) lockedEventsSet.delete(ev); else lockedEventsSet.add(ev);
+      updateLockEventBtn(ev);
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ ' + (err?.message || 'Failed to update lock'); }
+    }
+  }
+  async function archiveCurrentEvent() {
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const msg = document.getElementById('addEventMsg');
+    if (!ev) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ Select an event first to archive.'; } return; }
+    const stamp = new Date().toISOString().slice(0, 10);
+    const snapshot = { activeEvent: ev, archivedAt: new Date().toISOString(), teams, scoutingMetrics, leaderboardColOrder, matchEntries, pitEntries, publishedAssignments };
+    downloadBlob(JSON.stringify(snapshot, null, 2), `frc806_${ev}_archive_${stamp}.json`, 'application/json');
+    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    if (matchEntries.length) {
+      const mNorm = matchEntries.map(r => ({ row: r, details: normalizeDetails(r.details) }));
+      const mKeys = Array.from(new Set(mNorm.flatMap(x => Object.keys(x.details).filter(k => k !== '_autoStrokes'))));
+      const mLines = [['Match', 'Team', 'Position', 'Scout', 'Time', ...mKeys].map(escCsv).join(',')];
+      mNorm.forEach(({ row: r, details }) => {
+        mLines.push([r.match, r.team, r.pos, r.scout, r.time, ...mKeys.map(k => Array.isArray(details[k]) ? details[k].join('; ') : (details[k] ?? ''))].map(escCsv).join(','));
+      });
+      downloadBlob(mLines.join('\n'), `frc806_${ev}_matches_${stamp}.csv`, 'text/csv;charset=utf-8;');
+    }
+    if (pitEntries.length) {
+      const pNorm = pitEntries.map(r => ({ row: r, details: normalizeDetails(r.details) }));
+      const pKeys = Array.from(new Set(pNorm.flatMap(x => Object.keys(x.details).filter(k => k !== '_autoStrokes'))));
+      const pLines = [['Team', 'Scout', 'Time', ...pKeys].map(escCsv).join(',')];
+      pNorm.forEach(({ row: r, details }) => {
+        pLines.push([r.team, r.scout, r.time, ...pKeys.map(k => Array.isArray(details[k]) ? details[k].join('; ') : (details[k] ?? ''))].map(escCsv).join(','));
+      });
+      downloadBlob(pLines.join('\n'), `frc806_${ev}_pit_${stamp}.csv`, 'text/csv;charset=utf-8;');
+    }
+    if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `📦 Archived "${ev}" (JSON + CSVs downloaded).`; }
+    if (confirm(`Archive downloaded! Lock "${ev}" as read-only in D1 as well?`)) {
+      if (!lockedEventsSet.has(ev)) await toggleLockCurrentEvent();
+    }
+  }
+
+// --- Bulk CSV / JSON Scouting Import (#18) ---
+  async function importScoutingFile(inputEl) {
+    const file = inputEl?.files?.[0];
+    if (!file) return;
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!ev) { showGlobalError('Select an active event in Event Manager before importing.'); inputEl.value = ''; return; }
+    if (simMode) { showGlobalError('Exit Simulation Mode before importing into D1.'); inputEl.value = ''; return; }
+    try {
+      const text = await file.text();
+      let mOk = 0, pOk = 0, skipped = 0;
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const parsed = JSON.parse(text);
+        const mList = Array.isArray(parsed) ? parsed.filter(x => x.match || x.match_num) : (Array.isArray(parsed.matchEntries) ? parsed.matchEntries : []);
+        const pList = Array.isArray(parsed) ? parsed.filter(x => !(x.match || x.match_num) && (x.team || x.team_num)) : (Array.isArray(parsed.pitEntries) ? parsed.pitEntries : []);
+        for (const m of mList) {
+          const res = await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m.match || m.match_num, team_num: String(m.team || m.team_num), position: m.pos || m.position || '', data_json: JSON.stringify(m.details || m.data || {}) }) });
+          if (res.ok) mOk++; else skipped++;
+        }
+        for (const p of pList) {
+          const res = await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: String(p.team || p.team_num), data_json: JSON.stringify(p.details || p.data || {}) }) });
+          if (res.ok) pOk++; else skipped++;
+        }
+      } else {
+        const lines = text.split(/\r?\n/).filter(l => l.trim());
+        if (lines.length < 2) throw new Error('CSV file must have a header row and at least one data row.');
+        const splitCsv = line => (line.match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, i) => i % 2 === 0).map(s => s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
+        const headers = splitCsv(lines[0]);
+        const idxMatch = headers.findIndex(h => /^match/i.test(h));
+        const idxTeam = headers.findIndex(h => /^team/i.test(h));
+        const idxPos = headers.findIndex(h => /^pos/i.test(h));
+        if (idxTeam === -1) throw new Error('CSV must include a Team column.');
+        const skipIdx = new Set([idxMatch, idxTeam, idxPos, headers.findIndex(h => /^scout$/i.test(h)), headers.findIndex(h => /^time$/i.test(h))].filter(i => i >= 0));
+        for (let r = 1; r < lines.length; r++) {
+          const cols = splitCsv(lines[r]);
+          const teamNum = (cols[idxTeam] || '').replace(/^frc/i, '').trim();
+          if (!teamNum) { skipped++; continue; }
+          const details = {};
+          headers.forEach((h, i) => {
+            if (!skipIdx.has(i) && cols[i] !== undefined && cols[i] !== '') {
+              details[h] = cols[i].includes('; ') ? cols[i].split('; ').map(s => s.trim()) : cols[i];
+            }
+          });
+          if (idxMatch >= 0 && cols[idxMatch]) {
+            const res = await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: cols[idxMatch], team_num: teamNum, position: idxPos >= 0 ? (cols[idxPos] || '') : '', data_json: JSON.stringify(details) }) });
+            if (res.ok) mOk++; else skipped++;
+          } else {
+            const res = await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: teamNum, data_json: JSON.stringify(details) }) });
+            if (res.ok) pOk++; else skipped++;
+          }
+        }
+      }
+      await loadD1ScoutingData(ev);
+      showBanner(`✓ Imported ${mOk} match & ${pOk} pit entries${skipped ? ` (${skipped} skipped/duplicates)` : ''}.`, false);
+    } catch (err) {
+      showGlobalError('Import failed: ' + (err?.message || 'Invalid file'));
+    } finally {
+      inputEl.value = '';
+    }
+  }
+
+// --- Keyboard Shortcuts & Mobile Swipe Navigation (#20) ---
+  function stepInsightsTeam(delta) {
+    const sel = document.getElementById('insightsTeamSelect');
+    if (!sel || sel.options.length < 2) return;
+    const nextIdx = sel.selectedIndex + delta;
+    if (nextIdx >= 0 && nextIdx < sel.options.length) {
+      sel.selectedIndex = nextIdx;
+      renderInsights();
+    }
+  }
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      if (isViewActive('match')) saveScoutEntry();
+      else if (isViewActive('pit')) savePitReport();
+      else if (isViewActive('admin-builder')) saveScoutingForm();
+      else if (isViewActive('admin-scheduler')) saveSchedule();
+      else if (isViewActive('customize-leaderboard')) saveLeaderboardColOrder();
+      return;
+    }
+    const tag = (document.activeElement?.tagName || '').toLowerCase();
+    if (['input', 'textarea', 'select'].includes(tag)) return;
+    if (isViewActive('insights')) {
+      if (e.key === 'ArrowRight') stepInsightsTeam(1);
+      else if (e.key === 'ArrowLeft') stepInsightsTeam(-1);
+    }
+  });
+  (function initInsightsSwipe() {
+    const el = document.getElementById('view-insights');
+    if (!el) return;
+    let sx = 0, sy = 0;
+    el.addEventListener('touchstart', e => {
+      if (e.touches && e.touches[0]) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }
+    }, { passive: true });
+    el.addEventListener('touchend', e => {
+      if (!e.changedTouches || !e.changedTouches[0]) return;
+      const dx = e.changedTouches[0].clientX - sx;
+      const dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        stepInsightsTeam(dx < 0 ? 1 : -1);
+      }
+    }, { passive: true });
+  })();

@@ -246,6 +246,17 @@ async function handleStatbotics(url) {
   });
 }
 
+async function isEventLocked(db, eventKey) {
+  if (!db || !eventKey) return false;
+  try {
+    const row = await db.prepare("SELECT value FROM app_settings WHERE key = 'locked_events'").first();
+    const list = row && row.value ? JSON.parse(row.value) : [];
+    return Array.isArray(list) && list.includes(eventKey);
+  } catch (_) {
+    return false;
+  }
+}
+
 async function handleScout(request, url, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
   if (request.method === 'GET') {
@@ -267,6 +278,7 @@ async function handleScout(request, url, env) {
     const teamNum = String(body.team_num || body.team || '').trim();
     const position = String(body.position || '').trim();
     if (!eventKey) return jsonErr('event_key is required.', 400);
+    if (await isEventLocked(env.DB, eventKey)) return jsonErr(`Event "${eventKey}" is archived/locked (read-only).`, 423);
     if (!matchNum || !teamNum) return jsonErr('match_num and team_num are required.', 400);
     if (position) {
       const dup = await env.DB.prepare('SELECT id FROM scouting_matches WHERE event_key = ? AND UPPER(match_num) = UPPER(?) AND position = ?').bind(eventKey, matchNum, position).first();
@@ -301,6 +313,7 @@ async function handlePit(request, url, env) {
     const eventKey = String(body.event_key || body.event || '').trim();
     const teamNum = String(body.team_num || body.team || '').trim();
     if (!eventKey) return jsonErr('event_key is required.', 400);
+    if (await isEventLocked(env.DB, eventKey)) return jsonErr(`Event "${eventKey}" is archived/locked (read-only).`, 423);
     if (!teamNum) return jsonErr('team_num is required.', 400);
     const dup = await env.DB.prepare('SELECT id FROM pit_reports WHERE event_key = ? AND team_num = ?').bind(eventKey, teamNum).first();
     if (dup) return jsonErr(`Duplicate blocked: Team ${teamNum} already has a pit report for ${eventKey}.`, 409);
@@ -433,9 +446,11 @@ export default {
           let events = [];
           let scoutingMetrics = null;
           let leaderboardCols = null;
+          let lockedEvents = [];
           try { events = JSON.parse(map.events || '[]'); } catch (_) {}
           try { if (map.scouting_metrics) scoutingMetrics = JSON.parse(map.scouting_metrics); } catch (_) {}
           try { if (map.leaderboard_cols) leaderboardCols = JSON.parse(map.leaderboard_cols); } catch (_) {}
+          try { if (map.locked_events) lockedEvents = JSON.parse(map.locked_events); } catch (_) {}
           return Response.json({
             ok: true,
             active_event: map.active_event || '',
@@ -444,7 +459,8 @@ export default {
             theme_mode: map.theme_mode || '',
             scouting_metrics: scoutingMetrics,
             scouting_metrics_updated_at: map.scouting_metrics_updated_at || '',
-            leaderboard_cols: leaderboardCols
+            leaderboard_cols: leaderboardCols,
+            locked_events: Array.isArray(lockedEvents) ? lockedEvents : []
           }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
@@ -452,7 +468,7 @@ export default {
           if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
           const { body, error } = await parseJsonBody(request);
           if (error) return error;
-          const onlyLeadSettings = (Array.isArray(body.leaderboard_cols) || Array.isArray(body.scouting_metrics)) && body.active_event === undefined && !Array.isArray(body.events) && body.theme_color === undefined && body.theme_mode === undefined;
+          const onlyLeadSettings = (Array.isArray(body.leaderboard_cols) || Array.isArray(body.scouting_metrics)) && body.active_event === undefined && !Array.isArray(body.events) && body.theme_color === undefined && body.theme_mode === undefined && !Array.isArray(body.locked_events);
           if (onlyLeadSettings) {
             if (!(await isLeadOrAdminEmail(email, env))) return jsonErr('Scouting Lead or Admin access required to update form or leaderboard settings.', 403);
           } else if (!(await isAdminEmail(email, env))) {
@@ -477,6 +493,9 @@ export default {
           }
           if (Array.isArray(body.leaderboard_cols)) {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('leaderboard_cols', JSON.stringify(body.leaderboard_cols.map(String))));
+          }
+          if (Array.isArray(body.locked_events)) {
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('locked_events', JSON.stringify(body.locked_events.map(String))));
           }
           if (stmts.length) await env.DB.batch(stmts);
           return Response.json({ ok: true });
