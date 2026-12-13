@@ -1069,7 +1069,7 @@ renderScoutingData();
     { target: 'pit', name: 'Drivetrain Type', type: 'single', opts: ['Swerve', 'Tank', 'Mecanum'], required: true },
     { target: 'pit', name: 'Scoring Capabilities', type: 'multi', opts: ['Shooting', 'Climb', 'None'], required: true },
     { target: 'pit', name: 'Max Climb Level', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], showIf: 'Climb', required: true },
-    { target: 'pit', name: 'Est. Balls Per Second (BPS)', type: 'pos_dec', showIf: 'Shooting', required: true },
+    { target: 'pit', name: 'Est. Balls Per Second (BPS)', type: 'pos_int', showIf: 'Shooting', required: true },
     { target: 'match', name: 'General Comments', type: 'text', required: false },
     { target: 'pit', name: 'General Comments', type: 'text', required: false }
   ];
@@ -3699,7 +3699,7 @@ setInterval(() => {
         'Scoring Capabilities': pitCaps
       };
       if (maxClimb !== 'None') pitObj['Max Climb Level'] = maxClimb;
-      if (pitCaps.includes('Shooting')) pitObj['Est. Balls Per Second (BPS)'] = Number((1.5 + Math.random() * 2.5).toFixed(1));
+      if (pitCaps.includes('Shooting')) pitObj['Est. Balls Per Second (BPS)'] = Math.round(1 + Math.random() * 4);
       pitEntries.push({
         id: null,
         team: String(t.num),
