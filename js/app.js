@@ -713,6 +713,14 @@ function resetLocalScoutingState() {
   if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
 }
 async function confirmDeleteAll() {
+  if (simMode) {
+    document.getElementById('delete-all-modal').style.display = 'none';
+    matchEntries.length = 0;
+    pitEntries.length = 0;
+    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+    refreshDependentViews();
+    return;
+  }
   try {
     await apiFetch('/api/reset', { method: 'DELETE' });
   } catch (_) {
