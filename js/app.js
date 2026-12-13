@@ -2916,9 +2916,22 @@ setInterval(() => {
 
   function downloadBackupJSON() {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
-    const data = { activeEvent, teams, scoutingMetrics, leaderboardColOrder, matchEntries, pitEntries, publishedAssignments, exportedAt: new Date().toISOString() };
+    const msgEl = document.getElementById('backup-msg');
+    const inc = id => document.getElementById(id)?.checked !== false;
+    const data = { activeEvent, exportedAt: new Date().toISOString() };
+    const included = [];
+    if (inc('bk-teams')) { data.teams = teams; included.push('Teams'); }
+    if (inc('bk-match')) { data.matchEntries = matchEntries; included.push('Match Entries'); }
+    if (inc('bk-pit')) { data.pitEntries = pitEntries; included.push('Pit Reports'); }
+    if (inc('bk-forms')) { data.scoutingMetrics = scoutingMetrics; included.push('Scouting Forms'); }
+    if (inc('bk-lb')) { data.leaderboardColOrder = leaderboardColOrder; included.push('Leaderboard Order'); }
+    if (inc('bk-sched')) { data.publishedAssignments = publishedAssignments; included.push('Schedule'); }
+    if (!included.length) {
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ Select at least one item to back up.'; }
+      return;
+    }
     downloadBlob(JSON.stringify(data, null, 2), `frc806_${activeEvent || 'backup'}_${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
-    document.getElementById('backup-msg').textContent = '✓ Downloaded full JSON backup.';
+    if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = `✓ Downloaded backup (${included.join(', ')}).`; }
   }
 
   function restoreBackupJSON(input) {
@@ -2929,7 +2942,18 @@ setInterval(() => {
       try {
         const d = JSON.parse(e.target.result);
         const ev = (d.activeEvent || document.getElementById('eventChooser')?.value || '').trim();
-        if (!confirm(`Restore backup${ev ? ' for event ' + ev : ''} into D1? This will overwrite Form Builder & Schedule settings and upload any new match/pit entries.`)) return;
+        const found = [];
+        if (Array.isArray(d.teams) && d.teams.length) found.push(`Teams (${d.teams.length})`);
+        if (Array.isArray(d.matchEntries)) found.push(`Match Entries (${d.matchEntries.length})`);
+        if (Array.isArray(d.pitEntries)) found.push(`Pit Reports (${d.pitEntries.length})`);
+        if (Array.isArray(d.scoutingMetrics) && d.scoutingMetrics.length) found.push('Scouting Forms');
+        if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) found.push('Leaderboard Order');
+        if (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length) found.push('Schedule');
+        if (!found.length) {
+          if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ No recognizable backup sections found in this file.'; }
+          return;
+        }
+        if (!confirm(`Restore [${found.join(', ')}]${ev ? ' for event ' + ev : ''} into D1?`)) return;
         if (msgEl) msgEl.textContent = 'Restoring to D1...';
         if (Array.isArray(d.teams) && d.teams.length) { teams.length = 0; teams.push(...d.teams); renderTeams(); }
         if (Array.isArray(d.scoutingMetrics) && d.scoutingMetrics.length) {
@@ -4005,37 +4029,6 @@ setInterval(() => {
       if (nextLocked) lockedEventsSet.delete(ev); else lockedEventsSet.add(ev);
       updateLockEventBtn(ev);
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ ' + (err?.message || 'Failed to update lock'); }
-    }
-  }
-  async function archiveCurrentEvent() {
-    const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    const msg = document.getElementById('addEventMsg');
-    if (!ev) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ Select an event first to archive.'; } return; }
-    const stamp = new Date().toISOString().slice(0, 10);
-    const snapshot = { activeEvent: ev, archivedAt: new Date().toISOString(), teams, scoutingMetrics, leaderboardColOrder, matchEntries, pitEntries, publishedAssignments };
-    downloadBlob(JSON.stringify(snapshot, null, 2), `frc806_${ev}_archive_${stamp}.json`, 'application/json');
-    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    if (matchEntries.length) {
-      const mNorm = matchEntries.map(r => ({ row: r, details: normalizeDetails(r.details) }));
-      const mKeys = Array.from(new Set(mNorm.flatMap(x => Object.keys(x.details).filter(k => k !== '_autoStrokes'))));
-      const mLines = [['Match', 'Team', 'Position', 'Scout', 'Time', ...mKeys].map(escCsv).join(',')];
-      mNorm.forEach(({ row: r, details }) => {
-        mLines.push([r.match, r.team, r.pos, r.scout, r.time, ...mKeys.map(k => Array.isArray(details[k]) ? details[k].join('; ') : (details[k] ?? ''))].map(escCsv).join(','));
-      });
-      downloadBlob(mLines.join('\n'), `frc806_${ev}_matches_${stamp}.csv`, 'text/csv;charset=utf-8;');
-    }
-    if (pitEntries.length) {
-      const pNorm = pitEntries.map(r => ({ row: r, details: normalizeDetails(r.details) }));
-      const pKeys = Array.from(new Set(pNorm.flatMap(x => Object.keys(x.details).filter(k => k !== '_autoStrokes'))));
-      const pLines = [['Team', 'Scout', 'Time', ...pKeys].map(escCsv).join(',')];
-      pNorm.forEach(({ row: r, details }) => {
-        pLines.push([r.team, r.scout, r.time, ...pKeys.map(k => Array.isArray(details[k]) ? details[k].join('; ') : (details[k] ?? ''))].map(escCsv).join(','));
-      });
-      downloadBlob(pLines.join('\n'), `frc806_${ev}_pit_${stamp}.csv`, 'text/csv;charset=utf-8;');
-    }
-    if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `📦 Archived "${ev}" (JSON + CSVs downloaded).`; }
-    if (confirm(`Archive downloaded! Lock "${ev}" as read-only in D1 as well?`)) {
-      if (!lockedEventsSet.has(ev)) await toggleLockCurrentEvent();
     }
   }
 

@@ -397,7 +397,6 @@
         <button class="btn btn-sm" onclick="addTBAEvent()">+ Add Event</button>
         <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteSelectedEvent()">🗑️ Delete Event</button>
         <button class="btn btn-secondary btn-sm" onclick="enterSimMode()" title="Generate local-only synthetic match &amp; pit data for testing derived stats">🧪 Sim Test Data</button>
-        <button class="btn btn-secondary btn-sm" onclick="archiveCurrentEvent()" title="Download JSON + CSV snapshot for the active event">📦 Archive Event</button>
         <button class="btn btn-secondary btn-sm" id="toggle-lock-event-btn" onclick="toggleLockCurrentEvent()" title="Lock or unlock D1 writes for this event">🔓 Lock Event</button>
       </div>
       <div id="addEventMsg" style="font-size:0.85rem; color:#f87171; margin-top:0.5rem;"></div>
@@ -498,8 +497,16 @@
   </section>
 
   <section id="view-admin-backup" class="view"><div class="card">
-    <h3>💾 One-Click JSON Backup &amp; Restore</h3>
-    <p class="muted" style="margin-bottom:0.75rem;">Export or restore teams, scouting forms, entries, and schedules as JSON.</p>
+    <h3>💾 JSON Backup &amp; Restore</h3>
+    <p class="muted" style="margin-bottom:0.65rem;">Choose what to include in your backup file. Restoring a file automatically imports whatever sections are inside it.</p>
+    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:0.45rem; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem; margin-bottom:0.85rem; font-size:0.86rem;">
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-teams" checked style="width:auto; margin:0;" /> Teams List</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-match" checked style="width:auto; margin:0;" /> Match Scouting Entries</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-pit" checked style="width:auto; margin:0;" /> Pit Scouting Reports</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-forms" checked style="width:auto; margin:0;" /> Scouting Forms (Questions)</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-lb" checked style="width:auto; margin:0;" /> Leaderboard Column Order</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-sched" checked style="width:auto; margin:0;" /> Scouting Shift Schedule</label>
+    </div>
     <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
       <button class="btn btn-sm" onclick="downloadBackupJSON()">⬇️ Download JSON Backup</button>
       <label class="btn btn-secondary btn-sm" style="cursor:pointer;">⬆️ Restore JSON <input type="file" accept=".json" onchange="restoreBackupJSON(this)" style="display:none;" /></label>
