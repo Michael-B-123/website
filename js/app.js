@@ -3583,6 +3583,17 @@ setInterval(() => {
     const drives = ['Swerve', 'Tank', 'Mecanum'];
     const positions = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
 
+    const rankedNums = [...teams]
+      .sort((a, b) => (oprMap['frc' + b.num] ?? -999) - (oprMap['frc' + a.num] ?? -999))
+      .map(t => String(t.num));
+    const teamClimbCap = {};
+    rankedNums.forEach((num, idx) => {
+      if (idx === 0) teamClimbCap[num] = 'Level 3';
+      else if (idx === 1) teamClimbCap[num] = 'Level 2';
+      else if (idx >= 2 && idx <= 7) teamClimbCap[num] = 'Level 1';
+      else teamClimbCap[num] = 'None';
+    });
+
     teams.forEach((t, tIdx) => {
       const tk = 'frc' + t.num;
       const opr = typeof oprMap[tk] === 'number' ? oprMap[tk] : null;
@@ -3593,6 +3604,7 @@ setInterval(() => {
         : (tIdx % 4 === 3);
       const basePts = opr !== null ? Math.max(4, opr) : (isDef ? 10 : 28);
       const matchCount = 4 + (tIdx % 3);
+      const maxClimb = teamClimbCap[String(t.num)] || 'None';
 
       for (let m = 1; m <= matchCount; m++) {
         const variance = (Math.random() - 0.5) * 0.45 * basePts;
@@ -3605,14 +3617,14 @@ setInterval(() => {
           : '';
         const teleBalls = Math.max(0, Math.round(total * 0.7));
         const hadProb = (opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12);
-        const climbIdx = isDef ? Math.min(2, Math.floor(Math.random() * 3)) : Math.min(3, Math.floor(Math.random() * 4));
+        const endgameClimb = (maxClimb !== 'None' && Math.random() < 0.75) ? maxClimb : 'None';
         const matchObj = {
           'Shooter type': isDef ? shooters[3] : shooters[tIdx % 3],
           'Has an auton?': hasAuton ? 'Yes' : 'No',
-          'Auto Climb': hasAuton && Math.random() < 0.35 ? autoClimbs[1] : autoClimbs[0],
+          'Auto Climb': (maxClimb !== 'None' && hasAuton && Math.random() < 0.25) ? autoClimbs[1] : autoClimbs[0],
           'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
           'Balls in teleop': teleBalls,
-          'Endgame Climb': endgameClimbs[climbIdx],
+          'Endgame Climb': endgameClimb,
           'Speed': Math.min(5, Math.max(1, Math.round(2 + Math.random() * 3))),
           'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
           'Had problems?': hadProb ? 'Yes' : 'No'
@@ -3643,7 +3655,7 @@ setInterval(() => {
         time: 'Sim',
         details: normalizeDetails({
           'Drivetrain Type': drives[tIdx % drives.length],
-          'Max Climb Level': endgameClimbs[isDef ? 1 : 3],
+          'Max Climb Level': maxClimb,
           'Scoring Capabilities': isDef ? ['None'] : ['Shooting']
         })
       });
