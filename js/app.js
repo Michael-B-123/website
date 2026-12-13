@@ -1104,17 +1104,16 @@ renderScoutingData();
         return;
       }
       if (idx === 0) { el.style.display = 'none'; return; }
-      const prev = fields[idx - 1];
-      if (prev.style.display === 'none') {
-        el.style.display = 'none';
-        return;
-      }
-      const ans = getFieldAnswer(prev);
       let match = false;
-      if (Array.isArray(ans)) {
-        match = ans.some(v => v.toLowerCase() === cond.toLowerCase());
-      } else {
-        match = String(ans).toLowerCase() === cond.toLowerCase();
+      for (let p = idx - 1; p >= 0; p--) {
+        const prev = fields[p];
+        if (prev.style.display === 'none') continue;
+        const ans = getFieldAnswer(prev);
+        const hits = Array.isArray(ans)
+          ? ans.some(v => v.toLowerCase() === cond.toLowerCase())
+          : String(ans).toLowerCase() === cond.toLowerCase();
+        if (hits) { match = true; break; }
+        if (!(prev.dataset.showIf || '').trim()) break;
       }
       el.style.display = match ? 'block' : 'none';
       if (match && el.dataset.type === 'field') {
