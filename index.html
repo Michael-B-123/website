@@ -219,7 +219,7 @@
   <!-- ==================== 5. SCOUTING SCHEDULE (ALL MEMBERS) ==================== -->
   <section id="view-schedule" class="view">
     <div style="margin-bottom:1rem;">
-      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;"><h2>📅 Scouting Schedule</h2><button class="btn btn-secondary btn-sm" onclick="window.print()">🖨️ Print Schedule</button></div>
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;"><h2>📅 Scouting Schedule</h2><div style="display:flex; gap:0.5rem; flex-wrap:wrap;"><button class="btn btn-secondary btn-sm" onclick="window.print()">🖨️ Print Schedule</button><button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteCurrentSchedule()">🗑️ Delete Current Schedule</button></div></div>
       <p class="muted">Published shift schedule visible to all logged-in team members.</p>
     </div>
     <div class="card" id="published-schedule-container">

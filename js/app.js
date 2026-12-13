@@ -2382,6 +2382,24 @@ async function saveScoutingForm() {
     }
   }
 
+  async function deleteCurrentSchedule() {
+    if (!confirm('Delete the current published scouting schedule from D1?')) return;
+    try {
+      await apiFetch('/api/schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows: [] })
+      });
+      publishedAssignments = [];
+      const container = document.getElementById('published-schedule-container');
+      if (container) {
+        container.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
+      }
+      if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
+      if (typeof logAudit === 'function') logAudit('Deleted published Scout Shift Schedule');
+    } catch (_) {}
+  }
+
 // --- 3-Team Alliance Simulator (Derived OPR) ---
 function runAllianceSim() {
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
