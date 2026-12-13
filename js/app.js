@@ -1242,7 +1242,11 @@ renderScoutingData();
     return '';
   }
 
-  const PROTECTED_MATCH_METRICS = new Set(['Drivetrain Type', 'Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?']);
+  const PROTECTED_MATCH_METRICS = new Set([
+    'Drivetrain Type', 'Shooter type', 'Has an auton?', 'Autonomous Path Drawing',
+    'Balls in auton', 'Balls in teleop', 'Auto Climb', 'Main Role',
+    'Endgame Climb', 'Speed', 'Driver effectiveness', 'Had problems?'
+  ]);
   const PROTECTED_PIT_METRICS = new Set(['Drivetrain Type', 'Max Climb Level', 'Scoring Capabilities']);
   function isProtectedMetric(m) {
     return Boolean(m && ((m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name)) || (m.target === 'pit' && PROTECTED_PIT_METRICS.has(m.name))));
