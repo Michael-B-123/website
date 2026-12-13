@@ -196,22 +196,50 @@
   function getPitMatchMismatches(teamNum) {
     const pits = pitEntries.filter(e => String(e.team) === String(teamNum));
     const matches = matchEntries.filter(e => String(e.team) === String(teamNum));
-    if (!pits.length || matches.length < 2) return [];
+    if (!matches.length) return [];
     const flags = [];
-    const pitD = normalizeDetails(pits[0].details);
-    const ranks = { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 };
-    const pitClimbRank = ranks[pitD['Max Climb Level']] ?? -1;
-    const matchClimbRank = getTeamMaxClimb(teamNum).rank;
-    if (pitClimbRank >= 2 && matchClimbRank >= 0 && matchClimbRank < pitClimbRank) {
-      flags.push(`Pit claims ${pitD['Max Climb Level']} climb, but match scouting max is ${getTeamMaxClimb(teamNum).label}`);
-    }
-    const caps = Array.isArray(pitD['Scoring Capabilities']) ? pitD['Scoring Capabilities'] : [];
-    const totalBalls = matches.reduce((s, m) => {
+
+    const shooterTypes = new Set();
+    const drivetrainTypes = new Set();
+    matches.forEach(m => {
       const d = normalizeDetails(m.details);
-      return s + (Number(d['Balls in auton']) || 0) + (Number(d['Balls in teleop']) || 0);
-    }, 0);
-    if (caps.includes('Shooting') && totalBalls === 0) {
-      flags.push('Pit lists Shooting capability, but 0 balls scored across ' + matches.length + ' matches');
+      if (d['Shooter type']) shooterTypes.add(String(d['Shooter type']));
+      if (d['Drivetrain Type']) drivetrainTypes.add(String(d['Drivetrain Type']));
+    });
+    if (shooterTypes.size > 1) {
+      flags.push(`Shooter type differs across matches: ${[...shooterTypes].join(', ')}`);
+    }
+    if (drivetrainTypes.size > 1) {
+      flags.push(`Drivetrain Type differs across matches: ${[...drivetrainTypes].join(', ')}`);
+    }
+
+    if (pits.length) {
+      const pitD = normalizeDetails(pits[0].details);
+      if (pitD['Shooter type'] && shooterTypes.size && [...shooterTypes].some(s => s !== String(pitD['Shooter type']))) {
+        flags.push(`Pit lists Shooter type "${pitD['Shooter type']}", but matches have ${[...shooterTypes].join(', ')}`);
+      }
+      if (pitD['Drivetrain Type'] && drivetrainTypes.size && [...drivetrainTypes].some(dt => dt !== String(pitD['Drivetrain Type']))) {
+        flags.push(`Pit lists Drivetrain Type "${pitD['Drivetrain Type']}", but matches have ${[...drivetrainTypes].join(', ')}`);
+      }
+      if (matches.length >= 2) {
+        const ranks = { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 };
+        const pitClimbRank = ranks[pitD['Max Climb Level']] ?? -1;
+        const matchClimbRank = getTeamMaxClimb(teamNum).rank;
+        if (pitClimbRank >= 2 && matchClimbRank >= 0 && matchClimbRank < pitClimbRank) {
+          flags.push(`Pit claims ${pitD['Max Climb Level']} climb, but match scouting max is ${getTeamMaxClimb(teamNum).label}`);
+        }
+        const caps = Array.isArray(pitD['Scoring Capabilities']) ? pitD['Scoring Capabilities'] : [];
+        const totalBalls = matches.reduce((s, m) => {
+          const d = normalizeDetails(m.details);
+          return s + (Number(d['Balls in auton']) || 0) + (Number(d['Balls in teleop']) || 0);
+        }, 0);
+        if (caps.includes('Shooting') && totalBalls === 0) {
+          flags.push('Pit lists Shooting capability, but 0 balls scored across ' + matches.length + ' matches');
+        }
+        if (caps.includes('Shooting') && shooterTypes.size === 1 && shooterTypes.has('No shooter')) {
+          flags.push('Pit lists Shooting capability, but match scouting lists "No shooter"');
+        }
+      }
     }
     return flags;
   }
