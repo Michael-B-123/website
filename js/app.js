@@ -1007,7 +1007,7 @@ renderScoutingData();
     { target: 'match', name: 'Shooter type', type: 'single', opts: ['Single turret', 'Double turret', 'Drum', 'No shooter', 'Other'], required: true },
     { target: 'match', name: 'Has an auton?', type: 'single', opts: ['Yes', 'No'], required: true },
     { target: 'match', name: 'Autonomous Path Drawing', type: 'field', showIf: 'Yes', required: true },
-    { target: 'match', name: 'Balls in auton', subtitle: 'whole number, estimate', type: 'pos_int', required: true },
+    { target: 'match', name: 'Balls in auton', subtitle: 'whole number, estimate', type: 'pos_int', showIf: 'Yes', required: true },
     { target: 'match', name: 'Auto Climb', type: 'single', opts: ['None', 'Level 1'], required: true },
     { target: 'match', name: 'Main Role', type: 'single', opts: ['Shooting', 'Defense/Ferry'], required: true },
     { target: 'match', name: 'Balls in teleop', subtitle: 'whole number, estimate', type: 'pos_int', required: true },
@@ -3558,9 +3558,12 @@ setInterval(() => {
 
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
     const dprMap = tbaStatsCache[ev]?.oprs?.dprs || {};
-    const climbs = ['No', 'Level 1', 'Level 2', 'Level 3'];
+    const autoClimbs = ['None', 'Level 1'];
+    const endgameClimbs = ['None', 'Level 1', 'Level 2', 'Level 3'];
+    const shooters = ['Single turret', 'Double turret', 'Drum', 'No shooter'];
+    const speeds = ['Very fast', 'Fast', 'Average', 'Slow', 'Very Slow'];
+    const problemOpts = ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Stuttered (kept moving and stopping)'];
     const drives = ['Swerve', 'Tank', 'Mecanum'];
-    const intakes = ['Over-the-bumper', 'Under-the-bumper', 'Chute/Station'];
     const positions = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
 
     teams.forEach((t, tIdx) => {
@@ -3576,10 +3579,30 @@ setInterval(() => {
       for (let m = 1; m <= matchCount; m++) {
         const variance = (Math.random() - 0.5) * 0.45 * basePts;
         const total = Math.max(0, Math.round(basePts + variance));
-        const autoBalls = Math.max(0, Math.round((total * 0.25) / 2));
+        const hasAuton = isDef ? (Math.random() < 0.6) : (Math.random() < 0.9);
+        const autoBalls = hasAuton ? Math.max(0, Math.round((total * 0.25) / 2)) : '';
         const teleBalls = Math.max(0, Math.round(total * 0.7));
         const hadProb = (opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12);
         const climbIdx = isDef ? Math.min(2, Math.floor(Math.random() * 3)) : Math.min(3, Math.floor(Math.random() * 4));
+        const matchObj = {
+          'Shooter type': isDef ? shooters[3] : shooters[tIdx % 3],
+          'Has an auton?': hasAuton ? 'Yes' : 'No',
+          'Auto Climb': hasAuton && Math.random() < 0.35 ? autoClimbs[1] : autoClimbs[0],
+          'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
+          'Balls in teleop': teleBalls,
+          'Endgame Climb': endgameClimbs[climbIdx],
+          'Speed': speeds[Math.min(4, Math.floor(Math.random() * 4))],
+          'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
+          'Had problems?': hadProb ? 'Yes' : 'No'
+        };
+        if (hasAuton) {
+          matchObj['Autonomous Path Drawing'] = 'marked';
+          matchObj['Balls in auton'] = autoBalls;
+          matchObj._autoStrokes = [[[0.18, 0.5], [0.32, 0.42], [0.45, 0.5]]];
+        }
+        if (hadProb) {
+          matchObj['Problems'] = [problemOpts[(tIdx + m) % problemOpts.length]];
+        }
         matchEntries.push({
           id: null,
           match: 'Q' + (m * 3 + (tIdx % 3)),
@@ -3587,15 +3610,7 @@ setInterval(() => {
           pos: positions[(tIdx + m) % positions.length],
           scout: 'SimBot',
           time: 'Sim',
-          details: normalizeDetails({
-            'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
-            'Balls in auton': autoBalls,
-            'Balls in teleop': teleBalls,
-            'Climb': climbs[climbIdx],
-            'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
-            'Speed': Math.min(5, Math.max(1, Math.round(2 + Math.random() * 3))),
-            'Had problems?': hadProb ? 'Yes' : 'No'
-          })
+          details: normalizeDetails(matchObj)
         });
       }
 
@@ -3605,9 +3620,9 @@ setInterval(() => {
         scout: 'SimBot',
         time: 'Sim',
         details: normalizeDetails({
-          'Drivetrain': drives[tIdx % drives.length],
-          'Intake Type': intakes[tIdx % intakes.length],
-          'Climb Capability': climbs[isDef ? 1 : 3]
+          'Drivetrain Type': drives[tIdx % drives.length],
+          'Max Climb Level': endgameClimbs[isDef ? 1 : 3],
+          'Scoring Capabilities': isDef ? ['None'] : ['Shooting']
         })
       });
     });
