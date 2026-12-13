@@ -222,21 +222,20 @@
         flags.push(`Pit lists Drivetrain Type "${pitD['Drivetrain Type']}", but matches have ${[...drivetrainTypes].join(', ')}`);
       }
       if (matches.length >= 2) {
-        const ranks = { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 };
-        const pitClimbRank = ranks[pitD['Max Climb Level']] ?? -1;
-        const matchClimbRank = getTeamMaxClimb(teamNum).rank;
-        if (pitClimbRank >= 2 && matchClimbRank >= 0 && matchClimbRank < pitClimbRank) {
-          flags.push(`Pit claims ${pitD['Max Climb Level']} climb, but match scouting max is ${getTeamMaxClimb(teamNum).label}`);
-        }
-        const caps = Array.isArray(pitD['Scoring Capabilities']) ? pitD['Scoring Capabilities'] : [];
+        const capRaw = pitD['Scoring Capabilities'];
+        const canShoot = Array.isArray(capRaw) ? capRaw.includes('Shooting') : String(capRaw || '') === 'Shooting';
+        const cantShoot = Array.isArray(capRaw) ? (capRaw.includes('None') && !canShoot) : String(capRaw || '') === 'None';
         const totalBalls = matches.reduce((s, m) => {
           const d = normalizeDetails(m.details);
           return s + (Number(d['Balls in auton']) || 0) + (Number(d['Balls in teleop']) || 0);
         }, 0);
-        if (caps.includes('Shooting') && totalBalls === 0) {
+        if (canShoot && totalBalls === 0) {
           flags.push('Pit lists Shooting capability, but 0 balls scored across ' + matches.length + ' matches');
         }
-        if (caps.includes('Shooting') && shooterTypes.size === 1 && shooterTypes.has('No shooter')) {
+        if (cantShoot && totalBalls > 0) {
+          flags.push('Pit lists no Shooting capability (None), but ' + totalBalls + ' balls scored across ' + matches.length + ' matches');
+        }
+        if (canShoot && shooterTypes.size === 1 && shooterTypes.has('No shooter')) {
           flags.push('Pit lists Shooting capability, but match scouting lists "No shooter"');
         }
       }
@@ -1069,7 +1068,7 @@ renderScoutingData();
     { target: 'match', name: 'Problems', subtitle: "broke = couldn't drive", type: 'multi', opts: ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Major part fell off', 'Something fell off', 'Stuttered (kept moving and stopping)', 'Other'], showIf: 'Yes', required: true },
     { target: 'pit', name: 'Drivetrain Type', type: 'single', opts: ['Swerve', 'Tank', 'Mecanum'], required: true },
     { target: 'pit', name: 'Max Climb Level', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], required: true },
-    { target: 'pit', name: 'Scoring Capabilities', type: 'multi', opts: ['Shooting', 'None'], required: true },
+    { target: 'pit', name: 'Scoring Capabilities', type: 'single', opts: ['Shooting', 'None'], required: true },
     { target: 'match', name: 'General Comments', type: 'text', required: false },
     { target: 'pit', name: 'General Comments', type: 'text', required: false }
   ];
@@ -1243,8 +1242,9 @@ renderScoutingData();
   }
 
   const PROTECTED_MATCH_METRICS = new Set(['Drivetrain Type', 'Balls in auton', 'Balls in teleop', 'Auto Climb', 'Endgame Climb', 'Main Role', 'Had problems?']);
+  const PROTECTED_PIT_METRICS = new Set(['Drivetrain Type', 'Max Climb Level', 'Scoring Capabilities']);
   function isProtectedMetric(m) {
-    return Boolean(m && m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name));
+    return Boolean(m && ((m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name)) || (m.target === 'pit' && PROTECTED_PIT_METRICS.has(m.name))));
   }
 
   function renderScoutingMetrics() {
@@ -3700,7 +3700,7 @@ setInterval(() => {
         details: normalizeDetails({
           'Drivetrain Type': drives[tIdx % drives.length],
           'Max Climb Level': maxClimb,
-          'Scoring Capabilities': isDef ? ['None'] : ['Shooting']
+          'Scoring Capabilities': isDef ? 'None' : 'Shooting'
         })
       });
     });
