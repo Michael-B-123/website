@@ -3597,9 +3597,9 @@ setInterval(() => {
       for (let m = 1; m <= matchCount; m++) {
         const variance = (Math.random() - 0.5) * 0.45 * basePts;
         const total = Math.max(0, Math.round(basePts + variance));
-        const hasAuton = (coprAuto !== null && coprAuto >= 3) ? true : (isDef ? (Math.random() < 0.6) : (Math.random() < 0.9));
+        const hasAuton = (coprAuto !== null && coprAuto >= 10) ? true : (isDef ? (Math.random() < 0.6) : (Math.random() < 0.9));
         const autoBalls = hasAuton
-          ? (coprAuto !== null && coprAuto >= 3
+          ? (coprAuto !== null && coprAuto >= 10
             ? Math.max(1, Math.round(coprAuto + (Math.random() - 0.5) * 0.35 * coprAuto))
             : Math.max(0, Math.round((total * 0.25) / 2)))
           : '';
