@@ -2276,6 +2276,50 @@ async function saveScoutingForm() {
     }
   }
 
+  function importScoutSchedulePosition() {
+    if (!publishedAssignments.length) {
+      showFormMsg('match-msg', '⚠️ No scouting schedule has been published yet.', true);
+      return;
+    }
+    if (!currentUserName) {
+      showFormMsg('match-msg', '⚠️ Could not determine your scout name.', true);
+      return;
+    }
+    const parseTimeToMins = str => {
+      const m = String(str || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+      if (!m) return null;
+      let h = Number(m[1]);
+      const min = Number(m[2]);
+      const ap = (m[3] || '').toUpperCase();
+      if (ap === 'PM' && h < 12) h += 12;
+      if (ap === 'AM' && h === 12) h = 0;
+      return h * 60 + min;
+    };
+    const now = new Date();
+    const nowMins = now.getHours() * 60 + now.getMinutes();
+    const posNames = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
+    const currentRow = publishedAssignments.find(row => {
+      const parts = String(row.time || '').split('-').map(s => s.trim());
+      if (parts.length < 2) return false;
+      const start = parseTimeToMins(parts[0]);
+      const end = parseTimeToMins(parts[1]);
+      if (start === null || end === null) return false;
+      return nowMins >= start && nowMins < end;
+    });
+    if (!currentRow) {
+      showFormMsg('match-msg', '⚠️ No scouting shift is scheduled for the current time.', true);
+      return;
+    }
+    const idx = (currentRow.slots || []).findIndex(name => String(name || '').trim().toLowerCase() === currentUserName.toLowerCase());
+    if (idx === -1) {
+      showFormMsg('match-msg', `⚠️ You (${currentUserName}) are not scheduled for the current shift (${currentRow.time}).`, true);
+      return;
+    }
+    const posSel = document.getElementById('matchPosSelect');
+    if (posSel) posSel.value = posNames[idx];
+    showFormMsg('match-msg', `✓ Imported schedule position: ${posNames[idx]} (${currentRow.time}).`, false);
+  }
+
   async function saveSchedule() {
     const out = document.getElementById('sched-output');
     const msg = document.getElementById('sched-save-msg');
