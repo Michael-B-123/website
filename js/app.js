@@ -142,6 +142,19 @@
     if (!vals.length) return null;
     return vals.reduce((a, b) => a + b, 0) / vals.length;
   }
+  function getTeamSpeedAvg(teamNum) {
+    const legacy = { 'Very fast': 5, 'Fast': 4, 'Average': 3, 'Slow': 2, 'Very Slow': 1 };
+    const vals = matchEntries
+      .filter(e => String(e.team) === String(teamNum))
+      .map(m => {
+        const raw = normalizeDetails(m.details)['Speed'];
+        if (typeof raw === 'string' && legacy[raw] !== undefined) return legacy[raw];
+        return Number(raw);
+      })
+      .filter(v => Number.isFinite(v) && v > 0);
+    if (!vals.length) return null;
+    return vals.reduce((a, b) => a + b, 0) / vals.length;
+  }
   function getTeamDerivedOpr(teamNum, oprVal, ev) {
     const sc = getTeamScoutAvg(teamNum);
     const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
@@ -1012,7 +1025,7 @@ renderScoutingData();
     { target: 'match', name: 'Main Role', type: 'single', opts: ['Shooting', 'Defense/Ferry'], required: true },
     { target: 'match', name: 'Balls in teleop', subtitle: 'whole number, estimate', type: 'pos_int', required: true },
     { target: 'match', name: 'Endgame Climb', type: 'single', opts: ['None', 'Level 1', 'Level 2', 'Level 3'], required: true },
-    { target: 'match', name: 'Speed', type: 'single', opts: ['Very fast', 'Fast', 'Average', 'Slow', 'Very Slow'], required: true },
+    { target: 'match', name: 'Speed', type: 'slider', val: 3, required: true },
     { target: 'match', name: 'Driver effectiveness', type: 'slider', val: 3, required: true },
     { target: 'match', name: 'Had problems?', type: 'single', opts: ['Yes', 'No'], required: true },
     { target: 'match', name: 'Problems', subtitle: "broke = couldn't drive", type: 'multi', opts: ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Major part fell off', 'Something fell off', 'Stuttered (kept moving and stopping)', 'Other'], showIf: 'Yes', required: true },
@@ -1480,8 +1493,9 @@ async function saveScoutingForm() {
       ? '<span class="badge">→ Steady</span>'
       : '';
     const driveSkill = team ? getTeamDriverSkill(team) : null;
+    const speedAvg = team ? getTeamSpeedAvg(team) : null;
     const scoutAvgText = st.count
-      ? `<strong>${st.avg.toFixed(2)}</strong> avg (±${st.stdDev.toFixed(1)} std dev) across <strong>${st.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong> · Drive Skill: <strong>${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</strong> ${trendHtml}`
+      ? `<strong>${st.avg.toFixed(2)}</strong> avg (±${st.stdDev.toFixed(1)} std dev) across <strong>${st.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong> · Drive Skill: <strong>${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</strong> · Speed: <strong>${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</strong> ${trendHtml}`
       : 'No match scouting reports submitted yet for Team ' + team + '.';
     const derivedText = derived !== null ? `<strong>${derived.toFixed(2)}</strong>` : '—';
     const splitText = `Auto: <strong>${split.auto !== null ? split.auto.toFixed(1) : '—'}</strong> · Teleop: <strong>${split.tele !== null ? split.tele.toFixed(1) : '—'}</strong>`;
@@ -1689,6 +1703,7 @@ async function saveScoutingForm() {
     { key: 'maxClimb', label: 'Max Climb' },
     { key: 'reliability', label: 'Reliability' },
     { key: 'driveSkill', label: 'Drive Skill' },
+    { key: 'speedAvg', label: 'Speed' },
     { key: 'matches', label: 'Matches' },
     { key: 'pitCount', label: 'Pit Reports' },
     { key: 'tbaOpr', label: 'TBA OPR' },
@@ -1823,6 +1838,7 @@ async function saveScoutingForm() {
         maxClimbLabel: mc.label,
         reliability: rel,
         driveSkill: getTeamDriverSkill(t.num),
+        speedAvg: getTeamSpeedAvg(t.num),
         matches: st.count,
         pitCount,
         tbaOpr,
@@ -1870,6 +1886,7 @@ async function saveScoutingForm() {
         case 'maxClimb': return `<td style="padding:0.45rem 0.6rem;">${r.maxClimb === null ? '<span class="muted">—</span>' : escHtml(r.maxClimbLabel)}</td>`;
         case 'reliability': return `<td style="padding:0.45rem 0.6rem;">${r.reliability === null ? '<span class="muted">—</span>' : Math.round(r.reliability) + '%'}</td>`;
         case 'driveSkill': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.driveSkill)}</td>`;
+        case 'speedAvg': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.speedAvg)}</td>`;
         case 'matches': return `<td style="padding:0.45rem 0.6rem;">${r.matches}</td>`;
         case 'pitCount': return `<td style="padding:0.45rem 0.6rem;">${r.pitCount}</td>`;
         case 'tbaOpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaOpr)}</td>`;
@@ -3591,7 +3608,7 @@ setInterval(() => {
           'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
           'Balls in teleop': teleBalls,
           'Endgame Climb': endgameClimbs[climbIdx],
-          'Speed': speeds[Math.min(4, Math.floor(Math.random() * 4))],
+          'Speed': Math.min(5, Math.max(1, Math.round(2 + Math.random() * 3))),
           'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
           'Had problems?': hadProb ? 'Yes' : 'No'
         };
