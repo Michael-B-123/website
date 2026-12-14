@@ -34,7 +34,7 @@
     a.href = url;
     a.download = filename;
     a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(() =>URL.revokeObjectURL(url), 1000);
   }
   function normalizeDetails(details) {
     if (details && typeof details === 'object' && !Array.isArray(details)) return details;
@@ -48,7 +48,7 @@
         } catch (_) {}
       }
       const obj = {};
-      trimmed.split(' | ').forEach(part => {
+      trimmed.split(' | ').forEach(part =>{
         const idx = part.indexOf(':');
         if (idx <= 0) return;
         const k = part.slice(0, idx).trim();
@@ -66,12 +66,12 @@
     );
     if (!entries.length) return 'No details';
     return entries.map(([k, v]) =>
-      `<strong>${escHtml(k)}:</strong> ${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}`
+      `<strong>${escHtml(k)}:</strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}`
     ).join(' &nbsp;|&nbsp; ');
   }
   function rebuildTeamAutoHistory() {
-    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
-    matchEntries.forEach(e => {
+    Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
+    matchEntries.forEach(e =>{
       const d = normalizeDetails(e.details);
       if (Array.isArray(d._autoStrokes) && d._autoStrokes.length) {
         const key = String(e.team);
@@ -81,11 +81,11 @@
     });
   }
   function getTeamScoutStats(teamNum) {
-    const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
+    const rows = matchEntries.filter(e =>String(e.team) === String(teamNum));
     if (!rows.length) return { count: 0, avg: null, stdDev: null, autoAvg: null, teleAvg: null, trend: null, trendDelta: 0 };
     const climbPts = { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 };
     const scores = [], autos = [], teles = [];
-    rows.forEach(m => {
+    rows.forEach(m =>{
       const d = normalizeDetails(m.details);
       const autoBalls = Math.max(0, Number(d['Balls in auton']) || 0);
       const teleBalls = Math.max(0, Number(d['Balls in teleop']) || 0);
@@ -97,16 +97,16 @@
       teles.push(t);
       scores.push(a + t);
     });
-    const avg = scores.reduce((s, v) => s + v, 0) / scores.length;
-    const autoAvg = autos.reduce((s, v) => s + v, 0) / autos.length;
-    const teleAvg = teles.reduce((s, v) => s + v, 0) / teles.length;
-    const variance = scores.reduce((s, v) => s + (v - avg) ** 2, 0) / scores.length;
+    const avg = scores.reduce((s, v) =>s + v, 0) / scores.length;
+    const autoAvg = autos.reduce((s, v) =>s + v, 0) / autos.length;
+    const teleAvg = teles.reduce((s, v) =>s + v, 0) / teles.length;
+    const variance = scores.reduce((s, v) =>s + (v - avg) ** 2, 0) / scores.length;
     const stdDev = Math.sqrt(variance);
     let trend = null, trendDelta = 0;
     if (scores.length >= 3) {
       const recentAvg = (scores[0] + scores[1] + scores[2]) / 3;
       trendDelta = recentAvg - avg;
-      trend = trendDelta > 2 ? 'up' : (trendDelta < -2 ? 'down' : 'flat');
+      trend = trendDelta >2 ? 'up' : (trendDelta < -2 ? 'down' : 'flat');
     }
     return { count: rows.length, avg, stdDev, autoAvg, teleAvg, trend, trendDelta };
   }
@@ -115,45 +115,45 @@
     return { count: st.count, avg: st.avg };
   }
   function getTeamMaxClimb(teamNum) {
-    const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
+    const rows = matchEntries.filter(e =>String(e.team) === String(teamNum));
     const ranks = { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 };
     const labels = ['None', 'Level 1', 'Level 2', 'Level 3'];
     let best = -1;
-    rows.forEach(m => {
+    rows.forEach(m =>{
       const d = normalizeDetails(m.details);
       const rEnd = ranks[d['Endgame Climb']];
       const rAuto = ranks[d['Auto Climb']];
-      if (typeof rEnd === 'number' && rEnd > best) best = rEnd;
-      if (typeof rAuto === 'number' && rAuto > best) best = rAuto;
+      if (typeof rEnd === 'number' && rEnd >best) best = rEnd;
+      if (typeof rAuto === 'number' && rAuto >best) best = rAuto;
     });
     return best >= 0 ? { rank: best, label: labels[best] } : { rank: -1, label: '—' };
   }
   function getTeamReliability(teamNum) {
-    const rows = matchEntries.filter(e => String(e.team) === String(teamNum));
+    const rows = matchEntries.filter(e =>String(e.team) === String(teamNum));
     if (!rows.length) return null;
-    const ok = rows.filter(m => normalizeDetails(m.details)['Had problems?'] !== 'Yes').length;
+    const ok = rows.filter(m =>normalizeDetails(m.details)['Had problems?'] !== 'Yes').length;
     return (ok / rows.length) * 100;
   }
   function getTeamDriverSkill(teamNum) {
     const vals = matchEntries
-      .filter(e => String(e.team) === String(teamNum))
-      .map(m => Number(normalizeDetails(m.details)['Driver effectiveness']))
-      .filter(v => Number.isFinite(v) && v > 0);
+      .filter(e =>String(e.team) === String(teamNum))
+      .map(m =>Number(normalizeDetails(m.details)['Driver effectiveness']))
+      .filter(v =>Number.isFinite(v) && v >0);
     if (!vals.length) return null;
-    return vals.reduce((a, b) => a + b, 0) / vals.length;
+    return vals.reduce((a, b) =>a + b, 0) / vals.length;
   }
   function getTeamSpeedAvg(teamNum) {
     const legacy = { 'Very fast': 5, 'Fast': 4, 'Average': 3, 'Slow': 2, 'Very Slow': 1 };
     const vals = matchEntries
-      .filter(e => String(e.team) === String(teamNum))
-      .map(m => {
+      .filter(e =>String(e.team) === String(teamNum))
+      .map(m =>{
         const raw = normalizeDetails(m.details)['Speed'];
         if (typeof raw === 'string' && legacy[raw] !== undefined) return legacy[raw];
         return Number(raw);
       })
-      .filter(v => Number.isFinite(v) && v > 0);
+      .filter(v =>Number.isFinite(v) && v >0);
     if (!vals.length) return null;
-    return vals.reduce((a, b) => a + b, 0) / vals.length;
+    return vals.reduce((a, b) =>a + b, 0) / vals.length;
   }
   function getTeamDerivedOpr(teamNum, oprVal, ev) {
     const sc = getTeamScoutAvg(teamNum);
@@ -162,7 +162,7 @@
     const extVal = (oprVal !== null && Number.isFinite(oprVal)) ? oprVal : (typeof sbEpa === 'number' && Number.isFinite(sbEpa) ? sbEpa : null);
     if (extVal === null) return sc.avg;
     if (sc.avg === null) return extVal;
-    const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
+    const officialMatches = matchEntries.filter(e =>String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
     const w = Math.min(0.5, officialMatches / 6);
     return (1 - w) * sc.avg + w * extVal;
   }
@@ -184,9 +184,9 @@
       : null;
     const extAuto = coprAuto !== null ? coprAuto : (typeof sb?.auto === 'number' && Number.isFinite(sb.auto) ? sb.auto : null);
     const extTele = coprTele !== null ? coprTele : (typeof sb?.teleop === 'number' && Number.isFinite(sb.teleop) ? sb.teleop + (typeof sb.endgame === 'number' && Number.isFinite(sb.endgame) ? sb.endgame : 0) : null);
-    const officialMatches = matchEntries.filter(e => String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
+    const officialMatches = matchEntries.filter(e =>String(e.team) === String(teamNum) && !String(e.match || '').toUpperCase().startsWith('PR')).length;
     const w = Math.min(0.5, officialMatches / 6);
-    const fuse = (scVal, extVal) => {
+    const fuse = (scVal, extVal) =>{
       if (extVal === null || !Number.isFinite(extVal)) return scVal;
       if (scVal === null) return extVal;
       return (1 - w) * scVal + w * extVal;
@@ -195,7 +195,7 @@
   }
   function getMedianEventDpr(ev) {
     const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
-    const dprs = Object.values(tbaStatsCache[activeEv]?.oprs?.dprs || {}).filter(v => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
+    const dprs = Object.values(tbaStatsCache[activeEv]?.oprs?.dprs || {}).filter(v =>typeof v === 'number' && Number.isFinite(v)).sort((a, b) =>a - b);
     if (!dprs.length) return null;
     const mid = Math.floor(dprs.length / 2);
     return dprs.length % 2 !== 0 ? dprs[mid] : (dprs[mid - 1] + dprs[mid]) / 2;
@@ -208,56 +208,56 @@
     return med !== null ? (dpr - med) : null;
   }
   function getPitMatchMismatches(teamNum) {
-    const pits = pitEntries.filter(e => String(e.team) === String(teamNum));
-    const matches = matchEntries.filter(e => String(e.team) === String(teamNum));
+    const pits = pitEntries.filter(e =>String(e.team) === String(teamNum));
+    const matches = matchEntries.filter(e =>String(e.team) === String(teamNum));
     if (!matches.length) return [];
     const flags = [];
 
     const shooterTypes = new Set();
     const drivetrainTypes = new Set();
-    matches.forEach(m => {
+    matches.forEach(m =>{
       const d = normalizeDetails(m.details);
       if (d['Shooter type']) shooterTypes.add(String(d['Shooter type']));
       if (d['Drivetrain Type']) drivetrainTypes.add(String(d['Drivetrain Type']));
     });
-    if (shooterTypes.size > 1) {
+    if (shooterTypes.size >1) {
       flags.push(`Shooter type differs across matches: ${[...shooterTypes].join(', ')}`);
     }
-    if (drivetrainTypes.size > 1) {
+    if (drivetrainTypes.size >1) {
       flags.push(`Drivetrain Type differs across matches: ${[...drivetrainTypes].join(', ')}`);
     }
 
     if (pits.length) {
       const pitD = normalizeDetails(pits[0].details);
-      if (pitD['Shooter type'] && shooterTypes.size && [...shooterTypes].some(s => s !== String(pitD['Shooter type']))) {
+      if (pitD['Shooter type'] && shooterTypes.size && [...shooterTypes].some(s =>s !== String(pitD['Shooter type']))) {
         flags.push(`Pit lists Shooter type "${pitD['Shooter type']}", but matches have ${[...shooterTypes].join(', ')}`);
       }
-      if (pitD['Drivetrain Type'] && drivetrainTypes.size && [...drivetrainTypes].some(dt => dt !== String(pitD['Drivetrain Type']))) {
+      if (pitD['Drivetrain Type'] && drivetrainTypes.size && [...drivetrainTypes].some(dt =>dt !== String(pitD['Drivetrain Type']))) {
         flags.push(`Pit lists Drivetrain Type "${pitD['Drivetrain Type']}", but matches have ${[...drivetrainTypes].join(', ')}`);
       }
       if (matches.length >= 2) {
         const capRaw = pitD['Scoring Capabilities'];
         const canShoot = Array.isArray(capRaw) ? capRaw.includes('Shooting') : String(capRaw || '') === 'Shooting';
         const cantShoot = Array.isArray(capRaw) ? (capRaw.includes('None') && !canShoot) : String(capRaw || '') === 'None';
-        const totalBalls = matches.reduce((s, m) => {
+        const totalBalls = matches.reduce((s, m) =>{
           const d = normalizeDetails(m.details);
           return s + (Number(d['Balls in auton']) || 0) + (Number(d['Balls in teleop']) || 0);
         }, 0);
         if (canShoot && totalBalls === 0) {
           flags.push('Pit lists Shooting capability, but 0 balls scored across ' + matches.length + ' matches');
         }
-        if (cantShoot && totalBalls > 0) {
+        if (cantShoot && totalBalls >0) {
           flags.push('Pit lists no Shooting capability (None), but ' + totalBalls + ' balls scored across ' + matches.length + ' matches');
         }
         if (canShoot && shooterTypes.size === 1 && shooterTypes.has('No shooter')) {
           flags.push('Pit lists Shooting capability, but match scouting lists "No shooter"');
         }
         const bps = Number(pitD['Est. Balls Per Second (BPS)']);
-        if (Number.isFinite(bps) && bps > 0) {
-          const avgTeleBalls = matches.reduce((s, m) => s + (Number(normalizeDetails(m.details)['Balls in teleop']) || 0), 0) / matches.length;
+        if (Number.isFinite(bps) && bps >0) {
+          const avgTeleBalls = matches.reduce((s, m) =>s + (Number(normalizeDetails(m.details)['Balls in teleop']) || 0), 0) / matches.length;
           if (bps >= 3 && avgTeleBalls < 8) {
             flags.push(`Pit lists ${bps} BPS, but avg teleop balls is ${avgTeleBalls.toFixed(1)} across ${matches.length} matches`);
-          } else if (bps <= 1 && avgTeleBalls > 25) {
+          } else if (bps <= 1 && avgTeleBalls >25) {
             flags.push(`Pit lists ${bps} BPS, but avg teleop balls is ${avgTeleBalls.toFixed(1)} across ${matches.length} matches`);
           }
         }
@@ -267,10 +267,10 @@
   }
   const tbaStatsCache = {};
   const TBA_CACHE_TTL_MS = 5 * 60 * 1000;
-  window.addEventListener('error', (event) => {
+  window.addEventListener('error', (event) =>{
     if (event && event.message) showGlobalError(event.message);
   });
-  window.addEventListener('unhandledrejection', (event) => {
+  window.addEventListener('unhandledrejection', (event) =>{
     const reason = event && event.reason;
     const msg = reason instanceof Error ? reason.message : String(reason || 'Unhandled network or script error');
     showGlobalError(msg);
@@ -287,7 +287,7 @@
       throw simErr;
     }
     const ctrl = !fetchOpts.signal ? new AbortController() : null;
-    const timer = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
+    const timer = ctrl ? setTimeout(() =>ctrl.abort(), 15000) : null;
     let res;
     try {
       res = await fetch(url, { credentials: 'same-origin', ...fetchOpts, ...(ctrl ? { signal: ctrl.signal } : {}) });
@@ -338,23 +338,23 @@
     const grp = btn?.closest('.nav-group');
     if (!grp) return;
     const wasOpen = grp.classList.contains('open');
-    document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
+    document.querySelectorAll('.nav-group.open').forEach(g =>g.classList.remove('open'));
     if (!wasOpen) grp.classList.add('open');
   }
-  document.addEventListener('click', e => {
+  document.addEventListener('click', e =>{
     if (!e.target?.closest?.('.nav-group')) {
-      document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
+      document.querySelectorAll('.nav-group.open').forEach(g =>g.classList.remove('open'));
     }
   });
 
   function switchView(id, btn) {
     const target = document.getElementById('view-' + id);
     if (!target) return;
-    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
+    document.querySelectorAll('.view').forEach(v =>v.classList.remove('active'));
+    document.querySelectorAll('.nav-btn').forEach(b =>b.classList.remove('active'));
+    document.querySelectorAll('.nav-group.open').forEach(g =>g.classList.remove('open'));
     target.classList.add('active');
-    const navBtn = btn || Array.from(document.querySelectorAll('#mainNav .nav-btn')).find(b => (b.getAttribute('onclick') || '').includes(`'${id}'`));
+    const navBtn = btn || Array.from(document.querySelectorAll('#mainNav .nav-btn')).find(b =>(b.getAttribute('onclick') || '').includes(`'${id}'`));
     if (navBtn) {
       navBtn.classList.add('active');
       const parentToggle = navBtn.closest('.nav-group')?.querySelector('.nav-toggle');
@@ -390,7 +390,7 @@
     if (isViewActive('set-alliances') && typeof renderSetAlliances === 'function') renderSetAlliances(false);
     if (isViewActive('match-schedule') && typeof renderMatchSchedule === 'function') renderMatchSchedule(false);
   }
-  window.addEventListener('hashchange', () => {
+  window.addEventListener('hashchange', () =>{
     if (!isLoggedIn) return;
     const h = (location.hash || '').replace(/^#/, '');
     if (h && document.getElementById('view-' + h)) switchView(h);
@@ -405,7 +405,7 @@
     const mainNav = document.getElementById('mainNav');
     if (mainNav) mainNav.style.display = 'flex';
 
-    document.querySelectorAll('.auth-only').forEach(el => {
+    document.querySelectorAll('.auth-only').forEach(el =>{
       if (currentUserRole !== 'admin' && currentUserRole !== 'scouting_lead' && (el.classList.contains('admin-only') || el.id === 'roleSelect' || el.id === 'confirmRoleBtn')) {
         el.style.display = 'none';
       } else {
@@ -435,7 +435,7 @@
     if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
     if (typeof restoreActiveEvent === 'function') restoreActiveEvent();
     if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
-    if (!isOffline && typeof getOfflineQueue === 'function' && getOfflineQueue().length > 0 && typeof syncOfflineQueue === 'function') {
+    if (!isOffline && typeof getOfflineQueue === 'function' && getOfflineQueue().length >0 && typeof syncOfflineQueue === 'function') {
       syncOfflineQueue();
     }
 
@@ -484,7 +484,7 @@
     window.location.href = '/cdn-cgi/access/logout';
   }
 
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', () =>{
     checkCloudflareAccess(false);
   });
 
@@ -501,7 +501,7 @@
 
   function validateScoutingForm(containerId, msgId) {
     const missing = [];
-    document.querySelectorAll(`#${containerId} .scout-field`).forEach(el => {
+    document.querySelectorAll(`#${containerId} .scout-field`).forEach(el =>{
       if (el.style.display === 'none' || el.dataset.required === 'false') return;
       const type = el.dataset.type;
       const name = el.dataset.name;
@@ -509,8 +509,8 @@
         const inputs = el.querySelectorAll('input[type="number"]');
         if (!inputs[0].value.trim() || !inputs[1].value.trim()) {
           missing.push(name);
-        } else if (parseFloat(inputs[0].value) > parseFloat(inputs[1].value)) {
-          missing.push(`${name} (Min > Max)`);
+        } else if (parseFloat(inputs[0].value) >parseFloat(inputs[1].value)) {
+          missing.push(`${name} (Min >Max)`);
         }
       } else if (type === 'multi') {
         if (!el.querySelector('input[type="checkbox"]:checked')) missing.push(name);
@@ -532,8 +532,8 @@
         if (!c || c.dataset.marked !== 'true') missing.push(name);
       }
     });
-    if (missing.length > 0) {
-      showFormMsg(msgId, `<strong>⚠️ Please fill out all required fields:</strong> ${missing.join(', ')}`, true);
+    if (missing.length >0) {
+      showFormMsg(msgId, `<strong>Please fill out all required fields:</strong>${missing.join(', ')}`, true);
       return false;
     }
     return true;
@@ -542,15 +542,15 @@
   let isOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
   const teamAutoHistory = {};
   async function saveScoutEntry() {
-    if (simMode) { showFormMsg('match-msg', '⚠️ Simulation Mode is active — exit Sim Mode before submitting real scouting data.', true); return; }
+    if (simMode) { showFormMsg('match-msg', 'Simulation Mode is active — exit Sim Mode before submitting real scouting data.', true); return; }
     try {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
-    if (!activeEvent) { showFormMsg('match-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
+    if (!activeEvent) { showFormMsg('match-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
     if (!validateScoutingForm('custom-scouting-metrics', 'match-msg')) return;
     const matchVal = document.getElementById('matchNumSelect').value.trim().toUpperCase();
     const posVal = document.getElementById('matchPosSelect').value;
     const team = document.getElementById('matchTeamSelect').value;
-    if (!matchVal || !posVal || !team) { showFormMsg('match-msg', '⚠️ Please fill out Match Number, Position, and Team before submitting.', true); return; }
+    if (!matchVal || !posVal || !team) { showFormMsg('match-msg', 'Please fill out Match Number, Position, and Team before submitting.', true); return; }
     if (!matchVal.startsWith('PR') && !isOffline) {
       if (!Object.keys(tbaMatchLookup).length) {
         try {
@@ -562,20 +562,20 @@
         } catch (_) {}
       }
       if (Object.keys(tbaMatchLookup).length && !tbaMatchLookup[matchVal]) {
-        showFormMsg('match-msg', `⚠️ Match "${matchVal}" does not exist in the TBA schedule for ${activeEvent}.`, true);
+        showFormMsg('match-msg', `Match "${matchVal}" does not exist in the TBA schedule for ${activeEvent}.`, true);
         return;
       }
     }
-    const isDup = matchEntries.some(e => e.match.toUpperCase() === matchVal && e.pos === posVal);
+    const isDup = matchEntries.some(e =>e.match.toUpperCase() === matchVal && e.pos === posVal);
     if (isDup) {
-      showFormMsg('match-msg', '⚠️ Duplicate blocked: ' + matchVal + ' (' + posVal + ') has already been scouted!', true);
+      showFormMsg('match-msg', 'Duplicate blocked: ' + matchVal + ' (' + posVal + ') has already been scouted!', true);
       return;
     }
     const autoStrokes = [];
-    document.querySelectorAll('#custom-scouting-metrics canvas.field-draw-canvas').forEach(c => {
+    document.querySelectorAll('#custom-scouting-metrics canvas.field-draw-canvas').forEach(c =>{
       if (c.closest('.scout-field')?.style.display === 'none') return;
       if (Array.isArray(c._strokes) && c._strokes.length) {
-        autoStrokes.push(...c._strokes.map(s => s.map(pt => pt.slice())));
+        autoStrokes.push(...c._strokes.map(s =>s.map(pt =>pt.slice())));
       }
     });
     const details = collectFormDetails('custom-scouting-metrics');
@@ -596,14 +596,14 @@
         savedId = res && res.id ? res.id : null;
         const qb = document.getElementById('queue-badge');
         if (qb) { qb.textContent = 'Online'; qb.className = 'badge badge-ok'; }
-        showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">↩️ Undo</button>`, false);
+        showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">Undo</button>`, false);
       } catch (err) {
         if (err && !err.isNetworkError && (!err.status || err.status < 500)) {
-          showFormMsg('match-msg', '⚠️ ' + err.message, true);
+          showFormMsg('match-msg', '' + err.message, true);
           return;
         }
         enqueueOfflineItem('/api/scout', payload);
-        showFormMsg('match-msg', `⚠️ Network unavailable — Match report for Team ${team} saved to offline queue!`, false);
+        showFormMsg('match-msg', `Network unavailable — Match report for Team ${team} saved to offline queue!`, false);
       }
     }
     matchEntries.unshift({ id: savedId, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
@@ -619,19 +619,19 @@
       const tSel = document.getElementById('matchTeamSelect');
       if (tSel) tSel.value = nextTeam || '';
     }
-    } catch (err) { showFormMsg('match-msg', '⚠️ Error: ' + err.message, true); }
+    } catch (err) { showFormMsg('match-msg', 'Error: ' + err.message, true); }
   }
 
   async function savePitReport() {
-    if (simMode) { showFormMsg('pit-msg', '⚠️ Simulation Mode is active — exit Sim Mode before submitting real pit data.', true); return; }
+    if (simMode) { showFormMsg('pit-msg', 'Simulation Mode is active — exit Sim Mode before submitting real pit data.', true); return; }
     try {
       const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
-      if (!activeEvent) { showFormMsg('pit-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
+      if (!activeEvent) { showFormMsg('pit-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
       if (!validateScoutingForm('custom-pit-metrics', 'pit-msg')) return;
       const team = document.getElementById('pitTeamSelect').value;
-      if (!team) { showFormMsg('pit-msg', '⚠️ Please select a Team before submitting.', true); return; }
-      if (pitEntries.some(e => String(e.team) === String(team))) {
-        showFormMsg('pit-msg', `⚠️ Duplicate blocked: Team ${team} already has a pit report!`, true);
+      if (!team) { showFormMsg('pit-msg', 'Please select a Team before submitting.', true); return; }
+      if (pitEntries.some(e =>String(e.team) === String(team))) {
+        showFormMsg('pit-msg', `Duplicate blocked: Team ${team} already has a pit report!`, true);
         return;
       }
       const details = collectFormDetails('custom-pit-metrics');
@@ -649,26 +649,26 @@
             silent: true
           });
           savedId = res && res.id ? res.id : null;
-          showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">↩️ Undo</button>`, false);
+          showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">Undo</button>`, false);
         } catch (err) {
           if (err && !err.isNetworkError && (!err.status || err.status < 500)) {
-            showFormMsg('pit-msg', '⚠️ ' + err.message, true);
+            showFormMsg('pit-msg', '' + err.message, true);
             return;
           }
           enqueueOfflineItem('/api/pit', payload);
-          showFormMsg('pit-msg', `⚠️ Network unavailable — Pit report for Team ${team} saved to offline queue!`, false);
+          showFormMsg('pit-msg', `Network unavailable — Pit report for Team ${team} saved to offline queue!`, false);
         }
       }
       pitEntries.unshift({ id: savedId, team, scout: currentUserName || 'Scout', time: new Date().toLocaleTimeString(), details });
       refreshDependentViews();
       renderScoutingMetrics();
-    } catch (err) { showFormMsg('pit-msg', '⚠️ Error: ' + err.message, true); }
+    } catch (err) { showFormMsg('pit-msg', 'Error: ' + err.message, true); }
   }
 
   // --- Shared Team List ---
   const teams = [];
   function renderTeams() {
-    const opts = teams.map(t => `<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('');
+    const opts = teams.map(t =>`<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('');
     const emptyOpt = '<option value="">-- No Teams Loaded --</option>';
     document.getElementById('matchTeamSelect').innerHTML = teams.length ? '<option value="">Team...</option>' + opts : emptyOpt;
     document.getElementById('pitTeamSelect').innerHTML = teams.length ? opts : emptyOpt;
@@ -680,7 +680,7 @@
       } else {
         evTeamsEl.innerHTML = `<div class="muted" style="font-size:0.85rem; margin-bottom:0.5rem;"><strong>Event Teams (${teams.length}):</strong></div>` +
           '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:0.4rem;">' +
-          teams.map(t => `<div style="background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><strong>Team ${escHtml(t.num)}</strong> — ${escHtml(t.name)}</div>`).join('') +
+          teams.map(t =>`<div style="background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><strong>Team ${escHtml(t.num)}</strong>— ${escHtml(t.name)}</div>`).join('') +
           '</div>';
       }
     }
@@ -691,7 +691,7 @@ const matchEntries = [];
 const pitEntries = [];
 function collectFormDetails(containerId) {
   const obj = {};
-  document.querySelectorAll('#' + containerId + ' .scout-field').forEach(el => {
+  document.querySelectorAll('#' + containerId + ' .scout-field').forEach(el =>{
     if (el.style.display === 'none') return;
     const type = el.dataset.type, name = el.dataset.name;
     const otherText = (el.querySelector('.other-text-input')?.value || '').trim();
@@ -701,7 +701,7 @@ function collectFormDetails(containerId) {
       const i = el.querySelectorAll('input');
       obj[name] = i[0].value + '-' + i[1].value;
     } else if (type === 'multi') {
-      obj[name] = Array.from(el.querySelectorAll('input:checked')).map(x => {
+      obj[name] = Array.from(el.querySelectorAll('input:checked')).map(x =>{
         const lbl = x.parentElement.textContent.trim();
         return (lbl === 'Other' && otherText) ? ('Other: ' + otherText) : lbl;
       });
@@ -729,7 +729,7 @@ async function deleteMatchEntry(i) {
   if (entry && entry.id) {
     try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
   } else if (entry && typeof getOfflineQueue === 'function') {
-    const q = getOfflineQueue().filter(item => !(item.url === '/api/scout' && item.body?.match_num === entry.match && item.body?.position === entry.pos));
+    const q = getOfflineQueue().filter(item =>!(item.url === '/api/scout' && item.body?.match_num === entry.match && item.body?.position === entry.pos));
     saveOfflineQueue(q);
   }
   matchEntries.splice(i, 1);
@@ -741,7 +741,7 @@ async function deletePitEntry(i) {
   if (entry && entry.id) {
     try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
   } else if (entry && typeof getOfflineQueue === 'function') {
-    const q = getOfflineQueue().filter(item => !(item.url === '/api/pit' && String(item.body?.team_num) === String(entry.team)));
+    const q = getOfflineQueue().filter(item =>!(item.url === '/api/pit' && String(item.body?.team_num) === String(entry.team)));
     saveOfflineQueue(q);
   }
   pitEntries.splice(i, 1);
@@ -765,7 +765,7 @@ async function confirmDeleteAll() {
     document.getElementById('delete-all-modal').style.display = 'none';
     matchEntries.length = 0;
     pitEntries.length = 0;
-    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+    Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
     refreshDependentViews();
     return;
   }
@@ -789,26 +789,26 @@ function editScoutingEntry(kind, idx, detailRowId) {
   const d = normalizeDetails(entry.details);
   const colSpan = rowId.startsWith('ins-') ? 9 : (kind === 'pit' ? 4 : 6);
   const containerId = `edit-form-${kind}-${idx}`;
-  const targetMetrics = scoutingMetrics.map((m, i) => ({ m, i })).filter(x => x.m.target === kind);
-  const metricNames = new Set(targetMetrics.map(x => x.m.name));
-  const extraFields = Object.entries(d).filter(([k]) => k !== '_autoStrokes' && !metricNames.has(k));
+  const targetMetrics = scoutingMetrics.map((m, i) =>({ m, i })).filter(x =>x.m.target === kind);
+  const metricNames = new Set(targetMetrics.map(x =>x.m.name));
+  const extraFields = Object.entries(d).filter(([k]) =>k !== '_autoStrokes' && !metricNames.has(k));
 
   const innerHtml = `
     <div id="${containerId}" style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.85rem; margin-bottom:0.65rem;">
-      ${targetMetrics.map(({ m, i }) => renderFieldHTML({ ...m, target: kind }, `edit-${kind}-${idx}-${i}`)).join('')}
+      ${targetMetrics.map(({ m, i }) =>renderFieldHTML({ ...m, target: kind }, `edit-${kind}-${idx}-${i}`)).join('')}
       ${extraFields.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.5rem; margin-top:0.5rem;">
-        ${extraFields.map(([k, v], fi) => `<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" id="edit-${kind}-${idx}-extra-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
+        ${extraFields.map(([k, v], fi) =>`<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" id="edit-${kind}-${idx}-extra-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
       </div>` : ''}
     </div>
     <div style="display:flex; gap:0.4rem;">
-      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx})">💾 Save Changes</button>
+      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx})">Save Changes</button>
       <button class="btn btn-secondary btn-sm" onclick="${rowId.startsWith('ins-') ? 'renderInsights()' : 'renderScoutingData()'}">Cancel</button>
     </div>`;
   row.innerHTML = isTr ? `<td colspan="${colSpan}" style="padding:0.85rem;">${innerHtml}</td>` : innerHtml;
 
   const container = document.getElementById(containerId);
   if (container) {
-    container.querySelectorAll('.scout-field').forEach(el => {
+    container.querySelectorAll('.scout-field').forEach(el =>{
       const type = el.dataset.type;
       const name = el.dataset.name;
       const val = d[name];
@@ -826,9 +826,9 @@ function editScoutingEntry(kind, idx, detailRowId) {
         if (inputs[1]) inputs[1].value = v1;
       } else if (type === 'multi') {
         const arr = Array.isArray(val) ? val : (val ? [String(val)] : []);
-        el.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        el.querySelectorAll('input[type="checkbox"]').forEach(cb =>{
           const lbl = cb.parentElement.textContent.trim();
-          const otherMatch = arr.find(v => String(v).startsWith('Other: '));
+          const otherMatch = arr.find(v =>String(v).startsWith('Other: '));
           if (arr.includes(lbl) || (lbl === 'Other' && otherMatch)) {
             cb.checked = true;
             if (lbl === 'Other' && otherMatch) {
@@ -839,7 +839,7 @@ function editScoutingEntry(kind, idx, detailRowId) {
         });
       } else if (type === 'single' && val !== undefined && val !== '') {
         const strVal = String(val);
-        el.querySelectorAll('input[type="radio"]').forEach(rb => {
+        el.querySelectorAll('input[type="radio"]').forEach(rb =>{
           const lbl = rb.parentElement.textContent.trim();
           if (lbl === strVal || (lbl === 'Other' && strVal.startsWith('Other: '))) {
             rb.checked = true;
@@ -857,14 +857,14 @@ function editScoutingEntry(kind, idx, detailRowId) {
         if (c) {
           drawRebuiltField(c);
           if (Array.isArray(d._autoStrokes) && d._autoStrokes.length) {
-            c._strokes = d._autoStrokes.map(s => s.map(pt => pt.slice()));
+            c._strokes = d._autoStrokes.map(s =>s.map(pt =>pt.slice()));
             c.dataset.marked = 'true';
             const ctx = c.getContext('2d');
             ctx.strokeStyle = '#f97316';
             ctx.lineWidth = 4;
             ctx.lineCap = 'round';
             ctx.lineJoin = 'round';
-            c._strokes.forEach(pts => {
+            c._strokes.forEach(pts =>{
               if (!pts.length) return;
               ctx.beginPath();
               ctx.moveTo(pts[0][0] * c.width, pts[0][1] * c.height);
@@ -877,9 +877,9 @@ function editScoutingEntry(kind, idx, detailRowId) {
       }
     });
     // Wire conditional updates to this edit container
-    container.querySelectorAll('input').forEach(inp => {
-      inp.addEventListener('change', () => updateConditionalFields(containerId));
-      inp.addEventListener('input', () => updateConditionalFields(containerId));
+    container.querySelectorAll('input').forEach(inp =>{
+      inp.addEventListener('change', () =>updateConditionalFields(containerId));
+      inp.addEventListener('input', () =>updateConditionalFields(containerId));
     });
     updateConditionalFields(containerId);
   }
@@ -892,14 +892,14 @@ async function saveEditedEntry(kind, idx) {
   if (!entry || !container) return;
   const updated = collectFormDetails(containerId);
   const autoStrokes = [];
-  container.querySelectorAll('canvas.field-draw-canvas').forEach(c => {
+  container.querySelectorAll('canvas.field-draw-canvas').forEach(c =>{
     if (c.closest('.scout-field')?.style.display === 'none') return;
     if (Array.isArray(c._strokes) && c._strokes.length) {
-      autoStrokes.push(...c._strokes.map(s => s.map(pt => pt.slice())));
+      autoStrokes.push(...c._strokes.map(s =>s.map(pt =>pt.slice())));
     }
   });
   if (autoStrokes.length) updated._autoStrokes = autoStrokes;
-  container.querySelectorAll('input[data-edit-key]').forEach(inp => {
+  container.querySelectorAll('input[data-edit-key]').forEach(inp =>{
     updated[inp.dataset.editKey] = inp.value.trim();
   });
   try {
@@ -920,23 +920,23 @@ function renderScoutingData() {
   const pt = document.getElementById('data-pit-tbody');
   const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
   const canEdit = role === 'admin' || role === 'scouting_lead';
-  if (mt) mt.innerHTML = matchEntries.map((e, i) => {
-    const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">✏️</button>` : '';
+  if (mt) mt.innerHTML = matchEntries.map((e, i) =>{
+    const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">Edit</button>` : '';
     return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button></td></tr>` +
            `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No match entries yet.</td></tr>';
-  if (pt) pt.innerHTML = pitEntries.map((e, i) => {
-    const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('pit', ${i})">✏️</button>` : '';
+  if (pt) pt.innerHTML = pitEntries.map((e, i) =>{
+    const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('pit', ${i})">Edit</button>` : '';
     return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong></td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button></td></tr>` +
     `<tr id="p-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="4" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="4" class="muted">No pit entries yet.</td></tr>';
   const covEl = document.getElementById('scout-coverage-list');
   if (covEl) {
     const counts = {};
-    matchEntries.forEach(e => { const s = e.scout || 'Scout'; counts[s] = (counts[s] || 0) + 1; });
-    const sorted = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+    matchEntries.forEach(e =>{ const s = e.scout || 'Scout'; counts[s] = (counts[s] || 0) + 1; });
+    const sorted = Object.entries(counts).sort((a, b) =>b[1] - a[1]);
     covEl.innerHTML = sorted.length
-      ? sorted.map(([name, cnt]) => `<span class="badge badge-ok">${escHtml(name)}: ${cnt} match${cnt === 1 ? '' : 'es'}</span>`).join('')
+      ? sorted.map(([name, cnt]) =>`<span class="badge badge-ok">${escHtml(name)}: ${cnt} match${cnt === 1 ? '' : 'es'}</span>`).join('')
       : '<span class="muted" style="font-size:0.85rem;">No match scouting entries logged yet.</span>';
   }
 }
@@ -952,7 +952,7 @@ renderScoutingData();
 // --- 2026 FRC REBUILT Field Map Helper ---
   const rebuiltFieldImg = new Image();
   rebuiltFieldImg.src = '/assets/rebuilt_field.png';
-  rebuiltFieldImg.onload = () => {
+  rebuiltFieldImg.onload = () =>{
     clearCanvas();
     const sel = document.getElementById('insightsTeamSelect');
     if (sel && typeof drawHeatmap === 'function') drawHeatmap(sel.value);
@@ -962,7 +962,7 @@ renderScoutingData();
     const ctx = c.getContext('2d');
     const w = c.width, h = c.height;
     ctx.clearRect(0, 0, w, h);
-    if (rebuiltFieldImg.complete && rebuiltFieldImg.naturalWidth > 0) {
+    if (rebuiltFieldImg.complete && rebuiltFieldImg.naturalWidth >0) {
       ctx.drawImage(rebuiltFieldImg, 0, 0, w, h);
     } else {
       ctx.fillStyle = '#0d131d';
@@ -974,7 +974,7 @@ renderScoutingData();
   }
 
   function clearCanvas() {
-    document.querySelectorAll('#custom-scouting-metrics canvas, #custom-pit-metrics canvas').forEach(c => {
+    document.querySelectorAll('#custom-scouting-metrics canvas, #custom-pit-metrics canvas').forEach(c =>{
       c._strokes = [];
       c.dataset.marked = 'false';
       drawRebuiltField(c);
@@ -996,7 +996,7 @@ renderScoutingData();
   function applyRolePermissions(role) {
     const scoutAllowed = new Set(['match', 'pit', 'pitdisplay', 'match-schedule', 'schedule', 'whiteboard', 'scoutdata', 'insights', 'leaderboard', 'picklist', 'comparison', 'set-alliances']);
     const leadAllowed = new Set([...scoutAllowed, 'admin-scheduler', 'admin-builder', 'customize-leaderboard']);
-    document.querySelectorAll('.nav-btn.auth-only').forEach(btn => {
+    document.querySelectorAll('.nav-btn.auth-only').forEach(btn =>{
       const m = (btn.getAttribute('onclick') || '').match(/switchView\('([^']+)'/);
       const view = m ? m[1] : '';
       if (!isLoggedIn) { btn.style.display = 'none'; return; }
@@ -1004,11 +1004,11 @@ renderScoutingData();
       else if (role === 'scouting_lead') btn.style.display = leadAllowed.has(view) ? '' : 'none';
       else btn.style.display = scoutAllowed.has(view) ? '' : 'none';
     });
-    document.querySelectorAll('.admin-only:not(.nav-btn)').forEach(el => {
+    document.querySelectorAll('.admin-only:not(.nav-btn)').forEach(el =>{
       el.style.display = (isLoggedIn && role === 'admin') ? '' : 'none';
     });
-    document.querySelectorAll('#mainNav .nav-group').forEach(grp => {
-      const hasVisible = Array.from(grp.querySelectorAll('.nav-menu .nav-btn')).some(b => b.style.display !== 'none');
+    document.querySelectorAll('#mainNav .nav-group').forEach(grp =>{
+      const hasVisible = Array.from(grp.querySelectorAll('.nav-menu .nav-btn')).some(b =>b.style.display !== 'none');
       grp.style.display = hasVisible ? '' : 'none';
     });
     if (isLoggedIn) {
@@ -1057,9 +1057,9 @@ renderScoutingData();
       b = parseInt(hex.slice(4, 6), 16);
     }
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    const accentText = lum > 0.55 ? '#000000' : '#ffffff';
-    const shift = lum > 0.55 ? -28 : 28;
-    const toHex = v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
+    const accentText = lum >0.55 ? '#000000' : '#ffffff';
+    const shift = lum >0.55 ? -28 : 28;
+    const toHex = v =>Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
     const accentHover = `#${toHex(r + shift)}${toHex(g + shift)}${toHex(b + shift)}`;
     document.documentElement.style.setProperty('--accent', color);
     document.documentElement.style.setProperty('--accent-hover', accentHover);
@@ -1071,7 +1071,7 @@ renderScoutingData();
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ theme_color: color })
-      }).catch(() => {});
+      }).catch(() =>{});
     }
   }
   function toggleThemeMode(mode, skipSave) {
@@ -1101,7 +1101,7 @@ renderScoutingData();
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ theme_mode: m })
-      }).catch(() => {});
+      }).catch(() =>{});
     }
   }
 
@@ -1136,7 +1136,7 @@ renderScoutingData();
       return r ? r.parentElement.textContent.trim() : '';
     }
     if (type === 'multi') {
-      return Array.from(el.querySelectorAll('input[type="checkbox"]:checked')).map(c => c.parentElement.textContent.trim());
+      return Array.from(el.querySelectorAll('input[type="checkbox"]:checked')).map(c =>c.parentElement.textContent.trim());
     }
     if (type === 'text' || type === 'slider' || type === 'pos_int' || type === 'pos_dec') {
       const inp = el.querySelector('input');
@@ -1151,7 +1151,7 @@ renderScoutingData();
 
   function updateConditionalFields(containerId) {
     const fields = Array.from(document.querySelectorAll('#' + containerId + ' .scout-field'));
-    fields.forEach((el, idx) => {
+    fields.forEach((el, idx) =>{
       const cond = (el.dataset.showIf || '').trim();
       if (!cond) {
         el.style.display = 'block';
@@ -1164,7 +1164,7 @@ renderScoutingData();
         if (prev.style.display === 'none') continue;
         const ans = getFieldAnswer(prev);
         const hits = Array.isArray(ans)
-          ? ans.some(v => v.toLowerCase() === cond.toLowerCase())
+          ? ans.some(v =>v.toLowerCase() === cond.toLowerCase())
           : String(ans).toLowerCase() === cond.toLowerCase();
         if (hits) { match = true; break; }
         if (!(prev.dataset.showIf || '').trim()) break;
@@ -1180,11 +1180,11 @@ renderScoutingData();
   function bindFieldDrawCanvas(canvas, onMark) {
     let drawing = false;
     const ctx = canvas.getContext('2d');
-    const getPos = (e) => {
+    const getPos = (e) =>{
       const r = canvas.getBoundingClientRect();
       return [(e.clientX - r.left) * (canvas.width / r.width), (e.clientY - r.top) * (canvas.height / r.height)];
     };
-    canvas.addEventListener('pointerdown', e => {
+    canvas.addEventListener('pointerdown', e =>{
       drawing = true;
       canvas.setPointerCapture?.(e.pointerId);
       canvas.dataset.marked = 'true';
@@ -1199,22 +1199,22 @@ renderScoutingData();
       ctx.moveTo(x, y);
       if (typeof onMark === 'function') onMark();
     });
-    canvas.addEventListener('pointermove', e => {
+    canvas.addEventListener('pointermove', e =>{
       if (!drawing) return;
       const [x, y] = getPos(e);
       ctx.lineTo(x, y);
       ctx.stroke();
       if (canvas._strokes && canvas._strokes.length) canvas._strokes[canvas._strokes.length - 1].push([x / canvas.width, y / canvas.height]);
     });
-    const stop = () => { drawing = false; };
+    const stop = () =>{ drawing = false; };
     canvas.addEventListener('pointerup', stop);
     canvas.addEventListener('pointercancel', stop);
   }
 
   function initFieldDrawCanvases() {
-    document.querySelectorAll('#custom-scouting-metrics canvas.field-draw-canvas, #custom-pit-metrics canvas.field-draw-canvas').forEach(canvas => {
+    document.querySelectorAll('#custom-scouting-metrics canvas.field-draw-canvas, #custom-pit-metrics canvas.field-draw-canvas').forEach(canvas =>{
       const cid = canvas.closest('#custom-scouting-metrics') ? 'custom-scouting-metrics' : 'custom-pit-metrics';
-      bindFieldDrawCanvas(canvas, () => updateConditionalFields(cid));
+      bindFieldDrawCanvas(canvas, () =>updateConditionalFields(cid));
     });
   }
 
@@ -1246,7 +1246,7 @@ renderScoutingData();
       return `<div class="scout-field" data-type="multi" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
         <label style="color:var(--text); display:block; margin-bottom:0.3rem;">${safeName} ${reqStar}</label>${subHtml}
         <div style="display:flex; flex-wrap:wrap; gap:0.75rem;">
-          ${(m.opts || ['Option A', 'Option B']).map(o => `<label style="display:flex; align-items:center; gap:0.3rem; cursor:pointer; font-size:0.88rem;"><input type="checkbox" onchange="const ot=this.closest('.scout-field').querySelector('.other-text-input'); if(ot && this.parentElement.textContent.trim()==='Other') ot.style.display=this.checked?'block':'none'; updateConditionalFields('${cid}');" style="width:auto; margin:0;" /> ${escHtml(o)}</label>`).join('')}
+          ${(m.opts || ['Option A', 'Option B']).map(o =>`<label style="display:flex; align-items:center; gap:0.3rem; cursor:pointer; font-size:0.88rem;"><input type="checkbox" onchange="const ot=this.closest('.scout-field').querySelector('.other-text-input'); if(ot && this.parentElement.textContent.trim()==='Other') ot.style.display=this.checked?'block':'none'; updateConditionalFields('${cid}');" style="width:auto; margin:0;" />${escHtml(o)}</label>`).join('')}
         </div>
       <input type="text" class="other-text-input" placeholder="Other (please specify)..." style="display:none; margin-top:0.4rem; margin-bottom:0;" /></div>`;
     }
@@ -1254,7 +1254,7 @@ renderScoutingData();
       return `<div class="scout-field" data-type="single" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
         <label style="color:var(--text); display:block; margin-bottom:0.3rem;">${safeName} ${reqStar}</label>${subHtml}
         <div style="display:flex; flex-wrap:wrap; gap:0.75rem;">
-          ${(m.opts || ['Yes', 'No']).map((o, idx) => `<label style="display:flex; align-items:center; gap:0.3rem; cursor:pointer; font-size:0.88rem;"><input type="radio" name="radio-${i}" onchange="const ot=this.closest('.scout-field').querySelector('.other-text-input'); if(ot) ot.style.display=(this.parentElement.textContent.trim()==='Other' && this.checked)?'block':'none'; updateConditionalFields('${cid}');" style="width:auto; margin:0;" /> ${escHtml(o)}</label>`).join('')}
+          ${(m.opts || ['Yes', 'No']).map((o, idx) =>`<label style="display:flex; align-items:center; gap:0.3rem; cursor:pointer; font-size:0.88rem;"><input type="radio" name="radio-${i}" onchange="const ot=this.closest('.scout-field').querySelector('.other-text-input'); if(ot) ot.style.display=(this.parentElement.textContent.trim()==='Other' && this.checked)?'block':'none'; updateConditionalFields('${cid}');" style="width:auto; margin:0;" />${escHtml(o)}</label>`).join('')}
         </div>
       <input type="text" class="other-text-input" placeholder="Other (please specify)..." style="display:none; margin-top:0.4rem; margin-bottom:0;" /></div>`;
     }
@@ -1310,21 +1310,21 @@ renderScoutingData();
 
   function renderScoutingMetrics() {
     document.getElementById('custom-scouting-metrics').innerHTML =
-      scoutingMetrics.map((m, i) => m.target === 'match' ? renderFieldHTML(m, i) : '').join('');
+      scoutingMetrics.map((m, i) =>m.target === 'match' ? renderFieldHTML(m, i) : '').join('');
     document.getElementById('custom-pit-metrics').innerHTML =
-      scoutingMetrics.map((m, i) => m.target === 'pit' ? renderFieldHTML(m, i) : '').join('');
+      scoutingMetrics.map((m, i) =>m.target === 'pit' ? renderFieldHTML(m, i) : '').join('');
 
-    const renderList = (target) => {
-      const items = scoutingMetrics.map((m, i) => ({ m, i })).filter(x => x.m.target === target);
-      return items.map(({ m, i }, pos) => {
+    const renderList = (target) =>{
+      const items = scoutingMetrics.map((m, i) =>({ m, i })).filter(x =>x.m.target === target);
+      return items.map(({ m, i }, pos) =>{
         const locked = isProtectedMetric(m);
         return `
         <div id="metric-row-${i}" style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem; background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; font-size:0.82rem; flex-wrap:wrap;">
-          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${m.type})</span> ${locked ? '<span class="badge" title="Analytics-bound: title, type, and options locked">🔒</span>' : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
+          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${m.type})</span>${locked ? '<span class="badge" title="Analytics-bound: title, type, and options locked"></span>' : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
           <div style="display:flex; gap:0.2rem;">
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, -1, '${target}')" ${pos === 0 ? 'disabled' : ''}>↑</button>
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, 1, '${target}')" ${pos === items.length - 1 ? 'disabled' : ''}>↓</button>
-            <button class="btn btn-secondary btn-sm" onclick="editScoutingMetric(${i})">✏️</button>
+            <button class="btn btn-secondary btn-sm" onclick="editScoutingMetric(${i})">Edit</button>
             <button class="btn btn-secondary btn-sm" onclick="removeScoutingMetric(${i})">✕</button>
           </div>
         </div>
@@ -1355,14 +1355,14 @@ renderScoutingData();
     const prev = formUndoStack.pop();
     scoutingMetrics.length = 0;
     scoutingMetrics.push(...prev);
-    formDirty = formUndoStack.length > 0;
+    formDirty = formUndoStack.length >0;
     renderScoutingMetrics();
     const msg = document.getElementById('builder-save-msg');
-    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = '↩️ Undid last Form Builder change.'; }
+    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = 'Undid last Form Builder change.'; }
   }
 
   function moveScoutingMetric(idx, dir, target) {
-    const indices = scoutingMetrics.map((m, i) => m.target === target ? i : -1).filter(i => i !== -1);
+    const indices = scoutingMetrics.map((m, i) =>m.target === target ? i : -1).filter(i =>i !== -1);
     const pos = indices.indexOf(idx);
     const swapPos = pos + dir;
     if (swapPos < 0 || swapPos >= indices.length) return;
@@ -1377,7 +1377,7 @@ renderScoutingData();
     if (!row) return;
     const m = scoutingMetrics[idx];
     const locked = isProtectedMetric(m);
-    const esc = (s) => (s || '').replace(/"/g, '&quot;');
+    const esc = (s) =>(s || '').replace(/"/g, '&quot;');
     const types = [
       ['slider', 'Slider (1-5)'], ['range', 'Range (Min-Max)'], ['multi', 'Multiple Choice'],
       ['single', 'Single Choice'], ['field', 'Field Map (Canvas)'], ['text', 'Text Input'],
@@ -1393,12 +1393,12 @@ renderScoutingData();
           <button class="btn btn-secondary btn-sm" onclick="renderScoutingMetrics()">Cancel</button>
         </div>
       </div>
-      ${locked ? '<div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">🔒 Analytics-bound: you can edit the description/subtitle and move it, but title, type, options, condition, and required status are locked.</div>' : ''}
+      ${locked ? '<div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">Analytics-bound: you can edit the description/subtitle and move it, but title, type, options, condition, and required status are locked.</div>' : ''}
       <div style="display:flex; flex-direction:column; gap:0.35rem;">
         <input type="text" id="edit-metric-${idx}" value="${esc(m.name)}" placeholder="Question / Metric Name" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
         <input type="text" id="edit-sub-${idx}" value="${esc(m.subtitle)}" placeholder="Note / Subtitle (optional)" style="margin:0;" />
         <select id="edit-type-${idx}" ${locked ? 'disabled' : ''} onchange="document.getElementById('edit-opts-wrap-${idx}').style.display=(this.value==='multi'||this.value==='single')?'block':'none'; document.getElementById('edit-range-wrap-${idx}').style.display=(this.value==='range')?'flex':'none';" style="margin:0; ${locked ? 'opacity:0.6;' : ''}">
-          ${types.map(([v, l]) => `<option value="${v}" ${m.type===v?'selected':''}>${l}</option>`).join('')}
+          ${types.map(([v, l]) =>`<option value="${v}" ${m.type===v?'selected':''}>${l}</option>`).join('')}
         </select>
         <div id="edit-opts-wrap-${idx}" style="display:${(m.type==='multi'||m.type==='single')?'block':'none'};">
           <input type="text" id="edit-opts-${idx}" value="${esc((m.opts||[]).join(', '))}" placeholder="Options (comma-sep)" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
@@ -1409,7 +1409,7 @@ renderScoutingData();
         </div>
         <input type="text" id="edit-showif-${idx}" value="${esc(m.showIf)}" placeholder="Only show if previous answer is... (optional)" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
         <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.82rem; cursor:${locked ? 'not-allowed' : 'pointer'}; ${locked ? 'opacity:0.6;' : ''}">
-          <input type="checkbox" id="edit-req-${idx}" ${m.required!==false?'checked':''} ${locked ? 'disabled' : ''} style="width:auto; margin:0;" /> Required question
+          <input type="checkbox" id="edit-req-${idx}" ${m.required!==false?'checked':''} ${locked ? 'disabled' : ''} style="width:auto; margin:0;" />Required question
         </label>
       </div>
     `;
@@ -1425,7 +1425,7 @@ renderScoutingData();
       m.name = name;
       m.type = document.getElementById(`edit-type-${idx}`).value;
       const optsRaw = document.getElementById(`edit-opts-${idx}`).value.trim();
-      m.opts = optsRaw ? optsRaw.split(',').map(s => s.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
+      m.opts = optsRaw ? optsRaw.split(',').map(s =>s.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
       m.min = parseInt(document.getElementById(`edit-min-${idx}`).value) || 1;
       m.max = parseInt(document.getElementById(`edit-max-${idx}`).value) || 10;
       m.showIf = document.getElementById(`edit-showif-${idx}`).value.trim();
@@ -1457,10 +1457,10 @@ renderScoutingData();
     const max = parseInt(document.getElementById('new-metric-max').value) || 10;
     if (!name) {
       const msg = document.getElementById('builder-save-msg');
-      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ Enter a Question / Metric Name first.'; }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Enter a Question / Metric Name first.'; }
       return;
     }
-    const opts = optsRaw ? optsRaw.split(',').map(s => s.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
+    const opts = optsRaw ? optsRaw.split(',').map(s =>s.trim()).filter(Boolean) : ['Option 1', 'Option 2'];
     if (typeof logAudit === 'function') logAudit("Added " + target + " field: " + name);
     pushFormUndo();
     formDirty = true;
@@ -1475,7 +1475,7 @@ renderScoutingData();
   function removeScoutingMetric(i) {
     const m = scoutingMetrics[i];
     if (isProtectedMetric(m)) {
-      const errText = `⚠️ "${m.name}" is locked (analytics-bound) and cannot be deleted.`;
+      const errText = `"${m.name}" is locked (analytics-bound) and cannot be deleted.`;
       const msg = document.getElementById('builder-save-msg');
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = errText; }
       if (typeof showGlobalError === 'function') showGlobalError(errText);
@@ -1492,7 +1492,7 @@ const auditLog = [];
 function renderAuditLog() {
   const el = document.getElementById('audit-log-list');
   if (!el) return;
-  el.innerHTML = auditLog.map(a => '<div style="background:var(--surface-2); padding:0.4rem 0.65rem; border-radius:6px; font-size:0.85rem;"><strong>' + escHtml(a.time) + '</strong> — <code>' + escHtml(a.user) + '</code>: ' + escHtml(a.action) + '</div>').join('') || '<span class="muted">No actions logged yet.</span>';
+  el.innerHTML = auditLog.map(a =>'<div style="background:var(--surface-2); padding:0.4rem 0.65rem; border-radius:6px; font-size:0.85rem;"><strong>' + escHtml(a.time) + '</strong>— <code>' + escHtml(a.user) + '</code>: ' + escHtml(a.action) + '</div>').join('') || '<span class="muted">No actions logged yet.</span>';
 }
 function logAudit(action, isSystem) {
   const actor = (isSystem || !currentUserName) ? 'System' : currentUserName;
@@ -1503,7 +1503,7 @@ function logAudit(action, isSystem) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ actor, action, is_system: Boolean(isSystem || !currentUserName) })
-    }).catch(() => {});
+    }).catch(() =>{});
   }
 }
 async function loadAuditLog() {
@@ -1511,7 +1511,7 @@ async function loadAuditLog() {
     const data = await apiFetch('/api/audit');
     if (data && Array.isArray(data.results)) {
       auditLog.length = 0;
-      data.results.forEach(r => {
+      data.results.forEach(r =>{
         auditLog.push({ time: formatD1Time(r.created_at), user: r.actor || 'System', action: r.action || '' });
       });
       renderAuditLog();
@@ -1571,7 +1571,7 @@ async function saveScoutingForm() {
     const container = document.getElementById('insights-content');
     if (!allowed) {
       container.innerHTML = `<div class="card" style="border-color:var(--red);">
-        <h3>🔒 Access Restricted</h3>
+        <h3>Access Restricted</h3>
         <p class="muted">Your current rank (<code>${role}</code>) does not have permission to view combined Pit &amp; Match Scouting insights.</p>
       </div>`;
       return;
@@ -1596,39 +1596,39 @@ async function saveScoutingForm() {
     const rel = team ? getTeamReliability(team) : null;
     const scoutAvgText = st.count
       ? `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
-          <span><strong>Scout Avg:</strong> ${st.avg.toFixed(2)}</span>
-          <span><strong>Std Dev:</strong> ±${st.stdDev.toFixed(1)}</span>
-          <span><strong>Matches:</strong> ${st.count}</span>
+          <span><strong>Scout Avg:</strong>${st.avg.toFixed(2)}</span>
+          <span><strong>Std Dev:</strong>±${st.stdDev.toFixed(1)}</span>
+          <span><strong>Matches:</strong>${st.count}</span>
           ${trendHtml ? `<span>${trendHtml}</span>` : ''}
         </div>
         <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
-          <span><strong>Max Climb:</strong> ${escHtml(mc.label)}</span>
-          <span><strong>Reliability:</strong> ${rel !== null ? Math.round(rel) + '%' : '—'}</span>
-          <span><strong>Drive Skill:</strong> ${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
-          <span><strong>Speed:</strong> ${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</span>
+          <span><strong>Max Climb:</strong>${escHtml(mc.label)}</span>
+          <span><strong>Reliability:</strong>${rel !== null ? Math.round(rel) + '%' : '—'}</span>
+          <span><strong>Drive Skill:</strong>${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
+          <span><strong>Speed:</strong>${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</span>
         </div>`
       : `<p class="muted" style="font-size:0.88rem; margin-bottom:0.4rem;">No match scouting reports submitted yet for Team ${escHtml(team || '—')}.</p>`;
     const derivedText = derived !== null ? derived.toFixed(2) : '—';
     const mismatches = team ? getPitMatchMismatches(team) : [];
     const mismatchHtml = mismatches.length
-      ? `<div style="margin-top:0.5rem; padding:0.45rem 0.65rem; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid var(--yellow); color:var(--yellow); font-size:0.82rem;">⚠️ <strong>Pit vs Match Check:</strong> ${mismatches.map(escHtml).join(' · ')}</div>`
+      ? `<div style="margin-top:0.5rem; padding:0.45rem 0.65rem; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid var(--yellow); color:var(--yellow); font-size:0.82rem;"><strong>Pit vs Match Check:</strong>${mismatches.map(escHtml).join(' · ')}</div>`
       : '';
 
-    const teamPits = pitEntries.filter(e => String(e.team) === String(team));
+    const teamPits = pitEntries.filter(e =>String(e.team) === String(team));
     container.innerHTML = `<div class="grid-2">
       <div class="card">
-        <h3>📊 Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
+        <h3>Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
         ${scoutAvgText}
         <div style="display:flex; gap:0.75rem; flex-wrap:wrap; font-size:0.85rem;">
-          <span><strong>Derived OPR:</strong> ${derivedText}</span>
-          <span><strong>Auto:</strong> ${split.auto !== null ? split.auto.toFixed(1) : '—'}</span>
-          <span><strong>Teleop:</strong> ${split.tele !== null ? split.tele.toFixed(1) : '—'}</span>
+          <span><strong>Derived OPR:</strong>${derivedText}</span>
+          <span><strong>Auto:</strong>${split.auto !== null ? split.auto.toFixed(1) : '—'}</span>
+          <span><strong>Teleop:</strong>${split.tele !== null ? split.tele.toFixed(1) : '—'}</span>
         </div>
         ${mismatchHtml}
       </div>
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.4rem;">
-          <h3 style="margin:0;">🌐 TBA Official Data — Team ${escHtml(team || '—')}</h3>
+          <h3 style="margin:0;">TBA Official Data — Team ${escHtml(team || '—')}</h3>
           <button class="btn btn-secondary btn-sm" onclick="loadTBAInsightsForTeam(true)">↻ Refresh TBA</button>
         </div>
         <div id="insights-tba-box" style="font-size:0.88rem;">Select an active event to load TBA OPR / DPR / CCWM &amp; COPRs.</div>
@@ -1636,48 +1636,48 @@ async function saveScoutingForm() {
     </div>
     <div class="grid-2" style="margin-top:1.25rem;">
       <div class="card">
-        <h3>🎯 Auto-Path Heatmap — Team ${escHtml(team || '—')}</h3>
+        <h3>Auto-Path Heatmap — Team ${escHtml(team || '—')}</h3>
         <canvas id="insights-heatmap" width="260" height="130" style="width:100%; max-width:300px; border:1px solid var(--border); border-radius:8px;"></canvas>
       </div>
       <div class="card">
-        <h3>🤖 Physical Robot Properties (Pit Scouting) — Team ${escHtml(team || '—')}</h3>
-        ${(() => {
+        <h3>Physical Robot Properties (Pit Scouting) — Team ${escHtml(team || '—')}</h3>
+        ${(() =>{
           if (!teamPits.length) return '<p class="muted" style="font-size:0.88rem;">No pit scouting report submitted yet for Team ' + escHtml(team || '—') + '.</p>';
           const latest = teamPits[0];
           const pitIdx = pitEntries.indexOf(latest);
           const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
           const canEdit = role === 'admin' || role === 'scouting_lead';
-          const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) => k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
+          const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) =>k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
           const propsHtml = rows.length
             ? '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
-              rows.map(([k, v]) => `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
+              rows.map(([k, v]) =>`<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
               '</div>'
             : '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
-          const actionsHtml = `<span style="display:inline-flex; gap:0.25rem; margin-left:0.5rem;">${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="editScoutingEntry('pit', ${pitIdx}, 'ins-pit-edit')">✏️ Edit</button>` : ''}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${pitIdx})">✕</button></span>`;
+          const actionsHtml = `<span style="display:inline-flex; gap:0.25rem; margin-left:0.5rem;">${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="editScoutingEntry('pit', ${pitIdx}, 'ins-pit-edit')">Edit Edit</button>` : ''}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${pitIdx})">✕</button></span>`;
           return `${propsHtml}<p class="muted" style="font-size:0.76rem; margin-top:0.5rem; display:flex; align-items:center; flex-wrap:wrap; gap:0.25rem;">Latest pit report by ${escHtml(latest.scout || 'Scout')}${latest.time ? ' • ' + escHtml(latest.time) : ''} ${actionsHtml}</p><div id="ins-pit-edit" style="display:none; margin-top:0.75rem;"></div>`;
         })()}
       </div>
     </div>
     <div class="card" style="margin-top:1.25rem;">
-      <h3>📋 Match-by-Match Breakdown — Team ${escHtml(team || '—')}</h3>
-      ${(() => {
-        const tm = matchEntries.filter(e => String(e.team) === String(team));
+      <h3>Match-by-Match Breakdown — Team ${escHtml(team || '—')}</h3>
+      ${(() =>{
+        const tm = matchEntries.filter(e =>String(e.team) === String(team));
         if (!tm.length) return '<p class="muted" style="font-size:0.88rem;">No match scouting entries yet for Team ' + escHtml(team || '—') + '.</p>';
         const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
         const canEdit = role === 'admin' || role === 'scouting_lead';
         return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th><th></th></tr></thead><tbody>' +
-          tm.map(m => {
+          tm.map(m =>{
             const globalIdx = matchEntries.indexOf(m);
             const d = normalizeDetails(m.details);
             const autoL = d['Auto Climb'] && d['Auto Climb'] !== 'None' ? 'A:' + String(d['Auto Climb']).replace('Level ', 'L') : '';
             const teleL = d['Endgame Climb'] && d['Endgame Climb'] !== 'None' ? 'T:' + String(d['Endgame Climb']).replace('Level ', 'L') : '';
             const climb = [autoL, teleL].filter(Boolean).join(', ') || 'None';
             const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
-            const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">✏️</button>` : '';
-            const tbaM = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev].find(tmObj => formatTbaMatchLabel(tmObj).toUpperCase() === String(m.match || '').toUpperCase()) : null;
+            const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">Edit</button>` : '';
+            const tbaM = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev].find(tmObj =>formatTbaMatchLabel(tmObj).toUpperCase() === String(m.match || '').toUpperCase()) : null;
             const matchHref = getMatchVideoUrl(tbaM, ev);
             const matchCell = matchHref
-              ? `<a href="${matchHref}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${tbaM ? 'Open match video / TBA page' : 'Open event results on TBA'}">${escHtml(m.match)} 🎥</a>`
+              ? `<a href="${matchHref}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${tbaM ? 'Open match video / TBA page' : 'Open event results on TBA'}">${escHtml(m.match)} Video</a>`
               : `<strong>${escHtml(m.match)}</strong>`;
             return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button></td></tr>` +
               `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
@@ -1694,14 +1694,14 @@ async function saveScoutingForm() {
     const container = document.getElementById('comparison-content');
     if (!container) return;
     const teamOpts = teams.length
-      ? teams.map(t => `<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('')
+      ? teams.map(t =>`<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('')
       : '<option value="">—</option>';
     const numOpts = '<option value="">—</option>' + (teams.length
-      ? teams.map(t => `<option value="${escHtml(t.num)}">${escHtml(t.num)}</option>`).join('')
+      ? teams.map(t =>`<option value="${escHtml(t.num)}">${escHtml(t.num)}</option>`).join('')
       : '');
     container.innerHTML = `
       <div class="card">
-        <h3>⚖️ Team Comparison Mode</h3>
+        <h3>Team Comparison Mode</h3>
         <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
           <select id="cmp-a" style="width:auto; margin:0;">${teamOpts}</select>
           <span class="muted">vs</span>
@@ -1711,7 +1711,7 @@ async function saveScoutingForm() {
         <div id="cmp-out"></div>
       </div>
       <div class="card" style="margin-top:1.25rem;">
-        <h3>⚔️ 3-Team Alliance Simulator</h3>
+        <h3>3-Team Alliance Simulator</h3>
         <p class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;">Pick any 3 teams to see their combined projected Derived OPR.</p>
         <div style="display:flex; gap:0.6rem; align-items:center; flex-wrap:wrap;">
           <select id="sim-t1" onchange="runAllianceSim()" style="width:auto; margin:0;">${numOpts}</select>
@@ -1721,7 +1721,7 @@ async function saveScoutingForm() {
         </div>
       </div>
       <div class="card" style="margin-top:1.25rem;">
-        <h3>⚔️ 6-Team Match Simulator (Red vs Blue)</h3>
+        <h3>6-Team Match Simulator (Red vs Blue)</h3>
         <p class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;">Simulate a full 3v3 match using Derived OPR.</p>
         <div style="display:flex; gap:1rem; align-items:center; flex-wrap:wrap;">
           <div style="display:flex; flex-direction:column; gap:0.4rem;">
@@ -1752,18 +1752,18 @@ async function saveScoutingForm() {
     if (!container) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (!ev) {
-      container.innerHTML = '<div class="card"><h2>🏆 Event Alliances</h2><p class="muted">No active event configured. Select an event in Event Manager.</p></div>';
+      container.innerHTML = '<div class="card"><h2>Event Alliances</h2><p class="muted">No active event configured. Select an event in Event Manager.</p></div>';
       return;
     }
     if (forceRefresh || !tbaAlliancesCache[ev]) {
-      container.innerHTML = '<div class="card"><h2>🏆 Event Alliances</h2><p class="muted">Loading alliances from TBA...</p></div>';
+      container.innerHTML = '<div class="card"><h2>Event Alliances</h2><p class="muted">Loading alliances from TBA...</p></div>';
       try {
         const res = await fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=alliances', { credentials: 'same-origin' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const data = await res.json();
         tbaAlliancesCache[ev] = Array.isArray(data) ? data : [];
       } catch (err) {
-        container.innerHTML = `<div class="card"><h2>🏆 Event Alliances</h2><p style="color:var(--red);">⚠️ Failed to load TBA alliances: ${escHtml(err.message)}</p></div>`;
+        container.innerHTML = `<div class="card"><h2>Event Alliances</h2><p style="color:var(--red);">Failed to load TBA alliances: ${escHtml(err.message)}</p></div>`;
         return;
       }
     }
@@ -1772,7 +1772,7 @@ async function saveScoutingForm() {
     }
     const alliances = tbaAlliancesCache[ev] || [];
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    const fmtTeam = k => {
+    const fmtTeam = k =>{
       if (!k) return '<span class="muted">—</span>';
       const n = k.replace(/^frc/, '');
       return n === '806' ? '<strong>806</strong>' : escHtml(n);
@@ -1781,7 +1781,7 @@ async function saveScoutingForm() {
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
           <div>
-            <h2>🏆 Event Alliances</h2>
+            <h2>Event Alliances</h2>
             <p class="muted" style="font-size:0.85rem;">Official TBA playoff alliances for ${escHtml(ev)}. Backup teams are shown but excluded from Projected Derived OPR.</p>
           </div>
           <button class="btn btn-secondary btn-sm" onclick="renderSetAlliances(true)">↻ Refresh</button>
@@ -1791,11 +1791,11 @@ async function saveScoutingForm() {
           <table>
             <thead><tr><th>Alliance</th><th>Captain</th><th>1st Pick</th><th>2nd Pick</th><th>Backup</th><th>Proj. Derived OPR</th></tr></thead>
             <tbody>
-              ${alliances.map((a, idx) => {
+              ${alliances.map((a, idx) =>{
                 const picks = Array.isArray(a.picks) ? a.picks : [];
                 const backupKey = picks[3] || a.backup?.in || '';
                 let sum = 0, count = 0;
-                picks.slice(0, 3).forEach(k => {
+                picks.slice(0, 3).forEach(k =>{
                   const t = k.replace(/^frc/, '');
                   const oprVal = typeof oprMap[k] === 'number' ? oprMap[k] : null;
                   const d = getTeamDerivedOpr(t, oprVal);
@@ -1842,17 +1842,17 @@ async function saveScoutingForm() {
     { key: 'defScore', label: 'Defense Score' },
     { key: 'tbaCcwm', label: 'TBA CCWM' }
   ];
-  let leaderboardColOrder = LEADERBOARD_COLS_META.map(c => c.key);
+  let leaderboardColOrder = LEADERBOARD_COLS_META.map(c =>c.key);
   function applyLeaderboardColOrder(order) {
     if (!Array.isArray(order)) return;
-    const valid = new Set(LEADERBOARD_COLS_META.map(c => c.key));
-    const next = order.filter(k => valid.has(k));
-    LEADERBOARD_COLS_META.forEach(c => { if (!next.includes(c.key)) next.push(c.key); });
+    const valid = new Set(LEADERBOARD_COLS_META.map(c =>c.key));
+    const next = order.filter(k =>valid.has(k));
+    LEADERBOARD_COLS_META.forEach(c =>{ if (!next.includes(c.key)) next.push(c.key); });
     leaderboardColOrder = next;
   }
   function getOrderedLeaderboardCols() {
-    const byKey = Object.fromEntries(LEADERBOARD_COLS_META.map(c => [c.key, c]));
-    return leaderboardColOrder.map(k => byKey[k]).filter(Boolean);
+    const byKey = Object.fromEntries(LEADERBOARD_COLS_META.map(c =>[c.key, c]));
+    return leaderboardColOrder.map(k =>byKey[k]).filter(Boolean);
   }
   function renderCustomizeLeaderboard() {
     const container = document.getElementById('customize-leaderboard-content');
@@ -1862,18 +1862,18 @@ async function saveScoutingForm() {
       <div class="card" style="max-width:600px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
           <div>
-            <h2>🛠️ Customize Leaderboard</h2>
+            <h2>Customize Leaderboard</h2>
             <p class="muted" style="font-size:0.85rem;">Reorder Leaderboard columns. Columns cannot be renamed or deleted.</p>
           </div>
           <div style="display:flex; gap:0.5rem; align-items:center;">
             <span id="lb-order-msg" class="muted" style="font-size:0.82rem;"></span>
-            <button class="btn btn-sm" onclick="saveLeaderboardColOrder()">💾 Save Order</button>
+            <button class="btn btn-sm" onclick="saveLeaderboardColOrder()">Save Order</button>
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:0.4rem;">
-          ${cols.map((c, idx) => `
+          ${cols.map((c, idx) =>`
             <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.45rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.88rem;">
-              <span><strong>${idx + 1}.</strong> ${escHtml(c.label)}</span>
+              <span><strong>${idx + 1}.</strong>${escHtml(c.label)}</span>
               <div style="display:flex; gap:0.25rem;">
                 <button class="btn btn-secondary btn-sm" onclick="moveLeaderboardCol(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
                 <button class="btn btn-secondary btn-sm" onclick="moveLeaderboardCol(${idx}, 1)" ${idx === cols.length - 1 ? 'disabled' : ''}>↓</button>
@@ -1900,7 +1900,7 @@ async function saveScoutingForm() {
       if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Order saved to D1!'; }
       if (isViewActive('leaderboard')) renderLeaderboard();
     } catch (err) {
-      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ ' + err.message; }
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '' + err.message; }
     }
   }
 
@@ -1917,7 +1917,7 @@ async function saveScoutingForm() {
   function openTeamInInsights(teamNum) {
     const sel = document.getElementById('insightsTeamSelect');
     if (sel) sel.value = String(teamNum);
-    const btn = Array.from(document.querySelectorAll('#mainNav .nav-btn')).find(b => (b.getAttribute('onclick') || '').includes("'insights'"));
+    const btn = Array.from(document.querySelectorAll('#mainNav .nav-btn')).find(b =>(b.getAttribute('onclick') || '').includes("'insights'"));
     switchView('insights', btn);
   }
   function renderLeaderboard() {
@@ -1930,10 +1930,10 @@ async function saveScoutingForm() {
     const rankData = tbaStatsCache[ev]?.rankings || {};
     if (ev && !tbaStatsCache[ev] && !renderLeaderboard._fetching && typeof loadTBAInsightsForTeam === 'function') {
       renderLeaderboard._fetching = true;
-      loadTBAInsightsForTeam(false).finally(() => { renderLeaderboard._fetching = false; renderLeaderboard(); });
+      loadTBAInsightsForTeam(false).finally(() =>{ renderLeaderboard._fetching = false; renderLeaderboard(); });
     }
     const cols = getOrderedLeaderboardCols();
-    thead.innerHTML = '<tr>' + cols.map(c => {
+    thead.innerHTML = '<tr>' + cols.map(c =>{
       const active = leaderboardSort.col === c.key;
       const arrow = active ? (leaderboardSort.dir === 'asc' ? '▲' : '▼') : '⇅';
       return '<th style="text-align:left; padding:0.5rem 0.6rem; border-bottom:1px solid var(--border); white-space:nowrap;">' +
@@ -1946,12 +1946,12 @@ async function saveScoutingForm() {
       return;
     }
 
-    const rows = teams.map(t => {
+    const rows = teams.map(t =>{
       const st = getTeamScoutStats(t.num);
       const split = getTeamDerivedSplit(t.num, ev);
       const mc = getTeamMaxClimb(t.num);
       const rel = getTeamReliability(t.num);
-      const pitCount = pitEntries.filter(p => String(p.team) === String(t.num)).length;
+      const pitCount = pitEntries.filter(p =>String(p.team) === String(t.num)).length;
       const tk = 'frc' + t.num;
       const tbaOpr = typeof oprData.oprs?.[tk] === 'number' ? oprData.oprs[tk] : null;
       return {
@@ -1981,7 +1981,7 @@ async function saveScoutingForm() {
     });
 
     const { col, dir } = leaderboardSort;
-    rows.sort((a, b) => {
+    rows.sort((a, b) =>{
       const va = a[col], vb = b[col];
       if (va === null && vb === null) return a.num - b.num;
       if (va === null) return 1;
@@ -1997,14 +1997,14 @@ async function saveScoutingForm() {
     if (statusEl) {
       statusEl.textContent = rows.length + ' team(s)' + (ev ? ' · Event: ' + ev : '') + ' · Click any row to open Team Insights';
     }
-    const fmt = v => v === null ? '<span class="muted">—</span>' : v.toFixed(1);
-    const fmtTrend = r => {
+    const fmt = v =>v === null ? '<span class="muted">—</span>' : v.toFixed(1);
+    const fmtTrend = r =>{
       if (r.trend === 'up') return `<span style="color:var(--green);">↑ +${r.trendDelta.toFixed(1)}</span>`;
       if (r.trend === 'down') return `<span style="color:var(--red);">↓ ${r.trendDelta.toFixed(1)}</span>`;
       if (r.trend === 'flat') return '<span class="muted">→ 0.0</span>';
       return '<span class="muted">—</span>';
     };
-    const cellFor = (r, key) => {
+    const cellFor = (r, key) =>{
       switch (key) {
         case 'num': return `<td style="padding:0.45rem 0.6rem; font-weight:600;">${r.num}</td>`;
         case 'name': return `<td style="padding:0.45rem 0.6rem;">${escHtml(r.name)}</td>`;
@@ -2031,7 +2031,7 @@ async function saveScoutingForm() {
     };
     tbody.innerHTML = rows.map(r =>
       '<tr style="border-bottom:1px solid var(--border); cursor:pointer;" onclick="openTeamInInsights(' + r.num + ')">' +
-      cols.map(c => cellFor(r, c.key)).join('') +
+      cols.map(c =>cellFor(r, c.key)).join('') +
       '</tr>'
     ).join('');
   }
@@ -2039,19 +2039,19 @@ async function saveScoutingForm() {
     const rows = renderLeaderboard._lastRows || [];
     if (!rows.length) { showGlobalError('No leaderboard data to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
-    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const escCsv = v =>`"${String(v ?? '').replace(/"/g, '""')}"`;
     const cols = getOrderedLeaderboardCols();
-    const headers = cols.map(c => c.label);
+    const headers = cols.map(c =>c.label);
     const lines = [headers.map(escCsv).join(',')];
-    const f = v => v === null ? '' : v.toFixed(1);
-    const csvVal = (r, key) => {
+    const f = v =>v === null ? '' : v.toFixed(1);
+    const csvVal = (r, key) =>{
       if (key === 'maxClimb') return r.maxClimbLabel;
       if (key === 'reliability') return r.reliability === null ? '' : Math.round(r.reliability);
       if (['num', 'name', 'rp', 'matches', 'pitCount'].includes(key)) return r[key] ?? '';
       return f(r[key]);
     };
-    rows.forEach(r => {
-      lines.push(cols.map(c => csvVal(r, c.key)).map(escCsv).join(','));
+    rows.forEach(r =>{
+      lines.push(cols.map(c =>csvVal(r, c.key)).map(escCsv).join(','));
     });
     downloadBlob(lines.join('\n'), `frc806_${ev}_leaderboard.csv`, 'text/csv;charset=utf-8;');
   }
@@ -2116,7 +2116,7 @@ async function saveScoutingForm() {
     const ccwmMap = oprData.ccwms || {};
     if (ev && !tbaStatsCache[ev] && !renderPicklist._fetching && typeof loadTBAInsightsForTeam === 'function') {
       renderPicklist._fetching = true;
-      loadTBAInsightsForTeam(false).finally(() => { renderPicklist._fetching = false; renderPicklist(); });
+      loadTBAInsightsForTeam(false).finally(() =>{ renderPicklist._fetching = false; renderPicklist(); });
     }
     if (!teams.length) {
       if (statusEl) statusEl.textContent = 'No teams loaded. Select an event in Event Manager.';
@@ -2125,29 +2125,29 @@ async function saveScoutingForm() {
     }
 
     const rankedForTop32 = teams
-      .map(t => {
+      .map(t =>{
         const oprVal = typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null;
         return { num: String(t.num), derivedVal: getTeamDerivedOpr(t.num, oprVal) };
       })
-      .filter(x => x.derivedVal !== null)
-      .sort((a, b) => b.derivedVal - a.derivedVal || (Number(a.num) - Number(b.num)));
-    const top32Set = rankedForTop32.length > 32 ? new Set(rankedForTop32.slice(0, 32).map(x => x.num)) : null;
-    const top10Set = new Set(rankedForTop32.slice(0, 10).map(x => x.num));
+      .filter(x =>x.derivedVal !== null)
+      .sort((a, b) =>b.derivedVal - a.derivedVal || (Number(a.num) - Number(b.num)));
+    const top32Set = rankedForTop32.length >32 ? new Set(rankedForTop32.slice(0, 32).map(x =>x.num)) : null;
+    const top10Set = new Set(rankedForTop32.slice(0, 10).map(x =>x.num));
     const medDerivedOpr = rankedForTop32.length ? rankedForTop32[Math.floor(rankedForTop32.length / 2)].derivedVal : null;
 
     const wOpr = parseFloat(document.getElementById('pw-opr')?.value ?? '1');
     const wAuto = parseFloat(document.getElementById('pw-auto')?.value ?? '0');
     const wClimb = parseFloat(document.getElementById('pw-climb')?.value ?? '0');
     const wRel = parseFloat(document.getElementById('pw-rel')?.value ?? '0');
-    const setWVal = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v.toFixed(1); };
+    const setWVal = (id, v) =>{ const el = document.getElementById(id); if (el) el.textContent = v.toFixed(1); };
     setWVal('pw-opr-val', wOpr); setWVal('pw-auto-val', wAuto); setWVal('pw-climb-val', wClimb); setWVal('pw-rel-val', wRel);
     const customWeightsActive = (wOpr !== 1 || wAuto !== 0 || wClimb !== 0 || wRel !== 0);
 
     const off = [], def = [], dnp = [];
-    teams.forEach(t => {
-      const tm = matchEntries.filter(e => String(e.team) === String(t.num));
+    teams.forEach(t =>{
+      const tm = matchEntries.filter(e =>String(e.team) === String(t.num));
       let offCount = 0, defCount = 0, probCount = 0;
-      tm.forEach(m => {
+      tm.forEach(m =>{
         const d = normalizeDetails(m.details);
         if (d['Main Role'] === 'Defense/Ferry') defCount++;
         else if (d['Main Role'] === 'Shooting') offCount++;
@@ -2162,7 +2162,7 @@ async function saveScoutingForm() {
       const defScore = getTeamDefenseScore(t.num, ev);
       const ccwmVal = typeof ccwmMap['frc' + t.num] === 'number' ? ccwmMap['frc' + t.num] : null;
       const derivedVal = getTeamDerivedOpr(t.num, oprVal);
-      const climbPts = mc.rank > 0 ? mc.rank * 10 : 0;
+      const climbPts = mc.rank >0 ? mc.rank * 10 : 0;
       const relBonus = rel !== null ? (rel / 100) * 20 : 0;
       const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (climbPts * wClimb) + (relBonus * wRel);
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -1);
@@ -2170,14 +2170,14 @@ async function saveScoutingForm() {
 
       const isTop10 = top10Set.has(String(t.num));
       const goodDefMehOpr = defScore !== null && defScore <= -5 && (derivedVal === null || medDerivedOpr === null || derivedVal <= medDerivedOpr) && !isTop10;
-      const isDefense = (defCount > offCount) || (goodDefMehOpr && offCount <= defCount + 1);
-      if (probCount > 2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
+      const isDefense = (defCount >offCount) || (goodDefMehOpr && offCount <= defCount + 1);
+      if (probCount >2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
       else if (isDefense) def.push(item);
       else off.push(item);
     });
 
-    const byScore = (a, b) => b.sortScore - a.sortScore || (Number(a.num) - Number(b.num));
-    const byDefScore = (a, b) => {
+    const byScore = (a, b) =>b.sortScore - a.sortScore || (Number(a.num) - Number(b.num));
+    const byDefScore = (a, b) =>{
       if (a.defScore !== null && b.defScore !== null) return a.defScore - b.defScore;
       if (a.defScore !== null) return -1;
       if (b.defScore !== null) return 1;
@@ -2192,10 +2192,10 @@ async function saveScoutingForm() {
     renderPicklist._last = { off, def, dnp };
     const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
     const canNote = effRole === 'admin' || effRole === 'scouting_lead';
-    const renderList = (arr, emptyMsg) => arr.map((item, idx) => {
+    const renderList = (arr, emptyMsg) =>arr.map((item, idx) =>{
       const isPicked = pickedTeamsSet.has(String(item.num));
       const note = picklistNotes[String(item.num)] || '';
-      const f = v => v !== null ? v.toFixed(1) : '—';
+      const f = v =>v !== null ? v.toFixed(1) : '—';
       const trendHtml = item.trend === 'up'
         ? `<span style="color:var(--green);">↑ +${item.trendDelta.toFixed(1)}</span>`
         : item.trend === 'down'
@@ -2207,15 +2207,15 @@ async function saveScoutingForm() {
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
           <strong>#${idx + 1} Team ${escHtml(item.num)} — ${escHtml(item.name)}</strong>
           <div style="display:flex; gap:0.25rem; align-items:center;">
-            ${canNote ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem;" onclick="editPicklistNote('${escHtml(item.num)}', event)" title="Add/edit note">📝</button>` : ''}
+            ${canNote ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem;" onclick="editPicklistNote('${escHtml(item.num)}', event)" title="Add/edit note">Note</button>` : ''}
             ${isPicked ? '<span class="badge badge-warn">Picked</span>' : ''}
           </div>
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
-          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
-          OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · Def Score: <strong>${f(item.defScore)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Problems: <strong>${item.probCount}</strong>
+          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong>· ` : ''}Derived: <strong>${f(item.derivedVal)}</strong>· Scout Avg: <strong>${f(item.scAvg)}</strong>· Trend: <strong>${trendHtml}</strong>· Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
+          OPR: <strong>${f(item.oprVal)}</strong>· DPR: <strong>${f(item.dprVal)}</strong>· Def Score: <strong>${f(item.defScore)}</strong>· CCWM: <strong>${f(item.ccwmVal)}</strong>· Problems: <strong>${item.probCount}</strong>
         </div>
-        ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">📝 ${escHtml(note)}</div>` : ''}
+        ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">${escHtml(note)}</div>` : ''}
       </div>`;
     }).join('') || `<span class="muted" style="font-size:0.84rem;">${emptyMsg}</span>`;
 
@@ -2225,19 +2225,19 @@ async function saveScoutingForm() {
   }
   function resetPicklistWeights() {
     const defaults = { 'pw-opr': '1', 'pw-auto': '0', 'pw-climb': '0', 'pw-rel': '0' };
-    Object.entries(defaults).forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.value = v; });
+    Object.entries(defaults).forEach(([id, v]) =>{ const el = document.getElementById(id); if (el) el.value = v; });
     renderPicklist();
   }
   function exportPicklistCSV() {
     const last = renderPicklist._last;
     if (!last) { showGlobalError('Open Picklist first to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
-    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const escCsv = v =>`"${String(v ?? '').replace(/"/g, '""')}"`;
     const headers = ['Category', 'Rank', 'Team #', 'Name', 'Picked', 'Derived OPR', 'Scout Avg', 'Max Climb', 'OPR', 'DPR', 'CCWM', 'Problems', 'Note'];
     const lines = [headers.map(escCsv).join(',')];
-    [['Offense', last.off], ['Defense', last.def], ['DNP', last.dnp]].forEach(([cat, arr]) => {
-      arr.forEach((item, idx) => {
-        const f = v => v !== null ? v.toFixed(1) : '';
+    [['Offense', last.off], ['Defense', last.def], ['DNP', last.dnp]].forEach(([cat, arr]) =>{
+      arr.forEach((item, idx) =>{
+        const f = v =>v !== null ? v.toFixed(1) : '';
         lines.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), item.mcLabel, f(item.oprVal), f(item.dprVal), f(item.ccwmVal), item.probCount, picklistNotes[String(item.num)] || ''].map(escCsv).join(','));
       });
     });
@@ -2257,7 +2257,7 @@ async function saveScoutingForm() {
   }
 
   function generateSchedule() {
-    const scouts = document.getElementById('sched-scouts').value.split(',').map(s => s.trim()).filter(Boolean);
+    const scouts = document.getElementById('sched-scouts').value.split(',').map(s =>s.trim()).filter(Boolean);
     const len = parseInt(document.getElementById('sched-len').value, 10);
     const start = toMins(document.getElementById('sched-start').value);
     const end = toMins(document.getElementById('sched-end').value);
@@ -2270,13 +2270,13 @@ async function saveScoutingForm() {
       return;
     }
 
-    const counts = Object.fromEntries(scouts.map(s => [s, 0]));
+    const counts = Object.fromEntries(scouts.map(s =>[s, 0]));
     let lastSlotScouts = new Set();
     const rows = [];
 
     for (let t = start; t + len <= end; t += len) {
       const slotEnd = t + len;
-      const overlapsLunch = !isNaN(lStart) && !isNaN(lEnd) && lStart < lEnd && (t < lEnd && slotEnd > lStart);
+      const overlapsLunch = !isNaN(lStart) && !isNaN(lEnd) && lStart < lEnd && (t < lEnd && slotEnd >lStart);
       if (overlapsLunch) {
         rows.push({ time: `${fmtTime(t)} – ${fmtTime(slotEnd)}`, isBreak: true });
         lastSlotScouts = new Set();
@@ -2284,7 +2284,7 @@ async function saveScoutingForm() {
       }
 
       const needed = Math.min(6, scouts.length);
-      const sorted = [...scouts].sort((a, b) => {
+      const sorted = [...scouts].sort((a, b) =>{
         const aConsec = lastSlotScouts.has(a) ? 1 : 0;
         const bConsec = lastSlotScouts.has(b) ? 1 : 0;
         if (aConsec !== bConsec) return aConsec - bConsec;
@@ -2292,37 +2292,37 @@ async function saveScoutingForm() {
       });
 
       const chosen = sorted.slice(0, needed);
-      chosen.forEach(s => counts[s]++);
+      chosen.forEach(s =>counts[s]++);
       lastSlotScouts = new Set(chosen);
 
       rows.push({
         time: `${fmtTime(t)} – ${fmtTime(slotEnd)}`,
-        slots: [0, 1, 2, 3, 4, 5].map(idx => chosen[idx] || '—')
+        slots: [0, 1, 2, 3, 4, 5].map(idx =>chosen[idx] || '—')
       });
     }
 
     const warn = scouts.length < 6
-      ? `<p style="color:var(--yellow); font-size:0.85rem; margin-bottom:0.5rem;">⚠️ Only ${scouts.length} scouts entered (6 needed per match).</p>`
+      ? `<p style="color:var(--yellow); font-size:0.85rem; margin-bottom:0.5rem;">Only ${scouts.length} scouts entered (6 needed per match).</p>`
       : '';
 
-    const makeSelect = (selected) => `
+    const makeSelect = (selected) =>`
       <select class="sched-cell-select" onchange="updateRowBusyStates(this.closest('tr'))" style="margin:0; padding:0.25rem 0.4rem; font-size:0.85rem;">
         ${selected === '—' ? '<option value="—" selected>—</option>' : '<option value="—">—</option>'}
-        ${scouts.map(s => `<option value="${escHtml(s)}" ${s === selected ? 'selected' : ''}>${escHtml(s)}</option>`).join('')}
+        ${scouts.map(s =>`<option value="${escHtml(s)}" ${s === selected ? 'selected' : ''}>${escHtml(s)}</option>`).join('')}
       </select>`;
 
     out.innerHTML = warn + `
       <table>
         <thead><tr><th>Time Slot</th><th>Red 1</th><th>Red 2</th><th>Red 3</th><th>Blue 1</th><th>Blue 2</th><th>Blue 3</th></tr></thead>
         <tbody>
-          ${rows.map(r => r.isBreak
-            ? `<tr><td>${r.time}</td><td colspan="6" style="text-align:center;"><strong>🍽️ Lunch Break</strong></td></tr>`
-            : `<tr><td>${r.time}</td>${r.slots.map(s => `<td>${makeSelect(s)}</td>`).join('')}</tr>`
+          ${rows.map(r =>r.isBreak
+            ? `<tr><td>${r.time}</td><td colspan="6" style="text-align:center;"><strong>Lunch Break</strong></td></tr>`
+            : `<tr><td>${r.time}</td>${r.slots.map(s =>`<td>${makeSelect(s)}</td>`).join('')}</tr>`
           ).join('')}
         </tbody>
       </table>
     `;
-    out.querySelectorAll('tbody tr').forEach(tr => {
+    out.querySelectorAll('tbody tr').forEach(tr =>{
       if (tr.querySelector('select.sched-cell-select')) updateRowBusyStates(tr);
     });
     document.getElementById('saveSchedBtn').style.display = 'inline-block';
@@ -2331,20 +2331,20 @@ async function saveScoutingForm() {
 
   function updateRowBusyStates(tr) {
     const selects = Array.from(tr.querySelectorAll('select.sched-cell-select'));
-    const chosenInRow = selects.map(s => s.value);
+    const chosenInRow = selects.map(s =>s.value);
     const rowCounts = {};
-    chosenInRow.forEach(v => { if (v && v !== '—') rowCounts[v] = (rowCounts[v] || 0) + 1; });
+    chosenInRow.forEach(v =>{ if (v && v !== '—') rowCounts[v] = (rowCounts[v] || 0) + 1; });
 
-    selects.forEach((sel, myIdx) => {
-      if (sel.value !== '—' && rowCounts[sel.value] > 1) {
+    selects.forEach((sel, myIdx) =>{
+      if (sel.value !== '—' && rowCounts[sel.value] >1) {
         sel.style.borderColor = 'var(--red)';
         sel.style.backgroundColor = 'rgba(220,38,38,0.28)';
       } else {
         sel.style.borderColor = '';
         sel.style.backgroundColor = '';
       }
-      const busyOthers = new Set(chosenInRow.filter((v, idx) => idx !== myIdx && v !== '—'));
-      Array.from(sel.options).forEach(opt => {
+      const busyOthers = new Set(chosenInRow.filter((v, idx) =>idx !== myIdx && v !== '—'));
+      Array.from(sel.options).forEach(opt =>{
         if (busyOthers.has(opt.value)) {
           opt.style.backgroundColor = '#dc2626';
           opt.style.color = '#ffffff';
@@ -2366,14 +2366,14 @@ async function saveScoutingForm() {
     }
     const posNames = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
     const found = [];
-    publishedAssignments.forEach(row => {
-      row.slots.forEach((name, idx) => {
+    publishedAssignments.forEach(row =>{
+      row.slots.forEach((name, idx) =>{
         if (name.toLowerCase() === currentUserName.toLowerCase()) {
           found.push(`${posNames[idx]} (${row.time})`);
         }
       });
     });
-    if (found.length > 0) {
+    if (found.length >0) {
       badge.style.display = 'inline-block';
       badge.textContent = `Assigned: ${found[0]}`;
       const posOnly = found[0].split(' (')[0];
@@ -2386,14 +2386,14 @@ async function saveScoutingForm() {
 
   function importScoutSchedulePosition() {
     if (!publishedAssignments.length) {
-      showFormMsg('match-msg', '⚠️ No scouting schedule has been published yet.', true);
+      showFormMsg('match-msg', 'No scouting schedule has been published yet.', true);
       return;
     }
     if (!currentUserName) {
-      showFormMsg('match-msg', '⚠️ Could not determine your scout name.', true);
+      showFormMsg('match-msg', 'Could not determine your scout name.', true);
       return;
     }
-    const parseTimeToMins = str => {
+    const parseTimeToMins = str =>{
       const m = String(str || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
       if (!m) return null;
       let h = Number(m[1]);
@@ -2406,8 +2406,8 @@ async function saveScoutingForm() {
     const now = new Date();
     const nowMins = now.getHours() * 60 + now.getMinutes();
     const posNames = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
-    const currentRow = publishedAssignments.find(row => {
-      const parts = String(row.time || '').split('-').map(s => s.trim());
+    const currentRow = publishedAssignments.find(row =>{
+      const parts = String(row.time || '').split('-').map(s =>s.trim());
       if (parts.length < 2) return false;
       const start = parseTimeToMins(parts[0]);
       const end = parseTimeToMins(parts[1]);
@@ -2415,12 +2415,12 @@ async function saveScoutingForm() {
       return nowMins >= start && nowMins < end;
     });
     if (!currentRow) {
-      showFormMsg('match-msg', '⚠️ No scouting shift is scheduled for the current time.', true);
+      showFormMsg('match-msg', 'No scouting shift is scheduled for the current time.', true);
       return;
     }
-    const idx = (currentRow.slots || []).findIndex(name => String(name || '').trim().toLowerCase() === currentUserName.toLowerCase());
+    const idx = (currentRow.slots || []).findIndex(name =>String(name || '').trim().toLowerCase() === currentUserName.toLowerCase());
     if (idx === -1) {
-      showFormMsg('match-msg', `⚠️ You (${currentUserName}) are not scheduled for the current shift (${currentRow.time}).`, true);
+      showFormMsg('match-msg', `You (${currentUserName}) are not scheduled for the current shift (${currentRow.time}).`, true);
       return;
     }
     const posSel = document.getElementById('matchPosSelect');
@@ -2433,34 +2433,34 @@ async function saveScoutingForm() {
     const msg = document.getElementById('sched-save-msg');
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
     if (!activeEvent) {
-      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ No active event configured. Select an event in Event Manager first.'; }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'No active event configured. Select an event in Event Manager first.'; }
       return;
     }
     let hasDuplicate = false;
-    out.querySelectorAll('tbody tr').forEach(tr => {
+    out.querySelectorAll('tbody tr').forEach(tr =>{
       const selects = Array.from(tr.querySelectorAll('select.sched-cell-select'));
       if (selects.length === 6) {
-        const vals = selects.map(s => s.value).filter(v => v && v !== '—');
+        const vals = selects.map(s =>s.value).filter(v =>v && v !== '—');
         if (new Set(vals).size !== vals.length) hasDuplicate = true;
       }
     });
     if (hasDuplicate) {
       msg.style.color = 'var(--red)';
-      msg.textContent = '⚠️ Cannot save: duplicate scout(s) in the same time slot (highlighted in red).';
+      msg.textContent = 'Cannot save: duplicate scout(s) in the same time slot (highlighted in red).';
       return;
     }
 
     const clone = out.cloneNode(true);
     publishedAssignments = [];
-    clone.querySelectorAll('tbody tr').forEach(tr => {
+    clone.querySelectorAll('tbody tr').forEach(tr =>{
       const selects = tr.querySelectorAll('select.sched-cell-select');
       if (selects.length === 6) {
         const time = tr.cells[0].textContent;
-        const slots = Array.from(selects).map(s => s.value);
+        const slots = Array.from(selects).map(s =>s.value);
         publishedAssignments.push({ time, slots });
       }
     });
-    clone.querySelectorAll('select.sched-cell-select').forEach(sel => {
+    clone.querySelectorAll('select.sched-cell-select').forEach(sel =>{
       const strong = document.createElement('strong');
       strong.textContent = sel.value;
       sel.replaceWith(strong);
@@ -2472,7 +2472,7 @@ async function saveScoutingForm() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          rows: publishedAssignments.map(r => ({
+          rows: publishedAssignments.map(r =>({
             time_slot: r.time,
             red1: r.slots[0] || '', red2: r.slots[1] || '', red3: r.slots[2] || '',
             blue1: r.slots[3] || '', blue2: r.slots[4] || '', blue3: r.slots[5] || ''
@@ -2493,7 +2493,7 @@ async function saveScoutingForm() {
   async function deleteCurrentSchedule() {
     const msg = document.getElementById('sched-save-msg');
     if (!publishedAssignments.length) {
-      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ No published schedule to delete.'; }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'No published schedule to delete.'; }
       else if (typeof showGlobalError === 'function') showGlobalError('No published schedule to delete.');
       return;
     }
@@ -2521,7 +2521,7 @@ function runAllianceSim() {
   const out = document.getElementById('sim-result');
   if (!out) return;
   let sum = 0, count = 0;
-  ['sim-t1', 'sim-t2', 'sim-t3'].forEach(id => {
+  ['sim-t1', 'sim-t2', 'sim-t3'].forEach(id =>{
     const teamNum = document.getElementById(id)?.value || '';
     if (!teamNum) return;
     const oprVal = typeof oprMap['frc' + teamNum] === 'number' ? oprMap['frc' + teamNum] : null;
@@ -2537,9 +2537,9 @@ function runMatchSim() {
   const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
   const out = document.getElementById('match-sim-result');
   if (!out) return;
-  const sumFor = ids => {
+  const sumFor = ids =>{
     let sum = 0, count = 0;
-    ids.forEach(id => {
+    ids.forEach(id =>{
       const t = document.getElementById(id)?.value || '';
       if (!t) return;
       const oprVal = typeof oprMap['frc' + t] === 'number' ? oprMap['frc' + t] : null;
@@ -2555,8 +2555,8 @@ function runMatchSim() {
     return;
   }
   out.innerHTML =
-    `<span style="color:var(--red);"><strong>Red:</strong> ${r.sum.toFixed(1)}</span> &nbsp;vs&nbsp; ` +
-    `<span style="color:var(--cyan);"><strong>Blue:</strong> ${b.sum.toFixed(1)}</span> → ` +
+    `<span style="color:var(--red);"><strong>Red:</strong>${r.sum.toFixed(1)}</span>&nbsp;vs&nbsp; ` +
+    `<span style="color:var(--cyan);"><strong>Blue:</strong>${b.sum.toFixed(1)}</span>→ ` +
     `<strong>${r.sum >= b.sum ? 'RED' : 'BLUE'}</strong>`;
 }
 
@@ -2564,7 +2564,7 @@ let pitDisplaySubtab = 'all';
 let pitDisplayRotateTimer = null;
 function setPitDisplaySubtab(tab) {
   pitDisplaySubtab = ['all', 'next', 'brief', 'rankings'].includes(tab) ? tab : 'all';
-  ['all', 'next', 'brief', 'rankings'].forEach(t => {
+  ['all', 'next', 'brief', 'rankings'].forEach(t =>{
     const btn = document.getElementById('pd-tab-' + t);
     if (btn) btn.className = 'btn btn-sm' + (t === pitDisplaySubtab ? '' : ' btn-secondary');
   });
@@ -2581,7 +2581,7 @@ function togglePitDisplayAutoRotate(enabled) {
   const order = ['next', 'brief', 'rankings'];
   let idx = Math.max(0, order.indexOf(pitDisplaySubtab));
   setPitDisplaySubtab(order[idx]);
-  pitDisplayRotateTimer = setInterval(() => {
+  pitDisplayRotateTimer = setInterval(() =>{
     if (!document.hidden && isViewActive('pitdisplay')) {
       idx = (idx + 1) % order.length;
       setPitDisplaySubtab(order[idx]);
@@ -2611,14 +2611,14 @@ async function refreshPitDisplay() {
   if (rankBody) {
     const rankMap = tbaStatsCache[ev]?.rankings || {};
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    const ranked = teams.map(t => ({
+    const ranked = teams.map(t =>({
       num: String(t.num),
       name: t.name || '',
       rp: typeof rankMap['frc' + t.num] === 'number' ? rankMap['frc' + t.num] : null,
       opr: typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null
-    })).sort((a, b) => (b.rp ?? -1) - (a.rp ?? -1) || (b.opr ?? -999) - (a.opr ?? -999));
+    })).sort((a, b) =>(b.rp ?? -1) - (a.rp ?? -1) || (b.opr ?? -999) - (a.opr ?? -999));
     if (ranked.length) {
-      rankBody.innerHTML = `<div style="overflow-x:auto;"><table><thead><tr><th>#</th><th>Team</th><th>RP</th><th>TBA OPR</th></tr></thead><tbody>${ranked.slice(0, 16).map((r, i) => `<tr style="${r.num === '806' ? 'background:rgba(56,189,248,0.14); font-weight:700;' : ''}"><td>${i + 1}</td><td>${escHtml(r.num)} — ${escHtml(r.name)}</td><td>${r.rp !== null ? r.rp : '—'}</td><td>${r.opr !== null ? r.opr.toFixed(1) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+      rankBody.innerHTML = `<div style="overflow-x:auto;"><table><thead><tr><th>#</th><th>Team</th><th>RP</th><th>TBA OPR</th></tr></thead><tbody>${ranked.slice(0, 16).map((r, i) =>`<tr style="${r.num === '806' ? 'background:rgba(56,189,248,0.14); font-weight:700;' : ''}"><td>${i + 1}</td><td>${escHtml(r.num)} — ${escHtml(r.name)}</td><td>${r.rp !== null ? r.rp : '—'}</td><td>${r.opr !== null ? r.opr.toFixed(1) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
     } else {
       rankBody.textContent = 'No ranking data loaded yet.';
     }
@@ -2628,7 +2628,7 @@ async function refreshPitDisplay() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const nexus = await res.json();
     const matches = Array.isArray(nexus.matches) ? nexus.matches : [];
-    const next = matches.find(m => m.status !== 'On field' && ((m.redTeams || []).includes('806') || (m.blueTeams || []).includes('806')));
+    const next = matches.find(m =>m.status !== 'On field' && ((m.redTeams || []).includes('806') || (m.blueTeams || []).includes('806')));
     if (next) {
       const isRed = (next.redTeams || []).includes('806');
       const allianceTeams = isRed ? (next.redTeams || []) : (next.blueTeams || []);
@@ -2637,22 +2637,22 @@ async function refreshPitDisplay() {
       if (mEl) mEl.textContent = next.label || '—';
       if (qEl) qEl.textContent = 'Status: ' + (next.status || 'Scheduled');
       if (aEl) aEl.textContent = (isRed ? 'RED ' : 'BLUE ') + (pos || '');
-      if (pEl) pEl.textContent = 'Partners: ' + allianceTeams.filter(t => t !== '806').join(', ');
+      if (pEl) pEl.textContent = 'Partners: ' + allianceTeams.filter(t =>t !== '806').join(', ');
       if (oEl) oEl.textContent = oppTeams.join(' • ');
       const briefEl = document.getElementById('pd-alliance-brief');
       if (briefEl) {
         const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-        const renderTeamBrief = t => {
+        const renderTeamBrief = t =>{
           const sc = getTeamScoutAvg(t);
           const mc = getTeamMaxClimb(t);
           const rel = getTeamReliability(t);
           const opr = typeof oprMap['frc' + t] === 'number' ? oprMap['frc' + t].toFixed(1) : '—';
           return `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.84rem; cursor:pointer;" onclick="openTeamInInsights('${escHtml(t)}')">
             <strong>Team ${escHtml(t)}${t === '806' ? ' (Us)' : ''}</strong><br/>
-            <span class="muted">Scout Avg:</span> <strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong> ·
-            <span class="muted">Climb:</span> <strong>${escHtml(mc.label)}</strong> ·
-            <span class="muted">Rel:</span> <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> ·
-            <span class="muted">OPR:</span> <strong>${opr}</strong>
+            <span class="muted">Scout Avg:</span><strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong>·
+            <span class="muted">Climb:</span><strong>${escHtml(mc.label)}</strong>·
+            <span class="muted">Rel:</span><strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong>·
+            <span class="muted">OPR:</span><strong>${opr}</strong>
           </div>`;
         };
         briefEl.innerHTML = `<div class="grid-2">
@@ -2680,7 +2680,7 @@ async function refreshPitDisplay() {
   }
 }
 
-setInterval(() => {
+setInterval(() =>{
   if (!document.hidden && document.getElementById('view-pitdisplay')?.classList.contains('active')) {
     refreshPitDisplay();
   }
@@ -2716,7 +2716,7 @@ setInterval(() => {
         const data = await res.json();
         tbaMatchesCache[ev] = Array.isArray(data) ? data : [];
       } catch (err) {
-        if (statusEl) statusEl.textContent = '⚠️ Failed to load TBA schedule: ' + err.message;
+        if (statusEl) statusEl.textContent = 'Failed to load TBA schedule: ' + err.message;
         return;
       }
     }
@@ -2729,21 +2729,21 @@ setInterval(() => {
         if (sbRes.ok) {
           const sbList = await sbRes.json();
           const sbMap = {};
-          if (Array.isArray(sbList)) sbList.forEach(sm => { if (sm.key) sbMap[sm.key] = sm; });
+          if (Array.isArray(sbList)) sbList.forEach(sm =>{ if (sm.key) sbMap[sm.key] = sm; });
           sbMatchesCache[ev] = sbMap;
         }
       } catch (_) {}
     }
 
     const only806 = document.getElementById('schedule-only-806')?.checked !== false;
-    const matches = [...(tbaMatchesCache[ev] || [])].filter(m => {
+    const matches = [...(tbaMatchesCache[ev] || [])].filter(m =>{
       if (!only806) return true;
       const rKeys = m.alliances?.red?.team_keys || [];
       const bKeys = m.alliances?.blue?.team_keys || [];
       return rKeys.includes('frc806') || bKeys.includes('frc806');
     });
     const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
-    matches.sort((a, b) => (order[a.comp_level] || 9) - (order[b.comp_level] || 9) || (a.set_number - b.set_number) || (a.match_number - b.match_number));
+    matches.sort((a, b) =>(order[a.comp_level] || 9) - (order[b.comp_level] || 9) || (a.set_number - b.set_number) || (a.match_number - b.match_number));
 
     if (!matches.length) {
       const scope = only806 ? 'Team 806 ' : '';
@@ -2753,30 +2753,30 @@ setInterval(() => {
     }
 
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    const fmtTeams = keys => (keys || []).map(k => {
+    const fmtTeams = keys =>(keys || []).map(k =>{
       const n = k.replace(/^frc/, '');
       return n === '806' ? '<strong>806</strong>' : escHtml(n);
     }).join(', ');
-    const projWithDef = (ownKeys, oppKeys) => {
+    const projWithDef = (ownKeys, oppKeys) =>{
       let sum = 0, hasOpr = false;
-      (ownKeys || []).forEach(k => {
+      (ownKeys || []).forEach(k =>{
         if (typeof oprMap[k] === 'number') { sum += oprMap[k]; hasOpr = true; }
       });
-      (oppKeys || []).forEach(k => {
+      (oppKeys || []).forEach(k =>{
         const defAdj = getTeamDefenseScore(k.replace(/^frc/, ''), ev);
         if (defAdj !== null && defAdj < 0) sum += defAdj;
       });
       return hasOpr ? Math.max(0, sum) : null;
     };
-    const wlTag = (us, them) => {
+    const wlTag = (us, them) =>{
       if (us === them) return ' <span class="badge badge-warn">Tie</span>';
-      return us > them
+      return us >them
         ? ' <span class="badge badge-ok">Win</span>'
         : ' <span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);">Loss</span>';
     };
 
     if (statusEl) statusEl.textContent = `${matches.length}${only806 ? ' Team 806' : ''} match(es) · Event: ${ev}`;
-    tbody.innerHTML = matches.map(m => {
+    tbody.innerHTML = matches.map(m =>{
       const lbl = formatTbaMatchLabel(m);
       const rKeys = m.alliances?.red?.team_keys || [];
       const bKeys = m.alliances?.blue?.team_keys || [];
@@ -2790,7 +2790,7 @@ setInterval(() => {
       const hasAct = typeof rAct === 'number' && rAct >= 0 && typeof bAct === 'number' && bAct >= 0;
       const actWL = (hasAct && has806) ? wlTag(isRed806 ? rAct : bAct, isRed806 ? bAct : rAct) : '';
       const actHtml = hasAct
-        ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span> - <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>${actWL}`
+        ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span>- <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>${actWL}`
         : '<span class="muted">—</span>';
       const sbMatch = sbMatchesCache[ev]?.[m.key];
       const rawRedProb = typeof sbMatch?.pred?.red_win_prob === 'number' ? sbMatch.pred.red_win_prob : null;
@@ -2805,21 +2805,21 @@ setInterval(() => {
           sbBadge = ` <span class="badge" style="color:${favRed ? 'var(--red)' : 'var(--cyan)'};" title="Statbotics Win Probability">SB ${favRed ? 'R' : 'B'} ${pct}%</span>`;
         }
       }
-      const fmtProj = (rVal, bVal, withSb) => {
+      const fmtProj = (rVal, bVal, withSb) =>{
         const badge = withSb ? sbBadge : '';
         if (rVal === null || bVal === null) return badge || '<span class="muted">—</span>';
         const wl = has806 ? wlTag(isRed806 ? rVal : bVal, isRed806 ? bVal : rVal) : '';
-        return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}${badge}`;
+        return `<span style="color:var(--red);">${rVal.toFixed(0)}</span>- <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}${badge}`;
       };
-      const scoutedCount = matchEntries.filter(e => String(e.match || '').trim().toUpperCase() === lbl.toUpperCase()).length;
+      const scoutedCount = matchEntries.filter(e =>String(e.match || '').trim().toUpperCase() === lbl.toUpperCase()).length;
       const scoutAlert = hasAct
         ? (scoutedCount < 6
-          ? ` <span class="badge badge-warn" title="Missing scouted robots (${scoutedCount}/6)">⚠️ ${scoutedCount}/6</span>`
+          ? ` <span class="badge badge-warn" title="Missing scouted robots (${scoutedCount}/6)">${scoutedCount}/6</span>`
           : ` <span class="badge badge-ok" title="All 6 robots scouted">✓ 6/6</span>`)
         : '';
       const matchHref = getMatchVideoUrl(m, ev);
       const matchLink = matchHref
-        ? `<a href="${matchHref}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700; text-decoration:none;" title="Open match video / TBA page">${escHtml(lbl)} 🎥</a>`
+        ? `<a href="${matchHref}" target="_blank" rel="noopener" style="color:var(--accent); font-weight:700; text-decoration:none;" title="Open match video / TBA page">${escHtml(lbl)} Video</a>`
         : `<strong>${escHtml(lbl)}</strong>`;
       return `<tr>
         <td>${matchLink}${scoutAlert}</td>
@@ -2843,7 +2843,7 @@ setInterval(() => {
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    strokes.forEach(pts => {
+    strokes.forEach(pts =>{
       if (!Array.isArray(pts) || !pts.length) return;
       if (pts.length === 1) {
         ctx.beginPath();
@@ -2868,7 +2868,7 @@ setInterval(() => {
     msg.textContent = '';
     if (!key || !/^\d{4}[a-z0-9]+$/.test(key)) {
       msg.style.color = 'var(--red)';
-      msg.textContent = '⚠️ Invalid TBA event key (expected e.g. 2026nytr).';
+      msg.textContent = 'Invalid TBA event key (expected e.g. 2026nytr).';
       return;
     }
     try {
@@ -2879,19 +2879,19 @@ setInterval(() => {
       const tRes = await fetch('/api/tba?event=' + encodeURIComponent(key) + '&endpoint=teams/simple');
       if (!tRes.ok) throw new Error('Could not load event team list (HTTP ' + tRes.status + ')');
       const tList = await tRes.json();
-      if (!Array.isArray(tList) || !tList.some(t => Number(t.team_number) === 806)) {
+      if (!Array.isArray(tList) || !tList.some(t =>Number(t.team_number) === 806)) {
         msg.style.color = 'var(--red)';
-        msg.textContent = '⚠️ Event "' + key + '" does not include Team 806.';
+        msg.textContent = 'Event "' + key + '" does not include Team 806.';
         return;
       }
       teams.length = 0;
-      tList.sort((a, b) => a.team_number - b.team_number).forEach(t => {
+      tList.sort((a, b) =>a.team_number - b.team_number).forEach(t =>{
         teams.push({ num: String(t.team_number), name: t.nickname || t.name || ('Team ' + t.team_number) });
       });
       if (typeof renderTeams === 'function') renderTeams();
       if (typeof renderInsights === 'function') renderInsights();
       const sel = document.getElementById('eventChooser');
-      if (![...sel.options].some(o => o.value === key)) {
+      if (![...sel.options].some(o =>o.value === key)) {
         const opt = document.createElement('option');
         opt.value = key;
         opt.textContent = key + (data.name ? ' (' + data.name + ')' : '');
@@ -2904,7 +2904,7 @@ setInterval(() => {
       msg.textContent = '✓ Added and activated event "' + key + '".';
     } catch (err) {
       msg.style.color = 'var(--red)';
-      msg.textContent = '⚠️ TBA inaccessible (no API key configured or invalid event "' + key + '").';
+      msg.textContent = 'TBA inaccessible (no API key configured or invalid event "' + key + '").';
     }
   }
   async function deleteSelectedEvent() {
@@ -2912,13 +2912,13 @@ setInterval(() => {
     const msg = document.getElementById('addEventMsg');
     const ev = (sel?.value || '').trim();
     if (!ev) {
-      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ Select an event first to delete.'; }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Select an event first to delete.'; }
       return;
     }
     if (!confirm('Permanently delete event "' + ev + '" and ALL of its Match Scouting and Pit Scouting data from D1?')) return;
     try {
       await apiFetch('/api/reset?event=' + encodeURIComponent(ev), { method: 'DELETE' });
-      const opt = [...sel.options].find(o => o.value === ev);
+      const opt = [...sel.options].find(o =>o.value === ev);
       if (opt) opt.remove();
       sel.value = '';
       if (typeof tbaStatsCache !== 'undefined') delete tbaStatsCache[ev];
@@ -2930,7 +2930,7 @@ setInterval(() => {
       await onEventChange();
       if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data.'; }
     } catch (err) {
-      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ ' + err.message; }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '' + err.message; }
     }
   }
   async function onEventChange(skipSave) {
@@ -2940,7 +2940,7 @@ setInterval(() => {
     else localStorage.removeItem('frc806_active_event');
 
     if (!skipSave && sel) {
-      const events = [...sel.options].filter(o => o.value).map(o => ({ key: o.value, label: o.textContent }));
+      const events = [...sel.options].filter(o =>o.value).map(o =>({ key: o.value, label: o.textContent }));
       try {
         await apiFetch('/api/settings', {
           method: 'POST',
@@ -2951,7 +2951,7 @@ setInterval(() => {
     }
 
     if (typeof tbaMatchLookup === 'object') {
-      Object.keys(tbaMatchLookup).forEach(k => delete tbaMatchLookup[k]);
+      Object.keys(tbaMatchLookup).forEach(k =>delete tbaMatchLookup[k]);
     }
     if (ev) {
       try {
@@ -2960,7 +2960,7 @@ setInterval(() => {
           const tList = await tRes.json();
           if (Array.isArray(tList)) {
             teams.length = 0;
-            tList.sort((a, b) => a.team_number - b.team_number).forEach(t => {
+            tList.sort((a, b) =>a.team_number - b.team_number).forEach(t =>{
               teams.push({ num: String(t.team_number), name: t.nickname || t.name || ('Team ' + t.team_number) });
             });
             if (typeof renderTeams === 'function') renderTeams();
@@ -2982,7 +2982,7 @@ setInterval(() => {
   function downloadBackupJSON() {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
     const msgEl = document.getElementById('backup-msg');
-    const inc = id => document.getElementById(id)?.checked !== false;
+    const inc = id =>document.getElementById(id)?.checked !== false;
     const data = { activeEvent, exportedAt: new Date().toISOString() };
     const included = [];
     if (inc('bk-teams')) { data.teams = teams; included.push('Teams'); }
@@ -2993,7 +2993,7 @@ setInterval(() => {
     if (inc('bk-sched')) { data.publishedAssignments = publishedAssignments; included.push('Schedule'); }
     if (inc('bk-picklist')) { data.picklist = { picked: [...pickedTeamsSet], notes: picklistNotes }; included.push('Picklist'); }
     if (!included.length) {
-      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ Select at least one item to back up.'; }
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Select at least one item to back up.'; }
       return;
     }
     downloadBlob(JSON.stringify(data, null, 2), `frc806_${activeEvent || 'backup'}_${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
@@ -3004,7 +3004,7 @@ setInterval(() => {
     if (!input.files || !input.files[0]) return;
     const msgEl = document.getElementById('backup-msg');
     const r = new FileReader();
-    r.onload = async e => {
+    r.onload = async e =>{
       try {
         const d = JSON.parse(e.target.result);
         const ev = (d.activeEvent || document.getElementById('eventChooser')?.value || '').trim();
@@ -3017,7 +3017,7 @@ setInterval(() => {
         if (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length) found.push('Schedule');
         if (d.picklist && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object'))) found.push('Picklist');
         if (!found.length) {
-          if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ No recognizable backup sections found in this file.'; }
+          if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'No recognizable backup sections found in this file.'; }
           return;
         }
         if (!confirm(`Restore [${found.join(', ')}]${ev ? ' for event ' + ev : ''} into D1?`)) return;
@@ -3027,49 +3027,49 @@ setInterval(() => {
           scoutingMetrics.length = 0;
           scoutingMetrics.push(...d.scoutingMetrics);
           renderScoutingMetrics();
-          await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: scoutingMetrics }) }).catch(() => {});
+          await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: scoutingMetrics }) }).catch(() =>{});
         }
         if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) {
           applyLeaderboardColOrder(d.leaderboardColOrder);
           if (typeof renderCustomizeLeaderboard === 'function') renderCustomizeLeaderboard();
-          await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ leaderboard_cols: leaderboardColOrder }) }).catch(() => {});
+          await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ leaderboard_cols: leaderboardColOrder }) }).catch(() =>{});
         }
         if (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length) {
           await apiFetch('/api/schedule', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ rows: d.publishedAssignments.map(row => ({ time_slot: row.time, red1: row.slots?.[0] || '', red2: row.slots?.[1] || '', red3: row.slots?.[2] || '', blue1: row.slots?.[3] || '', blue2: row.slots?.[4] || '', blue3: row.slots?.[5] || '' })) })
-          }).catch(() => {});
+            body: JSON.stringify({ rows: d.publishedAssignments.map(row =>({ time_slot: row.time, red1: row.slots?.[0] || '', red2: row.slots?.[1] || '', red3: row.slots?.[2] || '', blue1: row.slots?.[3] || '', blue2: row.slots?.[4] || '', blue3: row.slots?.[5] || '' })) })
+          }).catch(() =>{});
           if (typeof loadPublishedSchedule === 'function') await loadPublishedSchedule();
         }
         if (ev && d.picklist && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object'))) {
           const picked = Array.isArray(d.picklist.picked) ? d.picklist.picked.map(String) : [];
           const notes = (d.picklist.notes && typeof d.picklist.notes === 'object' && !Array.isArray(d.picklist.notes)) ? d.picklist.notes : {};
           pickedTeamsSet.clear();
-          picked.forEach(p => pickedTeamsSet.add(p));
+          picked.forEach(p =>pickedTeamsSet.add(p));
           picklistNotes = { ...notes };
-          await apiFetch('/api/picklist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, picked, notes }) }).catch(() => {});
+          await apiFetch('/api/picklist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, picked, notes }) }).catch(() =>{});
           if (typeof renderPicklist === 'function') renderPicklist();
         }
         let mOk = 0, pOk = 0;
         if (ev && Array.isArray(d.matchEntries)) {
           for (const m of [...d.matchEntries].reverse()) {
             try {
-              await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m.match, team_num: m.team, position: m.pos || '', data_json: JSON.stringify(m.details || {}) }) }).then(res => { if (res.ok) mOk++; });
+              await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m.match, team_num: m.team, position: m.pos || '', data_json: JSON.stringify(m.details || {}) }) }).then(res =>{ if (res.ok) mOk++; });
             } catch (_) {}
           }
         }
         if (ev && Array.isArray(d.pitEntries)) {
           for (const p of [...d.pitEntries].reverse()) {
             try {
-              await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: p.team, data_json: JSON.stringify(p.details || {}) }) }).then(res => { if (res.ok) pOk++; });
+              await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: p.team, data_json: JSON.stringify(p.details || {}) }) }).then(res =>{ if (res.ok) pOk++; });
             } catch (_) {}
           }
         }
         if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
         if (msgEl) msgEl.textContent = `✓ Backup restored to D1 (${mOk} match, ${pOk} pit entries uploaded).`;
       } catch (_) {
-        if (msgEl) msgEl.textContent = '⚠️ Invalid JSON file.';
+        if (msgEl) msgEl.textContent = 'Invalid JSON file.';
       } finally {
         input.value = '';
       }
@@ -3079,7 +3079,7 @@ setInterval(() => {
 
 
   async function undoLastMatch() {
-    if (matchEntries.length > 0) {
+    if (matchEntries.length >0) {
       const entry = matchEntries.shift();
       if (entry && entry.id) {
         try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) {}
@@ -3087,24 +3087,24 @@ setInterval(() => {
     }
     rebuildTeamAutoHistory();
     refreshDependentViews();
-    showFormMsg('match-msg', '↩️ Last match submission undone.', true);
+    showFormMsg('match-msg', 'Last match submission undone.', true);
   }
   async function undoLastPit() {
-    if (pitEntries.length > 0) {
+    if (pitEntries.length >0) {
       const entry = pitEntries.shift();
       if (entry && entry.id) {
         try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) {}
       }
     }
     refreshDependentViews();
-    showFormMsg('pit-msg', '↩️ Last pit submission undone.', true);
+    showFormMsg('pit-msg', 'Last pit submission undone.', true);
   }
   const tbaMatchLookup = {};
   function populateTbaMatchLookup(matches) {
     if (!Array.isArray(matches)) return;
-    matches.forEach(m => {
-      const r = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
-      const b = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
+    matches.forEach(m =>{
+      const r = (m.alliances?.red?.team_keys || []).map(k =>k.replace(/^frc/, ''));
+      const b = (m.alliances?.blue?.team_keys || []).map(k =>k.replace(/^frc/, ''));
       const row = {
         'Red 1': r[0] || '', 'Red 2': r[1] || '', 'Red 3': r[2] || '',
         'Blue 1': b[0] || '', 'Blue 2': b[1] || '', 'Blue 3': b[2] || ''
@@ -3119,14 +3119,14 @@ setInterval(() => {
   async function importTBASchedule() {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
     if (!activeEvent) {
-      showFormMsg('match-msg', '⚠️ No active event configured. Ask an Admin to select an event in Event Manager.', true);
+      showFormMsg('match-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true);
       return;
     }
     const matchInput = document.getElementById('matchNumSelect');
     const pos = document.getElementById('matchPosSelect').value;
     let mKey = matchInput.value.trim().toUpperCase();
     if (!mKey || !pos) {
-      showFormMsg('match-msg', '⚠️ Please enter both Match Number and Position to import from TBA.', true);
+      showFormMsg('match-msg', 'Please enter both Match Number and Position to import from TBA.', true);
       return;
     }
     if (/^\d+$/.test(mKey)) mKey = 'Q' + mKey;
@@ -3141,12 +3141,12 @@ setInterval(() => {
         populateTbaMatchLookup(matches);
         row = tbaMatchLookup[mKey];
       } catch (err) {
-        showFormMsg('match-msg', '⚠️ Failed to load TBA matches for ' + activeEvent + ': ' + err.message, true);
+        showFormMsg('match-msg', 'Failed to load TBA matches for ' + activeEvent + ': ' + err.message, true);
         return;
       }
     }
     if (!row || !row[pos]) {
-      showFormMsg('match-msg', '⚠️ Match ' + mKey + ' (' + pos + ') not found in TBA for ' + activeEvent + '.', true);
+      showFormMsg('match-msg', 'Match ' + mKey + ' (' + pos + ') not found in TBA for ' + activeEvent + '.', true);
       return;
     }
     const teamSel = document.getElementById('matchTeamSelect');
@@ -3155,9 +3155,9 @@ setInterval(() => {
     showFormMsg('match-msg', '✓ TBA: ' + mKey + ' (' + pos + ') → ' + teamLabel, false);
   }
   function renderPitProgress() {
-    const doneSet = new Set(pitEntries.map(e => e.team));
+    const doneSet = new Set(pitEntries.map(e =>e.team));
     const total = teams.length;
-    const doneCount = teams.filter(t => doneSet.has(t.num)).length;
+    const doneCount = teams.filter(t =>doneSet.has(t.num)).length;
     const pct = total ? Math.round((doneCount / total) * 100) : 0;
     const txt = document.getElementById('pit-progress-text');
     const bar = document.getElementById('pit-progress-bar');
@@ -3175,11 +3175,11 @@ setInterval(() => {
     const b = document.getElementById('cmp-b')?.value || '';
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprs = tbaStatsCache[ev]?.oprs || {};
-    const fmt = v => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
-    const cardFor = t => {
+    const fmt = v =>(typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
+    const cardFor = t =>{
       if (!t) return '<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">Select a team.</div>';
       const sc = getTeamScoutAvg(t);
-      const pitCount = pitEntries.filter(e => String(e.team) === String(t)).length;
+      const pitCount = pitEntries.filter(e =>String(e.team) === String(t)).length;
       const tKey = 'frc' + t;
       const oprVal = typeof oprs.oprs?.[tKey] === 'number' ? oprs.oprs[tKey] : null;
       const derived = getTeamDerivedOpr(t, oprVal);
@@ -3187,10 +3187,10 @@ setInterval(() => {
       return `<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">
         <strong>Team ${escHtml(t)}</strong>
         <p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">
-          Derived OPR: <strong>${derived !== null ? derived.toFixed(2) : '—'}</strong> · SB EPA: <strong>${typeof sbEpa === 'number' ? sbEpa.toFixed(2) : '—'}</strong><br/>
-          Scout Avg: <strong>${sc.avg !== null ? sc.avg.toFixed(2) : '—'}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'})<br/>
+          Derived OPR: <strong>${derived !== null ? derived.toFixed(2) : '—'}</strong>· SB EPA: <strong>${typeof sbEpa === 'number' ? sbEpa.toFixed(2) : '—'}</strong><br/>
+          Scout Avg: <strong>${sc.avg !== null ? sc.avg.toFixed(2) : '—'}</strong>(${sc.count} match${sc.count === 1 ? '' : 'es'})<br/>
           Pit Reports: <strong>${pitCount}</strong><br/>
-          TBA OPR: <strong>${fmt(oprs.oprs?.[tKey])}</strong> | DPR: <strong>${fmt(oprs.dprs?.[tKey])}</strong> | CCWM: <strong>${fmt(oprs.ccwms?.[tKey])}</strong>
+          TBA OPR: <strong>${fmt(oprs.oprs?.[tKey])}</strong>| DPR: <strong>${fmt(oprs.dprs?.[tKey])}</strong>| CCWM: <strong>${fmt(oprs.ccwms?.[tKey])}</strong>
         </p>
       </div>`;
     };
@@ -3222,19 +3222,19 @@ setInterval(() => {
       ctx.fillRect(c.width - 220, 10, 210, 92);
       ctx.fillStyle = '#f87171';
       ctx.fillText(`RED (${label || 'Next'})`, 20, 18);
-      redTeams.slice(0, 3).forEach((t, i) => {
+      redTeams.slice(0, 3).forEach((t, i) =>{
         ctx.fillStyle = String(t) === '806' ? '#fde047' : '#ffffff';
         ctx.fillText(`R${i + 1}: ${t}`, 20, 40 + i * 20);
       });
       ctx.fillStyle = '#38bdf8';
       ctx.fillText(`BLUE (${label || 'Next'})`, c.width - 210, 18);
-      blueTeams.slice(0, 3).forEach((t, i) => {
+      blueTeams.slice(0, 3).forEach((t, i) =>{
         ctx.fillStyle = String(t) === '806' ? '#fde047' : '#ffffff';
         ctx.fillText(`B${i + 1}: ${t}`, c.width - 210, 40 + i * 20);
       });
       ctx.restore();
     }
-    wbStrokes.forEach(s => {
+    wbStrokes.forEach(s =>{
       if (s.pts.length < 2) return;
       ctx.strokeStyle = s.color;
       ctx.lineWidth = 4;
@@ -3256,12 +3256,12 @@ setInterval(() => {
       const res = await fetch('/api/nexus?event=' + encodeURIComponent(ev), { credentials: 'same-origin', cache: 'no-store' });
       if (res.ok) {
         const nx = await res.json();
-        const m = (nx.matches || []).find(x => x.status !== 'On field' && ((x.redTeams || []).includes('806') || (x.blueTeams || []).includes('806')));
+        const m = (nx.matches || []).find(x =>x.status !== 'On field' && ((x.redTeams || []).includes('806') || (x.blueTeams || []).includes('806')));
         if (m) overlay = { label: m.label || 'Next', redTeams: m.redTeams || [], blueTeams: m.blueTeams || [] };
       }
     } catch (_) {}
     if (!overlay && Array.isArray(tbaMatchesCache[ev])) {
-      const m = tbaMatchesCache[ev].find(x => {
+      const m = tbaMatchesCache[ev].find(x =>{
         const r = x.alliances?.red?.team_keys || [];
         const b = x.alliances?.blue?.team_keys || [];
         const unplayed = (x.alliances?.red?.score ?? -1) < 0;
@@ -3270,8 +3270,8 @@ setInterval(() => {
       if (m) {
         overlay = {
           label: formatTbaMatchLabel(m),
-          redTeams: (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, '')),
-          blueTeams: (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''))
+          redTeams: (m.alliances?.red?.team_keys || []).map(k =>k.replace(/^frc/, '')),
+          blueTeams: (m.alliances?.blue?.team_keys || []).map(k =>k.replace(/^frc/, ''))
         };
       }
     }
@@ -3285,22 +3285,22 @@ setInterval(() => {
   (function initWhiteboard() {
     const c = document.getElementById('wbCanvas');
     if (!c) return;
-    const getPos = (e) => {
+    const getPos = (e) =>{
       const r = c.getBoundingClientRect();
       return [(e.clientX - r.left) * (c.width / r.width), (e.clientY - r.top) * (c.height / r.height)];
     };
-    c.addEventListener('pointerdown', e => {
+    c.addEventListener('pointerdown', e =>{
       wbDrawing = true;
       wbCurrent = { color: wbColor, pts: [getPos(e)] };
       wbStrokes.push(wbCurrent);
       renderWhiteboard();
     });
-    c.addEventListener('pointermove', e => {
+    c.addEventListener('pointermove', e =>{
       if (!wbDrawing || !wbCurrent) return;
       wbCurrent.pts.push(getPos(e));
       renderWhiteboard();
     });
-    window.addEventListener('pointerup', () => { wbDrawing = false; wbCurrent = null; });
+    window.addEventListener('pointerup', () =>{ wbDrawing = false; wbCurrent = null; });
     rebuiltFieldImg.addEventListener('load', renderWhiteboard);
     renderWhiteboard();
   })();
@@ -3332,7 +3332,7 @@ setInterval(() => {
         }
         if (outEl) {
           if (res.ok && data && data.counts) {
-            const lines = Object.entries(data.counts).map(([tbl, cnt]) => `${tbl.padEnd(20)} ${cnt} row(s)`);
+            const lines = Object.entries(data.counts).map(([tbl, cnt]) =>`${tbl.padEnd(20)} ${cnt} row(s)`);
             outEl.textContent = [
               `Endpoint:          /api/d1-stats`,
               `HTTP Code:         ${res.status}`,
@@ -3422,7 +3422,7 @@ setInterval(() => {
     const ev = (eventKey !== undefined ? eventKey : (document.getElementById('eventChooser')?.value || '')).trim();
     matchEntries.length = 0;
     pitEntries.length = 0;
-    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+    Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
     if (!ev) {
       refreshDependentViews();
       return;
@@ -3430,7 +3430,7 @@ setInterval(() => {
     try {
       const mData = await apiFetch('/api/scout?event=' + encodeURIComponent(ev));
       if (mData && Array.isArray(mData.results)) {
-        mData.results.forEach(r => {
+        mData.results.forEach(r =>{
           let details = {};
           try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           matchEntries.push({
@@ -3446,7 +3446,7 @@ setInterval(() => {
       }
       const pData = await apiFetch('/api/pit?event=' + encodeURIComponent(ev));
       if (pData && Array.isArray(pData.results)) {
-        pData.results.forEach(r => {
+        pData.results.forEach(r =>{
           let details = {};
           try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           pitEntries.push({
@@ -3474,7 +3474,7 @@ setInterval(() => {
       if (settings && Array.isArray(settings.scouting_metrics) && settings.scouting_metrics.length) {
         const d1Time = Date.parse(settings.scouting_metrics_updated_at || '') || 0;
         const codeTime = Date.parse(CODE_FORM_UPDATED_AT) || 0;
-        if (d1Time > codeTime) {
+        if (d1Time >codeTime) {
           scoutingMetrics.length = 0;
           scoutingMetrics.push(...settings.scouting_metrics);
           formUndoStack.length = 0;
@@ -3486,13 +3486,13 @@ setInterval(() => {
       }
       if (settings && Array.isArray(settings.locked_events)) {
         lockedEventsSet.clear();
-        settings.locked_events.forEach(k => { if (k) lockedEventsSet.add(String(k)); });
+        settings.locked_events.forEach(k =>{ if (k) lockedEventsSet.add(String(k)); });
       }
       if (settings && Array.isArray(settings.events)) {
-        settings.events.forEach(evObj => {
+        settings.events.forEach(evObj =>{
           const k = typeof evObj === 'string' ? evObj : evObj.key;
           const lbl = typeof evObj === 'string' ? evObj : (evObj.label || evObj.key);
-          if (k && ![...sel.options].some(o => o.value === k)) {
+          if (k && ![...sel.options].some(o =>o.value === k)) {
             const opt = document.createElement('option');
             opt.value = k;
             opt.textContent = lbl;
@@ -3506,7 +3506,7 @@ setInterval(() => {
     if (!activeEv) activeEv = (localStorage.getItem('frc806_active_event') || '').trim();
     if (!activeEv) return;
 
-    if (![...sel.options].some(o => o.value === activeEv)) {
+    if (![...sel.options].some(o =>o.value === activeEv)) {
       const opt = document.createElement('option');
       opt.value = activeEv;
       opt.textContent = activeEv;
@@ -3526,13 +3526,13 @@ setInterval(() => {
     try {
       const data = await apiFetch('/api/users');
       const users = Array.isArray(data?.users) ? data.users : [];
-      adminUsersSnapshot = users.map(u => ({ email: u.email, name: (u.name || '').trim(), role: u.role || 'scout' }));
+      adminUsersSnapshot = users.map(u =>({ email: u.email, name: (u.name || '').trim(), role: u.role || 'scout' }));
       if (msgEl) msgEl.textContent = users.length + ' user(s) in D1.';
       if (!users.length) {
         listEl.innerHTML = '<p class="muted" style="font-size:0.85rem;">No users yet. Add an email above or wait for team members to sign in.</p>';
         return;
       }
-      listEl.innerHTML = users.map((u, idx) => `
+      listEl.innerHTML = users.map((u, idx) =>`
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; background:var(--surface-2); padding:0.55rem 0.75rem; border-radius:8px; border:1px solid var(--border);">
           <strong style="min-width:200px; font-size:0.85rem;">${escHtml(u.email)}</strong>
           <input type="text" id="usr-name-${idx}" value="${(u.name || '').replace(/"/g, '&quot;')}" style="width:150px; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;" />
@@ -3545,7 +3545,7 @@ setInterval(() => {
         </div>
       `).join('');
     } catch (err) {
-      if (msgEl) msgEl.textContent = '⚠️ ' + (err && err.message ? err.message : 'Failed to load users.');
+      if (msgEl) msgEl.textContent = '' + (err && err.message ? err.message : 'Failed to load users.');
     }
   }
 
@@ -3563,7 +3563,7 @@ setInterval(() => {
       showFormMsg('admin-users-banner', 'No unsaved user changes.', false);
       return;
     }
-    const updatedLabels = changed.map(u => u.name ? u.name + ' (' + u.email + ')' : u.email);
+    const updatedLabels = changed.map(u =>u.name ? u.name + ' (' + u.email + ')' : u.email);
     try {
       await apiFetch('/api/users', {
         method: 'POST',
@@ -3573,7 +3573,7 @@ setInterval(() => {
       showFormMsg('admin-users-banner', '✓ Updated ' + updatedLabels.length + ' user(s): <strong>' + updatedLabels.join(', ') + '</strong>', false);
       loadAdminUsers();
     } catch (err) {
-      showFormMsg('admin-users-banner', '⚠️ Failed while saving: ' + err.message, true);
+      showFormMsg('admin-users-banner', 'Failed while saving: ' + err.message, true);
     }
   }
 
@@ -3585,7 +3585,7 @@ setInterval(() => {
     const name = (nameEl?.value || '').trim();
     const msgEl = document.getElementById('admin-users-msg');
     if (!email || !email.includes('@')) {
-      if (msgEl) msgEl.textContent = '⚠️ Enter a valid email address.';
+      if (msgEl) msgEl.textContent = 'Enter a valid email address.';
       return;
     }
     try {
@@ -3599,7 +3599,7 @@ setInterval(() => {
       if (msgEl) msgEl.textContent = '✓ Saved ' + email;
       loadAdminUsers();
     } catch (err) {
-      if (msgEl) msgEl.textContent = '⚠️ ' + err.message;
+      if (msgEl) msgEl.textContent = '' + err.message;
     }
   }
 
@@ -3609,16 +3609,16 @@ setInterval(() => {
     if (!file) return;
     try {
       const text = await file.text();
-      const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const lines = text.split(/\r?\n/).map(l =>l.trim()).filter(Boolean);
       const batchUsers = [];
       let skipped = 0;
       for (let i = 0; i < lines.length; i++) {
-        const parts = (lines[i].match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, idx) => idx % 2 === 0).map(s => s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
+        const parts = (lines[i].match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, idx) =>idx % 2 === 0).map(s =>s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
         const email = (parts[0] || '').toLowerCase();
         const name = (parts[1] || '').trim();
         if (i === 0 && email === 'email') continue;
         if (!email || !email.includes('@')) { skipped++; continue; }
-        const existing = adminUsersSnapshot.find(u => u.email.toLowerCase() === email);
+        const existing = adminUsersSnapshot.find(u =>u.email.toLowerCase() === email);
         const role = existing ? existing.role : 'scout';
         batchUsers.push({ email, name, role });
       }
@@ -3632,7 +3632,7 @@ setInterval(() => {
       if (msgEl) msgEl.textContent = '✓ Imported ' + batchUsers.length + ' user(s)' + (skipped ? ' (' + skipped + ' skipped)' : '') + '.';
       loadAdminUsers();
     } catch (err) {
-      if (msgEl) msgEl.textContent = '⚠️ CSV import failed: ' + err.message;
+      if (msgEl) msgEl.textContent = 'CSV import failed: ' + err.message;
     } finally {
       inputEl.value = '';
     }
@@ -3646,7 +3646,7 @@ setInterval(() => {
       if (msgEl) msgEl.textContent = '✓ Removed ' + email;
       loadAdminUsers();
     } catch (err) {
-      if (msgEl) msgEl.textContent = '⚠️ ' + err.message;
+      if (msgEl) msgEl.textContent = '' + err.message;
     }
   }
 
@@ -3656,8 +3656,8 @@ setInterval(() => {
     try {
       const data = await apiFetch('/api/users');
       const names = (Array.isArray(data?.users) ? data.users : [])
-        .filter(u => u.role === 'scout')
-        .map(u => (u.name || (u.email ? u.email.split('@')[0] : '')).trim())
+        .filter(u =>u.role === 'scout')
+        .map(u =>(u.name || (u.email ? u.email.split('@')[0] : '')).trim())
         .filter(Boolean);
       if (names.length) el.value = names.join(', ');
     } catch (_) {}
@@ -3666,7 +3666,7 @@ setInterval(() => {
   function getRecentActiveScouts(mins = 20) {
     const active = new Set();
     const cutoff = Date.now() - mins * 60 * 1000;
-    [...matchEntries, ...pitEntries].forEach(e => {
+    [...matchEntries, ...pitEntries].forEach(e =>{
       const name = String(e.scout || '').trim().toLowerCase();
       if (!name) return;
       if (e.time === 'Just now') { active.add(name); return; }
@@ -3683,12 +3683,12 @@ setInterval(() => {
       const data = await apiFetch('/api/schedule');
       const rows = Array.isArray(data?.results) ? data.results : [];
       if (!rows.length) return;
-      publishedAssignments = rows.map(r => ({
+      publishedAssignments = rows.map(r =>({
         time: r.time_slot,
         slots: [r.red1, r.red2, r.red3, r.blue1, r.blue2, r.blue3]
       }));
       const activeScouts = getRecentActiveScouts(20);
-      const fmtSlot = name => {
+      const fmtSlot = name =>{
         const clean = String(name || '').trim();
         if (!clean) return '<strong>—</strong>';
         const isOnline = activeScouts.has(clean.toLowerCase());
@@ -3705,7 +3705,7 @@ setInterval(() => {
           <th style="padding:0.45rem; color:var(--cyan);">Blue 2</th>
           <th style="padding:0.45rem; color:var(--cyan);">Blue 3</th>
         </tr></thead>
-        <tbody>${rows.map(r => `<tr style="border-bottom:1px solid var(--border);">
+        <tbody>${rows.map(r =>`<tr style="border-bottom:1px solid var(--border);">
           <td style="padding:0.45rem;">${escHtml(r.time_slot)}</td>
           <td style="padding:0.45rem;">${fmtSlot(r.red1)}</td>
           <td style="padding:0.45rem;">${fmtSlot(r.red2)}</td>
@@ -3726,7 +3726,7 @@ setInterval(() => {
   function saveOfflineQueue(q) {
     try { localStorage.setItem('frc806_offline_queue', JSON.stringify(q)); } catch (_) {}
     const count = q.length;
-    setQueueBadges(count > 0 ? `Offline Queue: ${count}` : 'Online', count > 0 ? 'badge badge-warn' : 'badge badge-ok');
+    setQueueBadges(count >0 ? `Offline Queue: ${count}` : 'Online', count >0 ? 'badge badge-warn' : 'badge badge-ok');
   }
   function enqueueOfflineItem(url, body) {
     const q = getOfflineQueue();
@@ -3763,7 +3763,7 @@ setInterval(() => {
     }
     saveOfflineQueue(remaining);
     const totalSynced = syncedMatches + syncedPits;
-    if (totalSynced > 0) {
+    if (totalSynced >0) {
       const parts = [];
       if (syncedMatches) parts.push(`${syncedMatches} match report(s)`);
       if (syncedPits) parts.push(`${syncedPits} pit report(s)`);
@@ -3772,13 +3772,13 @@ setInterval(() => {
       showSyncNotification(msg);
       if (typeof loadD1ScoutingData === 'function') loadD1ScoutingData();
     }
-    if (dropped > 0 && typeof showGlobalError === 'function') {
-      showGlobalError(`⚠️ Dropped ${dropped} queued submission(s) rejected by the server.`);
+    if (dropped >0 && typeof showGlobalError === 'function') {
+      showGlobalError(`Dropped ${dropped} queued submission(s) rejected by the server.`);
     }
   }
 
   function setQueueBadges(label, cls) {
-    ['queue-badge', 'pit-queue-badge'].forEach(id => {
+    ['queue-badge', 'pit-queue-badge'].forEach(id =>{
       const el = document.getElementById(id);
       if (el) { el.textContent = label; el.className = cls; }
     });
@@ -3792,19 +3792,19 @@ setInterval(() => {
     isOffline = Boolean(offline);
     const qLen = getOfflineQueue().length;
     const label = isOffline
-      ? (qLen > 0 ? `Offline (Queued: ${qLen})` : 'Offline')
-      : (qLen > 0 ? `Syncing: ${qLen}` : 'Online');
-    setQueueBadges(label, (isOffline || qLen > 0) ? 'badge badge-warn' : 'badge badge-ok');
+      ? (qLen >0 ? `Offline (Queued: ${qLen})` : 'Offline')
+      : (qLen >0 ? `Syncing: ${qLen}` : 'Online');
+    setQueueBadges(label, (isOffline || qLen >0) ? 'badge badge-warn' : 'badge badge-ok');
   }
 
-  window.addEventListener('offline', () => {
+  window.addEventListener('offline', () =>{
     updateNetworkStatus(true);
   });
-  window.addEventListener('online', () => {
+  window.addEventListener('online', () =>{
     updateNetworkStatus(false);
     if (isLoggedIn) syncOfflineQueue();
   });
-  document.addEventListener('DOMContentLoaded', () => {
+  document.addEventListener('DOMContentLoaded', () =>{
     updateNetworkStatus(!navigator.onLine);
   });
 
@@ -3812,7 +3812,7 @@ setInterval(() => {
 
   function getMatchVideoUrl(m, ev) {
     const vids = Array.isArray(m?.videos) ? m.videos : [];
-    const yt = vids.find(v => v && v.type === 'youtube' && v.key);
+    const yt = vids.find(v =>v && v.type === 'youtube' && v.key);
     if (yt) return `https://www.youtube.com/watch?v=${encodeURIComponent(yt.key)}`;
     if (m?.key) return `https://www.thebluealliance.com/match/${encodeURIComponent(m.key)}`;
     return ev ? `https://www.thebluealliance.com/event/${encodeURIComponent(ev)}#results` : '';
@@ -3824,7 +3824,7 @@ setInterval(() => {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (!ev) {
       const msg = 'No active event configured. Select an event in Event Manager first.';
-      if (box) box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">⚠️ ${msg}</span>` : msg;
+      if (box) box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">${msg}</span>` : msg;
       if (forceRefresh) showGlobalError(msg);
       return;
     }
@@ -3837,10 +3837,10 @@ setInterval(() => {
         const [oprsRes, coprsRes, rankRes, sbRes, matchesRes] = await Promise.all([
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs', { credentials: 'same-origin' }),
           fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs', { credentials: 'same-origin' }),
-          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=rankings', { credentials: 'same-origin' }).catch(() => null),
-          fetch('/api/statbotics?event=' + encodeURIComponent(ev), { credentials: 'same-origin' }).catch(() => null),
+          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=rankings', { credentials: 'same-origin' }).catch(() =>null),
+          fetch('/api/statbotics?event=' + encodeURIComponent(ev), { credentials: 'same-origin' }).catch(() =>null),
           (!tbaMatchesCache[ev] || forceRefresh)
-            ? fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches', { credentials: 'same-origin' }).catch(() => null)
+            ? fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches', { credentials: 'same-origin' }).catch(() =>null)
             : Promise.resolve(null)
         ]);
         if (matchesRes && matchesRes.ok) {
@@ -3852,7 +3852,7 @@ setInterval(() => {
         const rankRaw = (rankRes && rankRes.ok) ? await rankRes.json() : null;
         const rankings = {};
         if (Array.isArray(rankRaw?.rankings)) {
-          rankRaw.rankings.forEach(r => {
+          rankRaw.rankings.forEach(r =>{
             if (!r?.team_key) return;
             const val = typeof r.extra_stats?.[0] === 'number' ? r.extra_stats[0] : (typeof r.sort_orders?.[0] === 'number' ? r.sort_orders[0] : null);
             if (val !== null) rankings[r.team_key] = val;
@@ -3861,7 +3861,7 @@ setInterval(() => {
         const sbRaw = (sbRes && sbRes.ok) ? await sbRes.json() : null;
         const statbotics = {};
         if (Array.isArray(sbRaw)) {
-          sbRaw.forEach(item => {
+          sbRaw.forEach(item =>{
             const tn = String(item.team || '');
             const ep = item.epa?.breakdown || {};
             if (tn) {
@@ -3878,7 +3878,7 @@ setInterval(() => {
         tbaStatsCache[ev] = { oprs, coprs, rankings, statbotics, fetchedAt: Date.now() };
       } catch (err) {
         tbaStatsCache[ev] = { oprs: null, coprs: null, rankings: null, statbotics: null, fetchedAt: Date.now() };
-        if (box) box.textContent = '⚠️ Unable to load TBA stats: ' + (err && err.message ? err.message : 'Network error');
+        if (box) box.textContent = 'Unable to load TBA stats: ' + (err && err.message ? err.message : 'Network error');
         return;
       }
     }
@@ -3886,7 +3886,7 @@ setInterval(() => {
     if (!box) return;
     if (!team) {
       const msg = 'Select a team to view TBA official stats.';
-      box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">⚠️ ${msg}</span>` : msg;
+      box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">${msg}</span>` : msg;
       return;
     }
 
@@ -3897,11 +3897,11 @@ setInterval(() => {
     const ccwm = entry?.oprs?.ccwms?.[tKey];
     const sb = entry?.statbotics?.[String(team)] || null;
     const coprs = entry?.coprs || {};
-    const fmt = v => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
+    const fmt = v =>(typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
     const coprKeys = ['Hub Auto Fuel Count', 'Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'totalTowerPoints', 'rp'];
     const coprItems = coprKeys
-      .filter(k => coprs[k] && typeof coprs[k][tKey] === 'number')
-      .map(k => `<span class="badge">${k}: ${fmt(coprs[k][tKey])}</span>`)
+      .filter(k =>coprs[k] && typeof coprs[k][tKey] === 'number')
+      .map(k =>`<span class="badge">${k}: ${fmt(coprs[k][tKey])}</span>`)
       .join(' ');
 
     if (opr === undefined && dpr === undefined && !coprItems && !sb) {
@@ -3911,19 +3911,19 @@ setInterval(() => {
     const syncedAt = new Date(entry.fetchedAt).toLocaleTimeString();
     const sbHtml = sb
       ? `<div style="display:flex; gap:0.6rem; flex-wrap:wrap; margin-bottom:0.45rem; font-size:0.84rem;">
-          <span><strong>SB EPA:</strong> ${fmt(sb.total)}</span>
-          <span><strong>Auto:</strong> ${fmt(sb.auto)}</span>
-          <span><strong>Teleop:</strong> ${fmt(sb.teleop)}</span>
-          <span><strong>Endgame:</strong> ${fmt(sb.endgame)}</span>
-          ${sb.unitless !== null ? `<span><strong>Norm:</strong> ${Math.round(sb.unitless)}</span>` : ''}
+          <span><strong>SB EPA:</strong>${fmt(sb.total)}</span>
+          <span><strong>Auto:</strong>${fmt(sb.auto)}</span>
+          <span><strong>Teleop:</strong>${fmt(sb.teleop)}</span>
+          <span><strong>Endgame:</strong>${fmt(sb.endgame)}</span>
+          ${sb.unitless !== null ? `<span><strong>Norm:</strong>${Math.round(sb.unitless)}</span>` : ''}
         </div>`
       : '';
     const defScore = getTeamDefenseScore(team, ev);
     box.innerHTML = `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.45rem;">
-      <span><strong>OPR:</strong> ${fmt(opr)}</span>
-      <span><strong>DPR:</strong> ${fmt(dpr)}</span>
-      <span><strong>Def Score:</strong> ${fmt(defScore)}</span>
-      <span><strong>CCWM:</strong> ${fmt(ccwm)}</span>
+      <span><strong>OPR:</strong>${fmt(opr)}</span>
+      <span><strong>DPR:</strong>${fmt(dpr)}</span>
+      <span><strong>Def Score:</strong>${fmt(defScore)}</span>
+      <span><strong>CCWM:</strong>${fmt(ccwm)}</span>
     </div>
     ${sbHtml}
     ${coprItems ? `<div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.35rem;">${coprItems}</div>` : ''}
@@ -3934,16 +3934,16 @@ setInterval(() => {
   if ('serviceWorker' in navigator) {
     let swRefreshing = false;
     const hadController = Boolean(navigator.serviceWorker.controller);
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
+    navigator.serviceWorker.addEventListener('controllerchange', () =>{
       if (hadController && !swRefreshing) {
         swRefreshing = true;
         window.location.reload();
       }
     });
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').then(reg => {
-        if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
-      }).catch(() => {});
+    window.addEventListener('load', () =>{
+      navigator.serviceWorker.register('/sw.js').then(reg =>{
+        if (reg && typeof reg.update === 'function') reg.update().catch(() =>{});
+      }).catch(() =>{});
     });
   }
 
@@ -3956,14 +3956,14 @@ setInterval(() => {
       showGlobalError('No ' + (isPit ? 'pit' : 'match') + ' entries to export.');
       return;
     }
-    const normRows = rows.map(r => ({ row: r, details: normalizeDetails(r.details) }));
-    const keys = Array.from(new Set(normRows.flatMap(x => Object.keys(x.details).filter(k => k !== '_autoStrokes'))));
+    const normRows = rows.map(r =>({ row: r, details: normalizeDetails(r.details) }));
+    const keys = Array.from(new Set(normRows.flatMap(x =>Object.keys(x.details).filter(k =>k !== '_autoStrokes'))));
     const headers = isPit ? ['Team', 'Scout', 'Time', ...keys] : ['Match', 'Team', 'Position', 'Scout', 'Time', ...keys];
-    const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const escCsv = v =>`"${String(v ?? '').replace(/"/g, '""')}"`;
     const lines = [headers.map(escCsv).join(',')];
-    normRows.forEach(({ row: r, details }) => {
+    normRows.forEach(({ row: r, details }) =>{
       const base = isPit ? [r.team, r.scout, r.time] : [r.match, r.team, r.pos, r.scout, r.time];
-      const vals = keys.map(k => {
+      const vals = keys.map(k =>{
         const v = details[k] ?? '';
         return Array.isArray(v) ? v.join('; ') : v;
       });
@@ -3976,7 +3976,7 @@ setInterval(() => {
   async function enterSimMode() {
     const msgEl = document.getElementById('addEventMsg');
     if (!teams.length) {
-      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ Select or add an event with teams first.'; }
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Select or add an event with teams first.'; }
       return;
     }
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
@@ -3990,7 +3990,7 @@ setInterval(() => {
 
     matchEntries.length = 0;
     pitEntries.length = 0;
-    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+    Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
 
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
     const dprMap = tbaStatsCache[ev]?.oprs?.dprs || {};
@@ -4003,27 +4003,27 @@ setInterval(() => {
     const positions = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
 
     const rankedNums = [...teams]
-      .sort((a, b) => (oprMap['frc' + b.num] ?? -999) - (oprMap['frc' + a.num] ?? -999))
-      .map(t => String(t.num));
+      .sort((a, b) =>(oprMap['frc' + b.num] ?? -999) - (oprMap['frc' + a.num] ?? -999))
+      .map(t =>String(t.num));
     const top10SimSet = new Set(rankedNums.slice(0, 10));
     const teamClimbCap = {};
-    rankedNums.forEach((num, idx) => {
+    rankedNums.forEach((num, idx) =>{
       if (idx === 0) teamClimbCap[num] = 'Level 3';
       else if (idx === 1) teamClimbCap[num] = 'Level 2';
       else if (idx >= 2 && idx <= 7) teamClimbCap[num] = 'Level 1';
       else teamClimbCap[num] = 'None';
     });
 
-    const teamIdxMap = Object.fromEntries(teams.map((t, i) => [String(t.num), i]));
+    const teamIdxMap = Object.fromEntries(teams.map((t, i) =>[String(t.num), i]));
     const simProbCounts = {};
-    const makeSimMatch = (teamNum, matchLabel, posLabel, mSeed) => {
+    const makeSimMatch = (teamNum, matchLabel, posLabel, mSeed) =>{
       const tIdx = teamIdxMap[String(teamNum)] ?? 0;
       const tk = 'frc' + teamNum;
       const opr = typeof oprMap[tk] === 'number' ? oprMap[tk] : null;
       const dpr = typeof dprMap[tk] === 'number' ? dprMap[tk] : null;
       const coprAuto = typeof coprAutoMap[tk] === 'number' ? coprAutoMap[tk] : null;
       const isDef = (opr !== null && dpr !== null)
-        ? (opr < 15 || (dpr > opr * 1.15 && opr < 25))
+        ? (opr < 15 || (dpr >opr * 1.15 && opr < 25))
         : (tIdx % 4 === 3);
       const basePts = opr !== null ? Math.max(4, opr) : (isDef ? 10 : 28);
       const maxClimb = teamClimbCap[String(teamNum)] || 'None';
@@ -4076,16 +4076,16 @@ setInterval(() => {
     const tbaMatches = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev] : [];
     if (tbaMatches.length) {
       const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
-      const sorted = [...tbaMatches].sort((a, b) => (order[a.comp_level] || 9) - (order[b.comp_level] || 9) || (a.set_number - b.set_number) || (a.match_number - b.match_number));
-      sorted.forEach((m, mIdx) => {
+      const sorted = [...tbaMatches].sort((a, b) =>(order[a.comp_level] || 9) - (order[b.comp_level] || 9) || (a.set_number - b.set_number) || (a.match_number - b.match_number));
+      sorted.forEach((m, mIdx) =>{
         const lbl = formatTbaMatchLabel(m);
-        const rKeys = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
-        const bKeys = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
-        rKeys.slice(0, 3).forEach((tn, i) => { if (tn) makeSimMatch(tn, lbl, `Red ${i + 1}`, mIdx); });
-        bKeys.slice(0, 3).forEach((tn, i) => { if (tn) makeSimMatch(tn, lbl, `Blue ${i + 1}`, mIdx); });
+        const rKeys = (m.alliances?.red?.team_keys || []).map(k =>k.replace(/^frc/, ''));
+        const bKeys = (m.alliances?.blue?.team_keys || []).map(k =>k.replace(/^frc/, ''));
+        rKeys.slice(0, 3).forEach((tn, i) =>{ if (tn) makeSimMatch(tn, lbl, `Red ${i + 1}`, mIdx); });
+        bKeys.slice(0, 3).forEach((tn, i) =>{ if (tn) makeSimMatch(tn, lbl, `Blue ${i + 1}`, mIdx); });
       });
     } else {
-      teams.forEach((t, tIdx) => {
+      teams.forEach((t, tIdx) =>{
         const matchCount = 4 + (tIdx % 3);
         for (let m = 1; m <= matchCount; m++) {
           makeSimMatch(t.num, 'Q' + (m * 3 + (tIdx % 3)), positions[(tIdx + m) % positions.length], m);
@@ -4093,12 +4093,12 @@ setInterval(() => {
       });
     }
 
-    teams.forEach((t, tIdx) => {
+    teams.forEach((t, tIdx) =>{
       const tk = 'frc' + t.num;
       const opr = typeof oprMap[tk] === 'number' ? oprMap[tk] : null;
       const dpr = typeof dprMap[tk] === 'number' ? dprMap[tk] : null;
       const isDef = (opr !== null && dpr !== null)
-        ? (opr < 15 || (dpr > opr * 1.15 && opr < 25))
+        ? (opr < 15 || (dpr >opr * 1.15 && opr < 25))
         : (tIdx % 4 === 3);
       const maxClimb = teamClimbCap[String(t.num)] || 'None';
 
@@ -4120,7 +4120,7 @@ setInterval(() => {
 
     rebuildTeamAutoHistory();
     refreshDependentViews();
-    if (msgEl) { msgEl.style.color = 'var(--yellow)'; msgEl.textContent = `🧪 Simulation Mode active: generated ${matchEntries.length} match & ${pitEntries.length} pit test entries (local only).`; }
+    if (msgEl) { msgEl.style.color = 'var(--yellow)'; msgEl.textContent = ` Simulation Mode active: generated ${matchEntries.length} match & ${pitEntries.length} pit test entries (local only).`; }
   }
 
   async function exitSimMode() {
@@ -4131,7 +4131,7 @@ setInterval(() => {
     if (msgEl) { msgEl.style.color = ''; msgEl.textContent = ''; }
     matchEntries.length = 0;
     pitEntries.length = 0;
-    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+    Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
     await loadD1ScoutingData();
   }
 
@@ -4142,14 +4142,14 @@ setInterval(() => {
     if (!btn) return;
     const key = (ev !== undefined ? ev : (document.getElementById('eventChooser')?.value || '')).trim();
     const isLocked = Boolean(key && lockedEventsSet.has(key));
-    btn.textContent = isLocked ? '🔒 Unlock Event' : '🔓 Lock Event';
+    btn.textContent = isLocked ? 'Unlock Event' : ' Lock Event';
     btn.style.borderColor = isLocked ? 'var(--yellow)' : '';
     btn.style.color = isLocked ? 'var(--yellow)' : '';
   }
   async function toggleLockCurrentEvent() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const msg = document.getElementById('addEventMsg');
-    if (!ev) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ Select an event first.'; } return; }
+    if (!ev) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Select an event first.'; } return; }
     const nextLocked = !lockedEventsSet.has(ev);
     if (nextLocked) lockedEventsSet.add(ev);
     else lockedEventsSet.delete(ev);
@@ -4160,12 +4160,12 @@ setInterval(() => {
         body: JSON.stringify({ locked_events: [...lockedEventsSet] })
       });
       updateLockEventBtn(ev);
-      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = nextLocked ? `🔒 Event "${ev}" locked (read-only).` : `🔓 Event "${ev}" unlocked.`; }
+      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = nextLocked ? `Event "${ev}" locked (read-only).` : ` Event "${ev}" unlocked.`; }
       if (typeof logAudit === 'function') logAudit(`${nextLocked ? 'Locked' : 'Unlocked'} event ${ev}`);
     } catch (err) {
       if (nextLocked) lockedEventsSet.delete(ev); else lockedEventsSet.add(ev);
       updateLockEventBtn(ev);
-      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '⚠️ ' + (err?.message || 'Failed to update lock'); }
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '' + (err?.message || 'Failed to update lock'); }
     }
   }
 
@@ -4179,23 +4179,23 @@ setInterval(() => {
     try {
       const text = await file.text();
       let mOk = 0, pOk = 0, skipped = 0;
-      const lines = text.split(/\r?\n/).filter(l => l.trim());
+      const lines = text.split(/\r?\n/).filter(l =>l.trim());
       if (lines.length < 2) throw new Error('CSV file must have a header row and at least one data row.');
-      const splitCsv = line => (line.match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, i) => i % 2 === 0).map(s => s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
+      const splitCsv = line =>(line.match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, i) =>i % 2 === 0).map(s =>s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
       const headers = splitCsv(lines[0]);
-      const idxMatch = headers.findIndex(h => /^match/i.test(h));
-      const idxTeam = headers.findIndex(h => /^team/i.test(h));
-      const idxPos = headers.findIndex(h => /^pos/i.test(h));
+      const idxMatch = headers.findIndex(h =>/^match/i.test(h));
+      const idxTeam = headers.findIndex(h =>/^team/i.test(h));
+      const idxPos = headers.findIndex(h =>/^pos/i.test(h));
       if (idxTeam === -1) throw new Error('CSV must include a Team column.');
-      const skipIdx = new Set([idxMatch, idxTeam, idxPos, headers.findIndex(h => /^scout$/i.test(h)), headers.findIndex(h => /^time$/i.test(h))].filter(i => i >= 0));
+      const skipIdx = new Set([idxMatch, idxTeam, idxPos, headers.findIndex(h =>/^scout$/i.test(h)), headers.findIndex(h =>/^time$/i.test(h))].filter(i =>i >= 0));
       for (let r = 1; r < lines.length; r++) {
         const cols = splitCsv(lines[r]);
         const teamNum = (cols[idxTeam] || '').replace(/^frc/i, '').trim();
         if (!teamNum) { skipped++; continue; }
         const details = {};
-        headers.forEach((h, i) => {
+        headers.forEach((h, i) =>{
           if (!skipIdx.has(i) && cols[i] !== undefined && cols[i] !== '') {
-            details[h] = cols[i].includes('; ') ? cols[i].split('; ').map(s => s.trim()) : cols[i];
+            details[h] = cols[i].includes('; ') ? cols[i].split('; ').map(s =>s.trim()) : cols[i];
           }
         });
         if (idxMatch >= 0 && cols[idxMatch]) {
@@ -4225,7 +4225,7 @@ setInterval(() => {
       renderInsights();
     }
   }
-  document.addEventListener('keydown', e => {
+  document.addEventListener('keydown', e =>{
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       if (isViewActive('match')) saveScoutEntry();
@@ -4246,14 +4246,14 @@ setInterval(() => {
     const el = document.getElementById('view-insights');
     if (!el) return;
     let sx = 0, sy = 0;
-    el.addEventListener('touchstart', e => {
+    el.addEventListener('touchstart', e =>{
       if (e.touches && e.touches[0]) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }
     }, { passive: true });
-    el.addEventListener('touchend', e => {
+    el.addEventListener('touchend', e =>{
       if (!e.changedTouches || !e.changedTouches[0]) return;
       const dx = e.changedTouches[0].clientX - sx;
       const dy = e.changedTouches[0].clientY - sy;
-      if (Math.abs(dx) > 65 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+      if (Math.abs(dx) >65 && Math.abs(dx) >Math.abs(dy) * 1.5) {
         stepInsightsTeam(dx < 0 ? 1 : -1);
       }
     }, { passive: true });
