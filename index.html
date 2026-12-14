@@ -358,18 +358,20 @@
         <button class="btn btn-secondary btn-sm" onclick="resetPicklistWeights()">Reset</button>
       </div>
       <div id="picklist-status" class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;"></div>
-      <div class="grid-3">
-        <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
-          <h3 style="margin-bottom:0.5rem; color:var(--green);">⚔️ Offense</h3>
-          <div id="picklist-offense" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
-        </div>
-        <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
-          <h3 style="margin-bottom:0.5rem; color:var(--cyan);">🛡️ Defense</h3>
-          <div id="picklist-defense" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
-        </div>
-        <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
-          <h3 style="margin-bottom:0.5rem; color:var(--red);">🚫 DNP</h3>
-          <div id="picklist-dnp" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+      <div style="overflow-x:auto;">
+        <div style="display:grid; grid-template-columns:repeat(3, minmax(240px, 1fr)); gap:1rem; min-width:760px;">
+          <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
+            <h3 style="margin-bottom:0.5rem; color:var(--green);">⚔️ Offense</h3>
+            <div id="picklist-offense" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+          </div>
+          <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
+            <h3 style="margin-bottom:0.5rem; color:var(--cyan);">🛡️ Defense</h3>
+            <div id="picklist-defense" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+          </div>
+          <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
+            <h3 style="margin-bottom:0.5rem; color:var(--red);">🚫 DNP</h3>
+            <div id="picklist-dnp" style="display:flex; flex-direction:column; gap:0.45rem;"></div>
+          </div>
         </div>
       </div>
     </div>
