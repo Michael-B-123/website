@@ -1558,10 +1558,20 @@ async function saveScoutingForm() {
     const speedAvg = team ? getTeamSpeedAvg(team) : null;
     const rel = team ? getTeamReliability(team) : null;
     const scoutAvgText = st.count
-      ? `<strong>${st.avg.toFixed(2)}</strong> avg (±${st.stdDev.toFixed(1)} std dev) across <strong>${st.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong> · Reliability: <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> · Drive Skill: <strong>${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</strong> · Speed: <strong>${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</strong> ${trendHtml}`
-      : 'No match scouting reports submitted yet for Team ' + team + '.';
-    const derivedText = derived !== null ? `<strong>${derived.toFixed(2)}</strong>` : '—';
-    const splitText = `Auto: <strong>${split.auto !== null ? split.auto.toFixed(1) : '—'}</strong> · Teleop: <strong>${split.tele !== null ? split.tele.toFixed(1) : '—'}</strong>`;
+      ? `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
+          <span><strong>Scout Avg:</strong> ${st.avg.toFixed(2)}</span>
+          <span><strong>Std Dev:</strong> ±${st.stdDev.toFixed(1)}</span>
+          <span><strong>Matches:</strong> ${st.count}</span>
+          ${trendHtml ? `<span>${trendHtml}</span>` : ''}
+        </div>
+        <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
+          <span><strong>Max Climb:</strong> ${escHtml(mc.label)}</span>
+          <span><strong>Reliability:</strong> ${rel !== null ? Math.round(rel) + '%' : '—'}</span>
+          <span><strong>Drive Skill:</strong> ${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
+          <span><strong>Speed:</strong> ${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</span>
+        </div>`
+      : `<p class="muted" style="font-size:0.88rem; margin-bottom:0.4rem;">No match scouting reports submitted yet for Team ${escHtml(team || '—')}.</p>`;
+    const derivedText = derived !== null ? derived.toFixed(2) : '—';
     const mismatches = team ? getPitMatchMismatches(team) : [];
     const mismatchHtml = mismatches.length
       ? `<div style="margin-top:0.5rem; padding:0.45rem 0.65rem; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid var(--yellow); color:var(--yellow); font-size:0.82rem;">⚠️ <strong>Pit vs Match Check:</strong> ${mismatches.map(escHtml).join(' · ')}</div>`
@@ -1571,8 +1581,12 @@ async function saveScoutingForm() {
     container.innerHTML = `<div class="grid-2">
       <div class="card">
         <h3>📊 Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
-        <p>${scoutAvgText}</p>
-        <p class="muted" style="font-size:0.85rem; margin-top:0.4rem;">Derived OPR: ${derivedText} &nbsp;|&nbsp; ${splitText}</p>
+        ${scoutAvgText}
+        <div class="muted" style="display:flex; gap:0.75rem; flex-wrap:wrap; font-size:0.85rem;">
+          <span><strong>Derived OPR:</strong> ${derivedText}</span>
+          <span><strong>Auto:</strong> ${split.auto !== null ? split.auto.toFixed(1) : '—'}</span>
+          <span><strong>Teleop:</strong> ${split.tele !== null ? split.tele.toFixed(1) : '—'}</span>
+        </div>
         ${mismatchHtml}
       </div>
       <div class="card">
