@@ -81,6 +81,24 @@
       background: var(--surface-2);
       border-color: var(--accent);
     }
+    .nav-group { position: relative; display: inline-block; }
+    .nav-menu {
+      display: none;
+      position: absolute;
+      top: calc(100% + 0.35rem);
+      left: 0;
+      min-width: 175px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.35rem;
+      z-index: 120;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.45);
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+    .nav-group.open .nav-menu { display: flex; }
+    .nav-menu .nav-btn { width: 100%; text-align: left; }
 
     .edge-status {
       display: flex;
