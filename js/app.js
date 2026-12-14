@@ -3933,8 +3933,10 @@ setInterval(() => {
       else teamClimbCap[num] = 'None';
     });
 
-    teams.forEach((t, tIdx) => {
-      const tk = 'frc' + t.num;
+    const teamIdxMap = Object.fromEntries(teams.map((t, i) => [String(t.num), i]));
+    const makeSimMatch = (teamNum, matchLabel, posLabel, mSeed) => {
+      const tIdx = teamIdxMap[String(teamNum)] ?? 0;
+      const tk = 'frc' + teamNum;
       const opr = typeof oprMap[tk] === 'number' ? oprMap[tk] : null;
       const dpr = typeof dprMap[tk] === 'number' ? dprMap[tk] : null;
       const coprAuto = typeof coprAutoMap[tk] === 'number' ? coprAutoMap[tk] : null;
@@ -3942,51 +3944,77 @@ setInterval(() => {
         ? (opr < 15 || (dpr > opr * 1.15 && opr < 25))
         : (tIdx % 4 === 3);
       const basePts = opr !== null ? Math.max(4, opr) : (isDef ? 10 : 28);
-      const matchCount = 4 + (tIdx % 3);
-      const maxClimb = teamClimbCap[String(t.num)] || 'None';
-
-      for (let m = 1; m <= matchCount; m++) {
-        const variance = (Math.random() - 0.5) * 0.45 * basePts;
-        const total = Math.max(0, Math.round(basePts + variance));
-        const hasAuton = (coprAuto !== null && coprAuto >= 10) ? true : (isDef ? (Math.random() < 0.6) : (Math.random() < 0.9));
-        const autoBalls = hasAuton
-          ? (coprAuto !== null && coprAuto >= 10
-            ? Math.max(1, Math.round(coprAuto + (Math.random() - 0.5) * 0.35 * coprAuto))
-            : Math.max(0, Math.round((total * 0.25) / 2)))
-          : '';
-        const teleBalls = Math.max(0, Math.round(total * 0.7));
-        const hadProb = (opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12);
-        const endgameClimb = (maxClimb !== 'None' && Math.random() < 0.75) ? maxClimb : 'None';
-        const matchObj = {
-          'Drivetrain Type': drives[tIdx % drives.length],
-          'Shooter type': isDef ? shooters[3] : shooters[tIdx % 3],
-          'Has an auton?': hasAuton ? 'Yes' : 'No',
-          'Auto Climb': (maxClimb !== 'None' && hasAuton && Math.random() < 0.25) ? autoClimbs[1] : autoClimbs[0],
-          'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
-          'Balls in teleop': teleBalls,
-          'Endgame Climb': endgameClimb,
-          'Speed': Math.min(5, Math.max(1, Math.round(2 + Math.random() * 3))),
-          'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
-          'Had problems?': hadProb ? 'Yes' : 'No'
-        };
-        if (hasAuton) {
-          matchObj['Autonomous Path Drawing'] = 'marked';
-          matchObj['Balls in auton'] = autoBalls;
-          matchObj._autoStrokes = [[[0.18, 0.5], [0.32, 0.42], [0.45, 0.5]]];
-        }
-        if (hadProb) {
-          matchObj['Problems'] = [problemOpts[(tIdx + m) % problemOpts.length]];
-        }
-        matchEntries.push({
-          id: null,
-          match: 'Q' + (m * 3 + (tIdx % 3)),
-          team: String(t.num),
-          pos: positions[(tIdx + m) % positions.length],
-          scout: 'SimBot',
-          time: 'Sim',
-          details: normalizeDetails(matchObj)
-        });
+      const maxClimb = teamClimbCap[String(teamNum)] || 'None';
+      const variance = (Math.random() - 0.5) * 0.45 * basePts;
+      const total = Math.max(0, Math.round(basePts + variance));
+      const hasAuton = (coprAuto !== null && coprAuto >= 10) ? true : (isDef ? (Math.random() < 0.6) : (Math.random() < 0.9));
+      const autoBalls = hasAuton
+        ? (coprAuto !== null && coprAuto >= 10
+          ? Math.max(1, Math.round(coprAuto + (Math.random() - 0.5) * 0.35 * coprAuto))
+          : Math.max(0, Math.round((total * 0.25) / 2)))
+        : '';
+      const teleBalls = Math.max(0, Math.round(total * 0.7));
+      const hadProb = (opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12);
+      const endgameClimb = (maxClimb !== 'None' && Math.random() < 0.75) ? maxClimb : 'None';
+      const matchObj = {
+        'Drivetrain Type': drives[tIdx % drives.length],
+        'Shooter type': isDef ? shooters[3] : shooters[tIdx % 3],
+        'Has an auton?': hasAuton ? 'Yes' : 'No',
+        'Auto Climb': (maxClimb !== 'None' && hasAuton && Math.random() < 0.25) ? autoClimbs[1] : autoClimbs[0],
+        'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
+        'Balls in teleop': teleBalls,
+        'Endgame Climb': endgameClimb,
+        'Speed': Math.min(5, Math.max(1, Math.round(2 + Math.random() * 3))),
+        'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
+        'Had problems?': hadProb ? 'Yes' : 'No'
+      };
+      if (hasAuton) {
+        matchObj['Autonomous Path Drawing'] = 'marked';
+        matchObj['Balls in auton'] = autoBalls;
+        matchObj._autoStrokes = [[[0.18, 0.5], [0.32, 0.42], [0.45, 0.5]]];
       }
+      if (hadProb) {
+        matchObj['Problems'] = [problemOpts[(tIdx + mSeed) % problemOpts.length]];
+      }
+      matchEntries.push({
+        id: null,
+        match: matchLabel,
+        team: String(teamNum),
+        pos: posLabel,
+        scout: 'SimBot',
+        time: 'Sim',
+        details: normalizeDetails(matchObj)
+      });
+    };
+
+    const tbaMatches = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev] : [];
+    if (tbaMatches.length) {
+      const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
+      const sorted = [...tbaMatches].sort((a, b) => (order[a.comp_level] || 9) - (order[b.comp_level] || 9) || (a.set_number - b.set_number) || (a.match_number - b.match_number));
+      sorted.forEach((m, mIdx) => {
+        const lbl = formatTbaMatchLabel(m);
+        const rKeys = (m.alliances?.red?.team_keys || []).map(k => k.replace(/^frc/, ''));
+        const bKeys = (m.alliances?.blue?.team_keys || []).map(k => k.replace(/^frc/, ''));
+        rKeys.slice(0, 3).forEach((tn, i) => { if (tn) makeSimMatch(tn, lbl, `Red ${i + 1}`, mIdx); });
+        bKeys.slice(0, 3).forEach((tn, i) => { if (tn) makeSimMatch(tn, lbl, `Blue ${i + 1}`, mIdx); });
+      });
+    } else {
+      teams.forEach((t, tIdx) => {
+        const matchCount = 4 + (tIdx % 3);
+        for (let m = 1; m <= matchCount; m++) {
+          makeSimMatch(t.num, 'Q' + (m * 3 + (tIdx % 3)), positions[(tIdx + m) % positions.length], m);
+        }
+      });
+    }
+
+    teams.forEach((t, tIdx) => {
+      const tk = 'frc' + t.num;
+      const opr = typeof oprMap[tk] === 'number' ? oprMap[tk] : null;
+      const dpr = typeof dprMap[tk] === 'number' ? dprMap[tk] : null;
+      const isDef = (opr !== null && dpr !== null)
+        ? (opr < 15 || (dpr > opr * 1.15 && opr < 25))
+        : (tIdx % 4 === 3);
+      const maxClimb = teamClimbCap[String(t.num)] || 'None';
 
       const pitCaps = isDef ? (maxClimb !== 'None' ? ['Climb'] : ['None']) : (maxClimb !== 'None' ? ['Shooting', 'Climb'] : ['Shooting']);
       const pitObj = {
