@@ -2132,6 +2132,8 @@ async function saveScoutingForm() {
       .filter(x => x.derivedVal !== null)
       .sort((a, b) => b.derivedVal - a.derivedVal || (Number(a.num) - Number(b.num)));
     const top32Set = rankedForTop32.length > 32 ? new Set(rankedForTop32.slice(0, 32).map(x => x.num)) : null;
+    const top10Set = new Set(rankedForTop32.slice(0, 10).map(x => x.num));
+    const medDerivedOpr = rankedForTop32.length ? rankedForTop32[Math.floor(rankedForTop32.length / 2)].derivedVal : null;
 
     const wOpr = parseFloat(document.getElementById('pw-opr')?.value ?? '1');
     const wAuto = parseFloat(document.getElementById('pw-auto')?.value ?? '0');
@@ -2166,8 +2168,11 @@ async function saveScoutingForm() {
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -1);
       const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, derivedVal, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
 
-      const isDefense = defCount > offCount;
-      if (probCount > 2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
+      const isTop10 = top10Set.has(String(t.num));
+      const goodDefMehOpr = defScore !== null && defScore <= -5 && (derivedVal === null || medDerivedOpr === null || derivedVal <= medDerivedOpr) && !isTop10;
+      const isDefense = (defCount > offCount) || (goodDefMehOpr && offCount <= defCount + 1);
+      const tooManyProbs = probCount > 2 && !isTop10;
+      if (tooManyProbs || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
       else if (isDefense) def.push(item);
       else off.push(item);
     });
@@ -4001,6 +4006,7 @@ setInterval(() => {
     const rankedNums = [...teams]
       .sort((a, b) => (oprMap['frc' + b.num] ?? -999) - (oprMap['frc' + a.num] ?? -999))
       .map(t => String(t.num));
+    const top10SimSet = new Set(rankedNums.slice(0, 10));
     const teamClimbCap = {};
     rankedNums.forEach((num, idx) => {
       if (idx === 0) teamClimbCap[num] = 'Level 3';
@@ -4030,7 +4036,7 @@ setInterval(() => {
           : Math.max(0, Math.round((total * 0.25) / 2)))
         : '';
       const teleBalls = Math.max(0, Math.round(total * 0.7));
-      const hadProb = (opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12);
+      const hadProb = top10SimSet.has(String(teamNum)) ? (Math.random() < 0.02) : ((opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12));
       const endgameClimb = (maxClimb !== 'None' && Math.random() < 0.75) ? maxClimb : 'None';
       const matchObj = {
         'Drivetrain Type': drives[tIdx % drives.length],
