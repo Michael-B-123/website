@@ -3928,8 +3928,18 @@ setInterval(() => {
 
 // --- Register Service Worker for Offline App Shell ---
   if ('serviceWorker' in navigator) {
+    let swRefreshing = false;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (hadController && !swRefreshing) {
+        swRefreshing = true;
+        window.location.reload();
+      }
+    });
     window.addEventListener('load', () => {
-      navigator.serviceWorker.register('/sw.js').catch(() => {});
+      navigator.serviceWorker.register('/sw.js').then(reg => {
+        if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
+      }).catch(() => {});
     });
   }
 

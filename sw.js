@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v6';
+const CACHE = 'frc806-v7';
 const ASSETS = ['/', '/index.html', '/styles.css', '/js/app.js', '/manifest.json', '/assets/frc806_logo.png', '/assets/rebuilt_field.png'];
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -15,8 +15,9 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   const url = new URL(e.request.url);
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/cdn-cgi/')) return;
+  const isCode = e.request.mode === 'navigate' || /\.(html|js|css)$/i.test(url.pathname) || url.pathname === '/';
   e.respondWith(
-    fetch(e.request).then(res => {
+    fetch(e.request, isCode ? { cache: 'no-cache' } : undefined).then(res => {
       if (res && res.ok) {
         const clone = res.clone();
         caches.open(CACHE).then(c => c.put(e.request, clone)).catch(() => {});
