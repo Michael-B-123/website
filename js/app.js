@@ -751,7 +751,8 @@ function editScoutingEntry(kind, idx, detailRowId) {
   const rowId = detailRowId || ((kind === 'pit' ? 'p-det-' : 'm-det-') + idx);
   const row = document.getElementById(rowId);
   if (!entry || !row) return;
-  row.style.display = 'table-row';
+  const isTr = row.tagName === 'TR';
+  row.style.display = isTr ? 'table-row' : 'block';
   const d = normalizeDetails(entry.details);
   const colSpan = rowId.startsWith('ins-') ? 9 : (kind === 'pit' ? 4 : 6);
   const containerId = `edit-form-${kind}-${idx}`;
@@ -759,7 +760,7 @@ function editScoutingEntry(kind, idx, detailRowId) {
   const metricNames = new Set(targetMetrics.map(x => x.m.name));
   const extraFields = Object.entries(d).filter(([k]) => k !== '_autoStrokes' && !metricNames.has(k));
 
-  row.innerHTML = `<td colspan="${colSpan}" style="padding:0.85rem;">
+  const innerHtml = `
     <div id="${containerId}" style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.85rem; margin-bottom:0.65rem;">
       ${targetMetrics.map(({ m, i }) => renderFieldHTML({ ...m, target: kind }, `edit-${kind}-${idx}-${i}`)).join('')}
       ${extraFields.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.5rem; margin-top:0.5rem;">
@@ -769,8 +770,8 @@ function editScoutingEntry(kind, idx, detailRowId) {
     <div style="display:flex; gap:0.4rem;">
       <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx})">💾 Save Changes</button>
       <button class="btn btn-secondary btn-sm" onclick="${rowId.startsWith('ins-') ? 'renderInsights()' : 'renderScoutingData()'}">Cancel</button>
-    </div>
-  </td>`;
+    </div>`;
+  row.innerHTML = isTr ? `<td colspan="${colSpan}" style="padding:0.85rem;">${innerHtml}</td>` : innerHtml;
 
   const container = document.getElementById(containerId);
   if (container) {
@@ -1591,11 +1592,17 @@ async function saveScoutingForm() {
         ${(() => {
           if (!teamPits.length) return '<p class="muted" style="font-size:0.88rem;">No pit scouting report submitted yet for Team ' + escHtml(team || '—') + '.</p>';
           const latest = teamPits[0];
+          const pitIdx = pitEntries.indexOf(latest);
+          const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+          const canEdit = role === 'admin' || role === 'scouting_lead';
           const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) => k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
-          if (!rows.length) return '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
-          return '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
-            rows.map(([k, v]) => `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
-            `</div><p class="muted" style="font-size:0.76rem; margin-top:0.5rem;">Latest pit report by ${escHtml(latest.scout || 'Scout')}${latest.time ? ' • ' + escHtml(latest.time) : ''}</p>`;
+          const propsHtml = rows.length
+            ? '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
+              rows.map(([k, v]) => `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
+              '</div>'
+            : '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
+          const actionsHtml = `<span style="display:inline-flex; gap:0.25rem; margin-left:0.5rem;">${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="editScoutingEntry('pit', ${pitIdx}, 'ins-pit-edit')">✏️ Edit</button>` : ''}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${pitIdx})">✕</button></span>`;
+          return `${propsHtml}<p class="muted" style="font-size:0.76rem; margin-top:0.5rem; display:flex; align-items:center; flex-wrap:wrap; gap:0.25rem;">Latest pit report by ${escHtml(latest.scout || 'Scout')}${latest.time ? ' • ' + escHtml(latest.time) : ''} ${actionsHtml}</p><div id="ins-pit-edit" style="display:none; margin-top:0.75rem;"></div>`;
         })()}
       </div>
     </div>
