@@ -1556,8 +1556,9 @@ async function saveScoutingForm() {
       : '';
     const driveSkill = team ? getTeamDriverSkill(team) : null;
     const speedAvg = team ? getTeamSpeedAvg(team) : null;
+    const rel = team ? getTeamReliability(team) : null;
     const scoutAvgText = st.count
-      ? `<strong>${st.avg.toFixed(2)}</strong> avg (±${st.stdDev.toFixed(1)} std dev) across <strong>${st.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong> · Drive Skill: <strong>${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</strong> · Speed: <strong>${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</strong> ${trendHtml}`
+      ? `<strong>${st.avg.toFixed(2)}</strong> avg (±${st.stdDev.toFixed(1)} std dev) across <strong>${st.count}</strong> match(es) · Max Climb: <strong>${mc.label}</strong> · Reliability: <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> · Drive Skill: <strong>${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</strong> · Speed: <strong>${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</strong> ${trendHtml}`
       : 'No match scouting reports submitted yet for Team ' + team + '.';
     const derivedText = derived !== null ? `<strong>${derived.toFixed(2)}</strong>` : '—';
     const splitText = `Auto: <strong>${split.auto !== null ? split.auto.toFixed(1) : '—'}</strong> · Teleop: <strong>${split.tele !== null ? split.tele.toFixed(1) : '—'}</strong>`;
