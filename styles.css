@@ -18,6 +18,7 @@
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { overflow-x: hidden; }
     body {
       font-family: var(--font);
       background: var(--bg);
@@ -176,10 +177,12 @@
     .badge-ok { background: rgba(16,185,129,0.16); color: var(--green); border: 1px solid rgba(16,185,129,0.3); }
     .badge-warn { background: rgba(245,158,11,0.15); color: var(--yellow); border: 1px solid rgba(245,158,11,0.3); }
 
-    @media (max-width: 640px) {
+    @media (max-width: 768px) {
       header { position: static; padding: 0.65rem 0.9rem; }
-      main { padding: 0.9rem; }
+      main { padding: 0.85rem; }
       .grid-2, .grid-3 { grid-template-columns: 1fr; }
       th, td { white-space: nowrap; }
-      .nav-btn { padding: 0.35rem 0.6rem; font-size: 0.82rem; }
+      input, select, textarea { font-size: 16px; }
+      .btn-sm { padding: 0.4rem 0.65rem; min-height: 36px; }
+      .nav-btn { padding: 0.4rem 0.65rem; font-size: 0.84rem; }
     }
