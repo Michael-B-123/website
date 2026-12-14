@@ -193,6 +193,20 @@
     };
     return { auto: fuse(st.autoAvg, extAuto), tele: fuse(st.teleAvg, extTele) };
   }
+  function getMedianEventDpr(ev) {
+    const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
+    const dprs = Object.values(tbaStatsCache[activeEv]?.oprs?.dprs || {}).filter(v => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
+    if (!dprs.length) return null;
+    const mid = Math.floor(dprs.length / 2);
+    return dprs.length % 2 !== 0 ? dprs[mid] : (dprs[mid - 1] + dprs[mid]) / 2;
+  }
+  function getTeamDefenseScore(teamNum, ev) {
+    const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
+    const dpr = tbaStatsCache[activeEv]?.oprs?.dprs?.['frc' + teamNum];
+    if (typeof dpr !== 'number' || !Number.isFinite(dpr)) return null;
+    const med = getMedianEventDpr(activeEv);
+    return med !== null ? (dpr - med) : null;
+  }
   function getPitMatchMismatches(teamNum) {
     const pits = pitEntries.filter(e => String(e.team) === String(teamNum));
     const matches = matchEntries.filter(e => String(e.team) === String(teamNum));
@@ -1825,6 +1839,7 @@ async function saveScoutingForm() {
     { key: 'tbaOpr', label: 'TBA OPR' },
     { key: 'sbEpa', label: 'SB EPA' },
     { key: 'tbaDpr', label: 'TBA DPR' },
+    { key: 'defScore', label: 'Defense Score' },
     { key: 'tbaCcwm', label: 'TBA CCWM' }
   ];
   let leaderboardColOrder = LEADERBOARD_COLS_META.map(c => c.key);
@@ -1960,6 +1975,7 @@ async function saveScoutingForm() {
         tbaOpr,
         sbEpa: typeof tbaStatsCache[ev]?.statbotics?.[String(t.num)]?.total === 'number' ? tbaStatsCache[ev].statbotics[String(t.num)].total : null,
         tbaDpr: typeof oprData.dprs?.[tk] === 'number' ? oprData.dprs[tk] : null,
+        defScore: getTeamDefenseScore(t.num, ev),
         tbaCcwm: typeof oprData.ccwms?.[tk] === 'number' ? oprData.ccwms[tk] : null
       };
     });
@@ -2008,6 +2024,7 @@ async function saveScoutingForm() {
         case 'tbaOpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaOpr)}</td>`;
         case 'sbEpa': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.sbEpa)}</td>`;
         case 'tbaDpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaDpr)}</td>`;
+        case 'defScore': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.defScore)}</td>`;
         case 'tbaCcwm': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaCcwm)}</td>`;
         default: return '<td></td>';
       }
@@ -2140,13 +2157,14 @@ async function saveScoutingForm() {
       const rel = getTeamReliability(t.num);
       const oprVal = typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null;
       const dprVal = typeof dprMap['frc' + t.num] === 'number' ? dprMap['frc' + t.num] : null;
+      const defScore = getTeamDefenseScore(t.num, ev);
       const ccwmVal = typeof ccwmMap['frc' + t.num] === 'number' ? ccwmMap['frc' + t.num] : null;
       const derivedVal = getTeamDerivedOpr(t.num, oprVal);
       const climbPts = mc.rank > 0 ? mc.rank * 10 : 0;
       const relBonus = rel !== null ? (rel / 100) * 20 : 0;
       const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (climbPts * wClimb) + (relBonus * wRel);
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -1);
-      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, derivedVal, oprVal, dprVal, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
+      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, derivedVal, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
 
       const isDefense = defCount > offCount;
       if (probCount > 2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
@@ -2155,13 +2173,13 @@ async function saveScoutingForm() {
     });
 
     const byScore = (a, b) => b.sortScore - a.sortScore || (Number(a.num) - Number(b.num));
-    const byDpr = (a, b) => {
-      if (a.dprVal !== null && b.dprVal !== null) return a.dprVal - b.dprVal;
-      if (a.dprVal !== null) return -1;
-      if (b.dprVal !== null) return 1;
+    const byDefScore = (a, b) => {
+      if (a.defScore !== null && b.defScore !== null) return a.defScore - b.defScore;
+      if (a.defScore !== null) return -1;
+      if (b.defScore !== null) return 1;
       return byScore(a, b);
     };
-    off.sort(byScore); def.sort(byDpr); dnp.sort(byScore);
+    off.sort(byScore); def.sort(byDefScore); dnp.sort(byScore);
 
     if (statusEl) {
       statusEl.textContent = `${off.length} Offense · ${def.length} Defense · ${dnp.length} DNP · ${pickedTeamsSet.size} Picked` + (ev ? ` · Event: ${ev}` : '');
@@ -2191,7 +2209,7 @@ async function saveScoutingForm() {
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
           ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
-          OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Problems: <strong>${item.probCount}</strong>
+          OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · Def Score: <strong>${f(item.defScore)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
         ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">📝 ${escHtml(note)}</div>` : ''}
       </div>`;
@@ -2726,30 +2744,23 @@ setInterval(() => {
     if (!matches.length) {
       const scope = only806 ? 'Team 806 ' : '';
       if (statusEl) statusEl.textContent = `No ${scope}TBA matches published yet for ${ev}.`;
-      tbody.innerHTML = `<tr><td colspan="6" class="muted">No ${scope}matches scheduled yet.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="5" class="muted">No ${scope}matches scheduled yet.</td></tr>`;
       return;
     }
 
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    const dprMap = tbaStatsCache[ev]?.oprs?.dprs || {};
     const fmtTeams = keys => (keys || []).map(k => {
       const n = k.replace(/^frc/, '');
       return n === '806' ? '<strong>806</strong>' : escHtml(n);
     }).join(', ');
-    const projNoDef = ownKeys => {
-      let sum = 0, hasOpr = false;
-      (ownKeys || []).forEach(k => {
-        if (typeof oprMap[k] === 'number') { sum += oprMap[k]; hasOpr = true; }
-      });
-      return hasOpr ? Math.max(0, sum) : null;
-    };
     const projWithDef = (ownKeys, oppKeys) => {
       let sum = 0, hasOpr = false;
       (ownKeys || []).forEach(k => {
         if (typeof oprMap[k] === 'number') { sum += oprMap[k]; hasOpr = true; }
       });
       (oppKeys || []).forEach(k => {
-        if (typeof dprMap[k] === 'number' && dprMap[k] < 0) sum += dprMap[k];
+        const defAdj = getTeamDefenseScore(k.replace(/^frc/, ''), ev);
+        if (defAdj !== null && defAdj < 0) sum += defAdj;
       });
       return hasOpr ? Math.max(0, sum) : null;
     };
@@ -2812,7 +2823,6 @@ setInterval(() => {
         <td>${matchLink}${scoutAlert}</td>
         <td style="${isRed806 ? 'background:rgba(239,68,68,0.14); border-radius:4px;' : ''}">${fmtTeams(rKeys)}</td>
         <td style="${isBlue806 ? 'background:rgba(56,189,248,0.14); border-radius:4px;' : ''}">${fmtTeams(bKeys)}</td>
-        <td>${fmtProj(rNoDef, bNoDef, false)}</td>
         <td>${fmtProj(rWithDef, bWithDef, true)}</td>
         <td>${actHtml}</td>
       </tr>`;
@@ -3906,9 +3916,11 @@ setInterval(() => {
           ${sb.unitless !== null ? `<span><strong>Norm:</strong> ${Math.round(sb.unitless)}</span>` : ''}
         </div>`
       : '';
+    const defScore = getTeamDefenseScore(team, ev);
     box.innerHTML = `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.45rem;">
       <span><strong>OPR:</strong> ${fmt(opr)}</span>
       <span><strong>DPR:</strong> ${fmt(dpr)}</span>
+      <span><strong>Def Score:</strong> ${fmt(defScore)}</span>
       <span><strong>CCWM:</strong> ${fmt(ccwm)}</span>
     </div>
     ${sbHtml}
