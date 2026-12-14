@@ -1558,13 +1558,13 @@ async function saveScoutingForm() {
     const speedAvg = team ? getTeamSpeedAvg(team) : null;
     const rel = team ? getTeamReliability(team) : null;
     const scoutAvgText = st.count
-      ? `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
+      ? `<div class="muted" style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
           <span><strong>Scout Avg:</strong> ${st.avg.toFixed(2)}</span>
           <span><strong>Std Dev:</strong> ±${st.stdDev.toFixed(1)}</span>
           <span><strong>Matches:</strong> ${st.count}</span>
           ${trendHtml ? `<span>${trendHtml}</span>` : ''}
         </div>
-        <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
+        <div class="muted" style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
           <span><strong>Max Climb:</strong> ${escHtml(mc.label)}</span>
           <span><strong>Reliability:</strong> ${rel !== null ? Math.round(rel) + '%' : '—'}</span>
           <span><strong>Drive Skill:</strong> ${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
