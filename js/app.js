@@ -4115,45 +4115,31 @@ setInterval(() => {
     try {
       const text = await file.text();
       let mOk = 0, pOk = 0, skipped = 0;
-      if (file.name.toLowerCase().endsWith('.json')) {
-        const parsed = JSON.parse(text);
-        const mList = Array.isArray(parsed) ? parsed.filter(x => x.match || x.match_num) : (Array.isArray(parsed.matchEntries) ? parsed.matchEntries : []);
-        const pList = Array.isArray(parsed) ? parsed.filter(x => !(x.match || x.match_num) && (x.team || x.team_num)) : (Array.isArray(parsed.pitEntries) ? parsed.pitEntries : []);
-        for (const m of mList) {
-          const res = await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m.match || m.match_num, team_num: String(m.team || m.team_num), position: m.pos || m.position || '', data_json: JSON.stringify(m.details || m.data || {}) }) });
-          if (res.ok) mOk++; else skipped++;
-        }
-        for (const p of pList) {
-          const res = await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: String(p.team || p.team_num), data_json: JSON.stringify(p.details || p.data || {}) }) });
-          if (res.ok) pOk++; else skipped++;
-        }
-      } else {
-        const lines = text.split(/\r?\n/).filter(l => l.trim());
-        if (lines.length < 2) throw new Error('CSV file must have a header row and at least one data row.');
-        const splitCsv = line => (line.match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, i) => i % 2 === 0).map(s => s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
-        const headers = splitCsv(lines[0]);
-        const idxMatch = headers.findIndex(h => /^match/i.test(h));
-        const idxTeam = headers.findIndex(h => /^team/i.test(h));
-        const idxPos = headers.findIndex(h => /^pos/i.test(h));
-        if (idxTeam === -1) throw new Error('CSV must include a Team column.');
-        const skipIdx = new Set([idxMatch, idxTeam, idxPos, headers.findIndex(h => /^scout$/i.test(h)), headers.findIndex(h => /^time$/i.test(h))].filter(i => i >= 0));
-        for (let r = 1; r < lines.length; r++) {
-          const cols = splitCsv(lines[r]);
-          const teamNum = (cols[idxTeam] || '').replace(/^frc/i, '').trim();
-          if (!teamNum) { skipped++; continue; }
-          const details = {};
-          headers.forEach((h, i) => {
-            if (!skipIdx.has(i) && cols[i] !== undefined && cols[i] !== '') {
-              details[h] = cols[i].includes('; ') ? cols[i].split('; ').map(s => s.trim()) : cols[i];
-            }
-          });
-          if (idxMatch >= 0 && cols[idxMatch]) {
-            const res = await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: cols[idxMatch], team_num: teamNum, position: idxPos >= 0 ? (cols[idxPos] || '') : '', data_json: JSON.stringify(details) }) });
-            if (res.ok) mOk++; else skipped++;
-          } else {
-            const res = await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: teamNum, data_json: JSON.stringify(details) }) });
-            if (res.ok) pOk++; else skipped++;
+      const lines = text.split(/\r?\n/).filter(l => l.trim());
+      if (lines.length < 2) throw new Error('CSV file must have a header row and at least one data row.');
+      const splitCsv = line => (line.match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, i) => i % 2 === 0).map(s => s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
+      const headers = splitCsv(lines[0]);
+      const idxMatch = headers.findIndex(h => /^match/i.test(h));
+      const idxTeam = headers.findIndex(h => /^team/i.test(h));
+      const idxPos = headers.findIndex(h => /^pos/i.test(h));
+      if (idxTeam === -1) throw new Error('CSV must include a Team column.');
+      const skipIdx = new Set([idxMatch, idxTeam, idxPos, headers.findIndex(h => /^scout$/i.test(h)), headers.findIndex(h => /^time$/i.test(h))].filter(i => i >= 0));
+      for (let r = 1; r < lines.length; r++) {
+        const cols = splitCsv(lines[r]);
+        const teamNum = (cols[idxTeam] || '').replace(/^frc/i, '').trim();
+        if (!teamNum) { skipped++; continue; }
+        const details = {};
+        headers.forEach((h, i) => {
+          if (!skipIdx.has(i) && cols[i] !== undefined && cols[i] !== '') {
+            details[h] = cols[i].includes('; ') ? cols[i].split('; ').map(s => s.trim()) : cols[i];
           }
+        });
+        if (idxMatch >= 0 && cols[idxMatch]) {
+          const res = await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: cols[idxMatch], team_num: teamNum, position: idxPos >= 0 ? (cols[idxPos] || '') : '', data_json: JSON.stringify(details) }) });
+          if (res.ok) mOk++; else skipped++;
+        } else {
+          const res = await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: teamNum, data_json: JSON.stringify(details) }) });
+          if (res.ok) pOk++; else skipped++;
         }
       }
       await loadD1ScoutingData(ev);

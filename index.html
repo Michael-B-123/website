@@ -275,8 +275,8 @@
         <button class="btn btn-sm" id="tab-data-match" onclick="switchDataTab('match')">📱 Match Entries</button>
         <button class="btn btn-secondary btn-sm" id="tab-data-pit" onclick="switchDataTab('pit')">📋 Pit Entries</button>
         <button class="btn btn-secondary btn-sm" onclick="exportScoutingCSV()">⬇️ Export CSV</button>
-        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('import-scouting-file').click()">⬆️ Import CSV/JSON</button>
-        <input type="file" id="import-scouting-file" accept=".csv,.json" style="display:none;" onchange="importScoutingFile(this)" />
+        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('import-scouting-file').click()">⬆️ Import CSV</button>
+        <input type="file" id="import-scouting-file" accept=".csv,text/csv" style="display:none;" onchange="importScoutingFile(this)" />
         <button class="btn btn-secondary btn-sm auth-only admin-only" style="display:none; border-color:var(--red); color:var(--red);" onclick="openDeleteAllModal()">🗑️ Delete All</button>
       </div>
     </div>
