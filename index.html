@@ -25,33 +25,47 @@
     </div>
   </div>
 
-  <nav id="mainNav" style="flex-direction:column; gap:0.35rem; align-items:flex-start; display:none;">
-    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match', this)">Match Scouting</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pit', this)">Pit Scouting</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('schedule', this)">Scouting Schedule</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('whiteboard', this)">Strategy Whiteboard</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pitdisplay', this)">Pit Display</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match-schedule', this)">Match Schedule</button>
+  <nav id="mainNav" style="flex-direction:row; gap:0.45rem; align-items:center; flex-wrap:wrap; display:none;">
+    <div class="nav-group">
+      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">📋 Scout ▾</button>
+      <div class="nav-menu">
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match', this)">📱 Match</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pit', this)">🔧 Pit</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('schedule', this)">📅 Schedule</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('scoutdata', this)">🗂️ Data</button>
+      </div>
     </div>
-    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('scoutdata', this)">Scouting Data</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('insights', this)">Team Insights</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('leaderboard', this)">Leaderboard</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('customize-leaderboard', this)">Customize Leaderboard</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('picklist', this)">Picklist</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('comparison', this)">Comparison</button>
-      <button class="nav-btn auth-only" style="display:none;" onclick="switchView('set-alliances', this)">Alliances</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">Scouting Scheduler</button>
+    <div class="nav-group">
+      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">📊 Analytics ▾</button>
+      <div class="nav-menu">
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('insights', this)">🔍 Insights</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('leaderboard', this)">🏆 Leaderboard</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('picklist', this)">🎯 Picklist</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('comparison', this)">⚖️ Compare</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('set-alliances', this)">🤝 Alliances</button>
+      </div>
     </div>
-    <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('event-manager', this)">Event Manager</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-users', this)">Users</button>
-      <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-apis', this)">Test Connections</button>
+    <div class="nav-group">
+      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">⚡ Strategy ▾</button>
+      <div class="nav-menu">
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match-schedule', this)">📆 Matches</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pitdisplay', this)">📺 Pit Display</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('whiteboard', this)">🖊️ Whiteboard</button>
+      </div>
+    </div>
+    <div class="nav-group">
+      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">⚙️ Admin ▾</button>
+      <div class="nav-menu">
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('customize-leaderboard', this)">🛠️ LB Columns</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">📝 Form Builder</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">🗓️ Scheduler</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('event-manager', this)">📅 Events</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">🎨 Theme</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">📜 Audit Log</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">💾 Backup</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-users', this)">👥 Users</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-apis', this)">🔌 APIs</button>
+      </div>
     </div>
   </nav>
 </header>

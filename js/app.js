@@ -319,14 +319,33 @@
   let currentUserEmail = '';
   let currentUserRole = 'guest';
 
+  function toggleNavGroup(btn, e) {
+    if (e) e.stopPropagation();
+    const grp = btn?.closest('.nav-group');
+    if (!grp) return;
+    const wasOpen = grp.classList.contains('open');
+    document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
+    if (!wasOpen) grp.classList.add('open');
+  }
+  document.addEventListener('click', e => {
+    if (!e.target?.closest?.('.nav-group')) {
+      document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
+    }
+  });
+
   function switchView(id, btn) {
     const target = document.getElementById('view-' + id);
     if (!target) return;
     document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
     target.classList.add('active');
     const navBtn = btn || Array.from(document.querySelectorAll('#mainNav .nav-btn')).find(b => (b.getAttribute('onclick') || '').includes(`'${id}'`));
-    if (navBtn) navBtn.classList.add('active');
+    if (navBtn) {
+      navBtn.classList.add('active');
+      const parentToggle = navBtn.closest('.nav-group')?.querySelector('.nav-toggle');
+      if (parentToggle) parentToggle.classList.add('active');
+    }
     if (isLoggedIn && id !== 'login' && location.hash !== '#' + id) {
       try { history.replaceState(null, '', '#' + id); } catch (_) { location.hash = id; }
     }
@@ -973,6 +992,10 @@ renderScoutingData();
     });
     document.querySelectorAll('.admin-only:not(.nav-btn)').forEach(el => {
       el.style.display = (isLoggedIn && role === 'admin') ? '' : 'none';
+    });
+    document.querySelectorAll('#mainNav .nav-group').forEach(grp => {
+      const hasVisible = Array.from(grp.querySelectorAll('.nav-menu .nav-btn')).some(b => b.style.display !== 'none');
+      grp.style.display = hasVisible ? '' : 'none';
     });
     if (isLoggedIn) {
       const activeSection = document.querySelector('[id^="view-"].active');
