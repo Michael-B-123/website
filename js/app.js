@@ -272,16 +272,23 @@
       if (!silent) showGlobalError(simErr.message);
       throw simErr;
     }
+    const ctrl = !fetchOpts.signal ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
     let res;
     try {
-      res = await fetch(url, { credentials: 'same-origin', ...fetchOpts });
+      res = await fetch(url, { credentials: 'same-origin', ...fetchOpts, ...(ctrl ? { signal: ctrl.signal } : {}) });
     } catch (err) {
-      const msg = 'Network error reaching ' + url + ': ' + (err && err.message ? err.message : 'Offline or blocked');
+      if (timer) clearTimeout(timer);
+      const isTimeout = err && err.name === 'AbortError';
+      const msg = isTimeout
+        ? `Request to ${url} timed out after 15s`
+        : 'Network error reaching ' + url + ': ' + (err && err.message ? err.message : 'Offline or blocked');
       if (!silent) showGlobalError(msg);
       const netErr = new Error(msg);
       netErr.isNetworkError = true;
       throw netErr;
     }
+    if (timer) clearTimeout(timer);
     const text = await res.text();
     let data = null;
     try {

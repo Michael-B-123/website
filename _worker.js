@@ -83,7 +83,8 @@ async function updateEntryData(table, request, email, env) {
   const id = body.id;
   if (!id || !/^\d+$/.test(String(id))) return jsonErr('Valid numeric id is required.', 400);
   const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || {});
-  await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ?`).bind(dataJson, Number(id)).run();
+  const info = await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ?`).bind(dataJson, Number(id)).run();
+  if (!info.meta?.changes) return jsonErr('Entry not found.', 404);
   return Response.json({ ok: true });
 }
 
@@ -161,7 +162,17 @@ async function handleAuth(request, env) {
 
 async function proxyJsonApi({ apiKey, requireKey = true, missingMsg, url, headers = {}, label, cacheControl }) {
   if (requireKey && !apiKey) return jsonErr(missingMsg, 500);
-  const res = await fetch(url, { headers: { ...headers, Accept: 'application/json', 'User-Agent': 'FRC806-Scouting-Platform/1.0' } });
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  let res;
+  try {
+    res = await fetch(url, { headers: { ...headers, Accept: 'application/json', 'User-Agent': 'FRC806-Scouting-Platform/1.0' }, signal: ctrl.signal });
+  } catch (err) {
+    clearTimeout(timer);
+    const reason = err && err.name === 'AbortError' ? 'timed out after 10s' : (err?.message || 'network error');
+    return jsonErr(`${label} upstream request failed (${reason}).`, 502);
+  }
+  clearTimeout(timer);
   const text = await res.text();
   let parsed = null;
   try { parsed = JSON.parse(text); } catch (_) {
