@@ -2956,6 +2956,7 @@ setInterval(() => {
     if (inc('bk-forms')) { data.scoutingMetrics = scoutingMetrics; included.push('Scouting Forms'); }
     if (inc('bk-lb')) { data.leaderboardColOrder = leaderboardColOrder; included.push('Leaderboard Order'); }
     if (inc('bk-sched')) { data.publishedAssignments = publishedAssignments; included.push('Schedule'); }
+    if (inc('bk-picklist')) { data.picklist = { picked: [...pickedTeamsSet], notes: picklistNotes }; included.push('Picklist'); }
     if (!included.length) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ Select at least one item to back up.'; }
       return;
@@ -2979,6 +2980,7 @@ setInterval(() => {
         if (Array.isArray(d.scoutingMetrics) && d.scoutingMetrics.length) found.push('Scouting Forms');
         if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) found.push('Leaderboard Order');
         if (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length) found.push('Schedule');
+        if (d.picklist && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object'))) found.push('Picklist');
         if (!found.length) {
           if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '⚠️ No recognizable backup sections found in this file.'; }
           return;
@@ -3004,6 +3006,15 @@ setInterval(() => {
             body: JSON.stringify({ rows: d.publishedAssignments.map(row => ({ time_slot: row.time, red1: row.slots?.[0] || '', red2: row.slots?.[1] || '', red3: row.slots?.[2] || '', blue1: row.slots?.[3] || '', blue2: row.slots?.[4] || '', blue3: row.slots?.[5] || '' })) })
           }).catch(() => {});
           if (typeof loadPublishedSchedule === 'function') await loadPublishedSchedule();
+        }
+        if (ev && d.picklist && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object'))) {
+          const picked = Array.isArray(d.picklist.picked) ? d.picklist.picked.map(String) : [];
+          const notes = (d.picklist.notes && typeof d.picklist.notes === 'object' && !Array.isArray(d.picklist.notes)) ? d.picklist.notes : {};
+          pickedTeamsSet.clear();
+          picked.forEach(p => pickedTeamsSet.add(p));
+          picklistNotes = { ...notes };
+          await apiFetch('/api/picklist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, picked, notes }) }).catch(() => {});
+          if (typeof renderPicklist === 'function') renderPicklist();
         }
         let mOk = 0, pOk = 0;
         if (ev && Array.isArray(d.matchEntries)) {
