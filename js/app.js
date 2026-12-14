@@ -1558,13 +1558,13 @@ async function saveScoutingForm() {
     const speedAvg = team ? getTeamSpeedAvg(team) : null;
     const rel = team ? getTeamReliability(team) : null;
     const scoutAvgText = st.count
-      ? `<div class="muted" style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
+      ? `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
           <span><strong>Scout Avg:</strong> ${st.avg.toFixed(2)}</span>
           <span><strong>Std Dev:</strong> ±${st.stdDev.toFixed(1)}</span>
           <span><strong>Matches:</strong> ${st.count}</span>
           ${trendHtml ? `<span>${trendHtml}</span>` : ''}
         </div>
-        <div class="muted" style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
+        <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
           <span><strong>Max Climb:</strong> ${escHtml(mc.label)}</span>
           <span><strong>Reliability:</strong> ${rel !== null ? Math.round(rel) + '%' : '—'}</span>
           <span><strong>Drive Skill:</strong> ${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
@@ -1582,7 +1582,7 @@ async function saveScoutingForm() {
       <div class="card">
         <h3>📊 Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
         ${scoutAvgText}
-        <div class="muted" style="display:flex; gap:0.75rem; flex-wrap:wrap; font-size:0.85rem;">
+        <div style="display:flex; gap:0.75rem; flex-wrap:wrap; font-size:0.85rem;">
           <span><strong>Derived OPR:</strong> ${derivedText}</span>
           <span><strong>Auto:</strong> ${split.auto !== null ? split.auto.toFixed(1) : '—'}</span>
           <span><strong>Teleop:</strong> ${split.tele !== null ? split.tele.toFixed(1) : '—'}</span>
@@ -1594,7 +1594,7 @@ async function saveScoutingForm() {
           <h3 style="margin:0;">🌐 TBA Official Data — Team ${escHtml(team || '—')}</h3>
           <button class="btn btn-secondary btn-sm" onclick="loadTBAInsightsForTeam(true)">↻ Refresh TBA</button>
         </div>
-        <div id="insights-tba-box" class="muted" style="font-size:0.88rem;">Select an active event to load TBA OPR / DPR / CCWM &amp; COPRs.</div>
+        <div id="insights-tba-box" style="font-size:0.88rem;">Select an active event to load TBA OPR / DPR / CCWM &amp; COPRs.</div>
       </div>
     </div>
     <div class="grid-2" style="margin-top:1.25rem;">
