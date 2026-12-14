@@ -2171,8 +2171,7 @@ async function saveScoutingForm() {
       const isTop10 = top10Set.has(String(t.num));
       const goodDefMehOpr = defScore !== null && defScore <= -5 && (derivedVal === null || medDerivedOpr === null || derivedVal <= medDerivedOpr) && !isTop10;
       const isDefense = (defCount > offCount) || (goodDefMehOpr && offCount <= defCount + 1);
-      const tooManyProbs = probCount > 2 && !isTop10;
-      if (tooManyProbs || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
+      if (probCount > 2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
       else if (isDefense) def.push(item);
       else off.push(item);
     });
@@ -4016,6 +4015,7 @@ setInterval(() => {
     });
 
     const teamIdxMap = Object.fromEntries(teams.map((t, i) => [String(t.num), i]));
+    const simProbCounts = {};
     const makeSimMatch = (teamNum, matchLabel, posLabel, mSeed) => {
       const tIdx = teamIdxMap[String(teamNum)] ?? 0;
       const tk = 'frc' + teamNum;
@@ -4036,7 +4036,11 @@ setInterval(() => {
           : Math.max(0, Math.round((total * 0.25) / 2)))
         : '';
       const teleBalls = Math.max(0, Math.round(total * 0.7));
-      const hadProb = top10SimSet.has(String(teamNum)) ? (Math.random() < 0.02) : ((opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12));
+      const pCount = simProbCounts[String(teamNum)] || 0;
+      const hadProb = top10SimSet.has(String(teamNum))
+        ? (pCount < 2 && Math.random() < 0.02)
+        : ((opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12));
+      if (hadProb) simProbCounts[String(teamNum)] = pCount + 1;
       const endgameClimb = (maxClimb !== 'None' && Math.random() < 0.75) ? maxClimb : 'None';
       const matchObj = {
         'Drivetrain Type': drives[tIdx % drives.length],
