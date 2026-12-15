@@ -131,8 +131,14 @@
   function getTeamReliability(teamNum) {
     const rows = matchEntries.filter(e =>String(e.team) === String(teamNum));
     if (!rows.length) return null;
-    const ok = rows.filter(m =>normalizeDetails(m.details)['Had problems?'] !== 'Yes').length;
-    return (ok / rows.length) * 100;
+    const sorted = [...rows].sort((a, b) => (parseInt(String(a.match).replace(/\D/g, ''), 10) || 0) - (parseInt(String(b.match).replace(/\D/g, ''), 10) || 0));
+    let okW = 0, totW = 0;
+    sorted.forEach((m, idx) =>{
+      const w = idx >= sorted.length - 4 ? 2 : 1;
+      totW += w;
+      if (normalizeDetails(m.details)['Had problems?'] !== 'Yes') okW += w;
+    });
+    return totW ? (okW / totW) * 100 : null;
   }
   function getTeamDriverSkill(teamNum) {
     const vals = matchEntries
@@ -2168,13 +2174,15 @@ async function saveScoutingForm() {
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -1);
       const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, derivedVal, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
 
+      const tmSorted = [...tm].sort((a, b) => (parseInt(String(a.match).replace(/\D/g, ''), 10) || 0) - (parseInt(String(b.match).replace(/\D/g, ''), 10) || 0));
+      const recentProbCount = tmSorted.slice(-4).filter(m =>normalizeDetails(m.details)['Had problems?'] === 'Yes').length;
       const isTop10 = top10Set.has(String(t.num));
       const goodDefMehOpr = defScore !== null && defScore <= -5 && (derivedVal === null || medDerivedOpr === null || derivedVal <= medDerivedOpr) && !isTop10;
       const isRoleDef = defCount >offCount;
       const isStatsDef = goodDefMehOpr && offCount <= defCount + 1;
       const isDefense = isRoleDef || isStatsDef;
       const dnpReasons = [];
-      if (probCount >2) dnpReasons.push('>2 problems');
+      if (recentProbCount >= 2 || (rel !== null && rel < 65)) dnpReasons.push('reliability');
       if (oprVal !== null && oprVal < 0 && defScore !== null && defScore > 0) dnpReasons.push('neg OPR + pos def');
       if (!isDefense && top32Set && !top32Set.has(String(t.num))) dnpReasons.push('outside top 32');
       if (dnpReasons.length >0) {
