@@ -128,10 +128,16 @@
     });
     return best >= 0 ? { rank: best, label: labels[best] } : { rank: -1, label: '—' };
   }
+  function matchSortKey(matchStr) {
+    const s = String(matchStr || '').trim().toUpperCase();
+    const num = parseInt(s.replace(/\D/g, ''), 10) || 0;
+    const tier = s.startsWith('PR') ? 0 : s.startsWith('QM') ? 1 : s.startsWith('QF') ? 2 : s.startsWith('SF') ? 3 : s.startsWith('F') ? 4 : 1;
+    return tier * 10000 + num;
+  }
   function getTeamReliability(teamNum) {
     const rows = matchEntries.filter(e =>String(e.team) === String(teamNum));
     if (!rows.length) return null;
-    const sorted = [...rows].sort((a, b) => (parseInt(String(a.match).replace(/\D/g, ''), 10) || 0) - (parseInt(String(b.match).replace(/\D/g, ''), 10) || 0));
+    const sorted = [...rows].sort((a, b) => matchSortKey(a.match) - matchSortKey(b.match));
     let okW = 0, totW = 0;
     sorted.forEach((m, idx) =>{
       const w = idx >= sorted.length - 4 ? 2 : 1;
@@ -2171,10 +2177,10 @@ async function saveScoutingForm() {
       const climbPts = mc.rank >0 ? mc.rank * 10 : 0;
       const relBonus = rel !== null ? (rel / 100) * 20 : 0;
       const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (climbPts * wClimb) + (relBonus * wRel);
-      const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -1);
+      const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -Infinity);
       const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, rel, derivedVal, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
 
-      const tmSorted = [...tm].sort((a, b) => (parseInt(String(a.match).replace(/\D/g, ''), 10) || 0) - (parseInt(String(b.match).replace(/\D/g, ''), 10) || 0));
+      const tmSorted = [...tm].sort((a, b) => matchSortKey(a.match) - matchSortKey(b.match));
       const recentProbCount = tmSorted.slice(-4).filter(m =>normalizeDetails(m.details)['Had problems?'] === 'Yes').length;
       const isTop10 = top10Set.has(String(t.num));
       const goodDefMehOpr = defScore !== null && defScore <= -5 && (derivedVal === null || medDerivedOpr === null || derivedVal <= medDerivedOpr) && !isTop10;
@@ -2235,8 +2241,8 @@ async function saveScoutingForm() {
           </div>
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
-          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong>· ` : ''}Derived: <strong>${f(item.derivedVal)}</strong>· Scout Avg: <strong>${f(item.scAvg)}</strong>· Trend: <strong>${trendHtml}</strong>· Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
-          OPR: <strong>${f(item.oprVal)}</strong>· DPR: <strong>${f(item.dprVal)}</strong>· Def Score: <strong>${f(item.defScore)}</strong>· CCWM: <strong>${f(item.ccwmVal)}</strong>· Rel: <strong>${item.rel !== null ? Math.round(item.rel) + '%' : '—'}</strong>· Problems: <strong>${item.probCount}</strong>
+          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
+          OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · Def Score: <strong>${f(item.defScore)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Rel: <strong>${item.rel !== null ? Math.round(item.rel) + '%' : '—'}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
         ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">${escHtml(note)}</div>` : ''}
         ${reasonPills ? `<div style="display:flex; gap:0.25rem; flex-wrap:wrap; margin-top:0.35rem;">${reasonPills}</div>` : ''}
@@ -2673,9 +2679,9 @@ async function refreshPitDisplay() {
           const opr = typeof oprMap['frc' + t] === 'number' ? oprMap['frc' + t].toFixed(1) : '—';
           return `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.84rem; cursor:pointer;" onclick="openTeamInInsights('${escHtml(t)}')">
             <strong>Team ${escHtml(t)}${t === '806' ? ' (Us)' : ''}</strong><br/>
-            <span class="muted">Scout Avg:</span><strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong>·
-            <span class="muted">Climb:</span><strong>${escHtml(mc.label)}</strong>·
-            <span class="muted">Rel:</span><strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong>·
+            <span class="muted">Scout Avg:</span> <strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong> ·
+            <span class="muted">Climb:</span> <strong>${escHtml(mc.label)}</strong> ·
+            <span class="muted">Rel:</span> <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> ·
             <span class="muted">OPR:</span><strong>${opr}</strong>
           </div>`;
         };
@@ -3211,7 +3217,7 @@ setInterval(() =>{
       return `<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">
         <strong>Team ${escHtml(t)}</strong>
         <p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">
-          Derived OPR: <strong>${derived !== null ? derived.toFixed(2) : '—'}</strong>· SB EPA: <strong>${typeof sbEpa === 'number' ? sbEpa.toFixed(2) : '—'}</strong><br/>
+          Derived OPR: <strong>${derived !== null ? derived.toFixed(2) : '—'}</strong> · SB EPA: <strong>${typeof sbEpa === 'number' ? sbEpa.toFixed(2) : '—'}</strong><br/>
           Scout Avg: <strong>${sc.avg !== null ? sc.avg.toFixed(2) : '—'}</strong>(${sc.count} match${sc.count === 1 ? '' : 'es'})<br/>
           Pit Reports: <strong>${pitCount}</strong><br/>
           TBA OPR: <strong>${fmt(oprs.oprs?.[tKey])}</strong>| DPR: <strong>${fmt(oprs.dprs?.[tKey])}</strong>| CCWM: <strong>${fmt(oprs.ccwms?.[tKey])}</strong>
