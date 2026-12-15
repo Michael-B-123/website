@@ -2221,8 +2221,7 @@ async function saveScoutingForm() {
       return `<div onclick="togglePicklistTeam('${escHtml(item.num)}')" style="cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
           <strong>#${idx + 1} Team ${escHtml(item.num)} — ${escHtml(item.name)}</strong>
-          <div style="display:flex; gap:0.25rem; align-items:center; flex-wrap:wrap;">
-            ${reasonPills}
+          <div style="display:flex; gap:0.25rem; align-items:center;">
             ${canNote ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem;" onclick="editPicklistNote('${escHtml(item.num)}', event)" title="Add/edit note">Note</button>` : ''}
             ${isPicked ? '<span class="badge badge-warn">Picked</span>' : ''}
           </div>
@@ -2232,6 +2231,7 @@ async function saveScoutingForm() {
           OPR: <strong>${f(item.oprVal)}</strong>· DPR: <strong>${f(item.dprVal)}</strong>· Def Score: <strong>${f(item.defScore)}</strong>· CCWM: <strong>${f(item.ccwmVal)}</strong>· Problems: <strong>${item.probCount}</strong>
         </div>
         ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">${escHtml(note)}</div>` : ''}
+        ${reasonPills ? `<div style="display:flex; gap:0.25rem; flex-wrap:wrap; margin-top:0.35rem;">${reasonPills}</div>` : ''}
       </div>`;
     }).join('') || `<span class="muted" style="font-size:0.84rem;">${emptyMsg}</span>`;
 
