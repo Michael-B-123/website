@@ -2132,7 +2132,7 @@ async function saveScoutingForm() {
       .filter(x =>x.derivedVal !== null)
       .sort((a, b) =>b.derivedVal - a.derivedVal || (Number(a.num) - Number(b.num)));
     const top32Set = rankedForTop32.length >32 ? new Set(rankedForTop32.slice(0, 32).map(x =>x.num)) : null;
-    const top10Set = new Set(rankedForTop32.slice(0, 10).map(x =>x.num));
+    const top10Set = new Set(rankedForTop32.slice(0, 16).map(x =>x.num));
     const medDerivedOpr = rankedForTop32.length ? rankedForTop32[Math.floor(rankedForTop32.length / 2)].derivedVal : null;
 
     const wOpr = parseFloat(document.getElementById('pw-opr')?.value ?? '1');
@@ -4021,7 +4021,7 @@ setInterval(() =>{
     const rankedNums = [...teams]
       .sort((a, b) =>(oprMap['frc' + b.num] ?? -999) - (oprMap['frc' + a.num] ?? -999))
       .map(t =>String(t.num));
-    const top10SimSet = new Set(rankedNums.slice(0, 10));
+    const top10SimSet = new Set(rankedNums.slice(0, 16));
     const teamClimbCap = {};
     rankedNums.forEach((num, idx) =>{
       if (idx === 0) teamClimbCap[num] = 'Level 3';
