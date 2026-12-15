@@ -2175,7 +2175,7 @@ async function saveScoutingForm() {
       const isDefense = isRoleDef || isStatsDef;
       const dnpReasons = [];
       if (probCount >2) dnpReasons.push('>2 problems');
-      if (oprVal !== null && oprVal < 0) dnpReasons.push('neg OPR');
+      if (oprVal !== null && oprVal < 0 && defScore !== null && defScore > 0) dnpReasons.push('neg OPR + pos def');
       if (!isDefense && top32Set && !top32Set.has(String(t.num))) dnpReasons.push('outside top 32');
       if (dnpReasons.length >0) {
         item.dnpReasons = dnpReasons;
