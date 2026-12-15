@@ -1320,7 +1320,7 @@ renderScoutingData();
         const locked = isProtectedMetric(m);
         return `
         <div id="metric-row-${i}" style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem; background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; font-size:0.82rem; flex-wrap:wrap;">
-          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${m.type})</span>${locked ? '<span class="badge" title="Analytics-bound: title, type, and options locked"></span>' : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
+          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${m.type})</span>${locked ? ' <span class="badge" title="Analytics-bound: title, type, and options locked">🔒</span>' : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
           <div style="display:flex; gap:0.2rem;">
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, -1, '${target}')" ${pos === 0 ? 'disabled' : ''}>↑</button>
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, 1, '${target}')" ${pos === items.length - 1 ? 'disabled' : ''}>↓</button>
@@ -1393,7 +1393,7 @@ renderScoutingData();
           <button class="btn btn-secondary btn-sm" onclick="renderScoutingMetrics()">Cancel</button>
         </div>
       </div>
-      ${locked ? '<div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">Analytics-bound: you can edit the description/subtitle and move it, but title, type, options, condition, and required status are locked.</div>' : ''}
+      ${locked ? '<div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">🔒 Analytics-bound: you can edit the description/subtitle and move it, but title, type, options, condition, and required status are locked.</div>' : ''}
       <div style="display:flex; flex-direction:column; gap:0.35rem;">
         <input type="text" id="edit-metric-${idx}" value="${esc(m.name)}" placeholder="Question / Metric Name" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
         <input type="text" id="edit-sub-${idx}" value="${esc(m.subtitle)}" placeholder="Note / Subtitle (optional)" style="margin:0;" />
@@ -2170,10 +2170,22 @@ async function saveScoutingForm() {
 
       const isTop10 = top10Set.has(String(t.num));
       const goodDefMehOpr = defScore !== null && defScore <= -5 && (derivedVal === null || medDerivedOpr === null || derivedVal <= medDerivedOpr) && !isTop10;
-      const isDefense = (defCount >offCount) || (goodDefMehOpr && offCount <= defCount + 1);
-      if (probCount >2 || (oprVal !== null && oprVal < 0) || (!isDefense && top32Set && !top32Set.has(String(t.num)))) dnp.push(item);
-      else if (isDefense) def.push(item);
-      else off.push(item);
+      const isRoleDef = defCount >offCount;
+      const isStatsDef = goodDefMehOpr && offCount <= defCount + 1;
+      const isDefense = isRoleDef || isStatsDef;
+      const dnpReasons = [];
+      if (probCount >2) dnpReasons.push('>2 problems');
+      if (oprVal !== null && oprVal < 0) dnpReasons.push('neg OPR');
+      if (!isDefense && top32Set && !top32Set.has(String(t.num))) dnpReasons.push('outside top 32');
+      if (dnpReasons.length >0) {
+        item.dnpReasons = dnpReasons;
+        dnp.push(item);
+      } else if (isDefense) {
+        item.defReason = isRoleDef ? 'role' : 'stats';
+        def.push(item);
+      } else {
+        off.push(item);
+      }
     });
 
     const byScore = (a, b) =>b.sortScore - a.sortScore || (Number(a.num) - Number(b.num));
@@ -2203,10 +2215,14 @@ async function saveScoutingForm() {
         : item.trend === 'flat'
         ? '<span class="muted">→ 0.0</span>'
         : '<span class="muted">—</span>';
+      const reasonPills = item.defReason
+        ? `<span class="badge" style="background:rgba(56,189,248,0.14); color:var(--cyan); border:1px solid rgba(56,189,248,0.3);">${escHtml(item.defReason)}</span>`
+        : (item.dnpReasons || []).map(r =>`<span class="badge" style="background:rgba(239,68,68,0.14); color:var(--red); border:1px solid rgba(239,68,68,0.3);">${escHtml(r)}</span>`).join('');
       return `<div onclick="togglePicklistTeam('${escHtml(item.num)}')" style="cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
           <strong>#${idx + 1} Team ${escHtml(item.num)} — ${escHtml(item.name)}</strong>
-          <div style="display:flex; gap:0.25rem; align-items:center;">
+          <div style="display:flex; gap:0.25rem; align-items:center; flex-wrap:wrap;">
+            ${reasonPills}
             ${canNote ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem;" onclick="editPicklistNote('${escHtml(item.num)}', event)" title="Add/edit note">Note</button>` : ''}
             ${isPicked ? '<span class="badge badge-warn">Picked</span>' : ''}
           </div>
