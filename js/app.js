@@ -1619,11 +1619,11 @@ async function saveScoutingForm() {
       <div class="card">
         <h3>Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
         ${scoutAvgText}
-        <div style="display:flex; gap:0.75rem; flex-wrap:wrap; font-size:0.85rem;">
+        ${st.count ? `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; font-size:0.85rem;">
           <span><strong>Derived OPR:</strong> ${derivedText}</span>
           <span><strong>Auto:</strong> ${split.auto !== null ? split.auto.toFixed(1) : '—'}</span>
           <span><strong>Teleop:</strong> ${split.tele !== null ? split.tele.toFixed(1) : '—'}</span>
-        </div>
+        </div>` : ''}
         ${mismatchHtml}
       </div>
       <div class="card">
