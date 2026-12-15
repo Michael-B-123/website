@@ -2103,6 +2103,13 @@ async function saveScoutingForm() {
     renderPicklist();
     await savePicklistState();
   }
+  async function clearPicklist() {
+    if (pickedTeamsSet.size === 0) return;
+    if (!confirm(`Clear all ${pickedTeamsSet.size} picked team(s) from the picklist?`)) return;
+    pickedTeamsSet.clear();
+    renderPicklist();
+    await savePicklistState();
+  }
   async function editPicklistNote(teamNum, ev) {
     if (ev) ev.stopPropagation();
     const key = String(teamNum);
