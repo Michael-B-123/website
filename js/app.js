@@ -280,7 +280,9 @@
   const tbaStatsCache = {};
   const TBA_CACHE_TTL_MS = 5 * 60 * 1000;
   window.addEventListener('error', (event) =>{
-    if (event && event.message) showGlobalError(event.message);
+    if (!event || !event.message) return;
+    if (/^Script error\.?$/i.test(event.message) && !event.lineno && !event.filename) return;
+    showGlobalError(event.message);
   });
   window.addEventListener('unhandledrejection', (event) =>{
     const reason = event && event.reason;
