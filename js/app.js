@@ -1303,7 +1303,7 @@ renderScoutingData();
     'Balls in auton', 'Balls in teleop', 'Auto Climb', 'Main Role',
     'Endgame Climb', 'Speed', 'Driver effectiveness', 'Had problems?'
   ]);
-  const PROTECTED_PIT_METRICS = new Set(['Drivetrain Type', 'Max Climb Level', 'Scoring Capabilities']);
+  const PROTECTED_PIT_METRICS = new Set(['Drivetrain Type', 'Max Climb Level', 'Scoring Capabilities', 'Est. Balls Per Second (BPS)']);
   function isProtectedMetric(m) {
     return Boolean(m && ((m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name)) || (m.target === 'pit' && PROTECTED_PIT_METRICS.has(m.name))));
   }
