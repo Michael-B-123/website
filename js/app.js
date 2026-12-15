@@ -1611,7 +1611,7 @@ async function saveScoutingForm() {
     const derivedText = derived !== null ? derived.toFixed(2) : '—';
     const mismatches = team ? getPitMatchMismatches(team) : [];
     const mismatchHtml = mismatches.length
-      ? `<div style="margin-top:0.5rem; padding:0.45rem 0.65rem; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid var(--yellow); color:var(--yellow); font-size:0.82rem;"><strong>Pit vs Match Check:</strong>${mismatches.map(escHtml).join(' · ')}</div>`
+      ? `<div style="margin-top:0.5rem; padding:0.45rem 0.65rem; border-radius:6px; background:rgba(245,158,11,0.12); border:1px solid var(--yellow); color:var(--yellow); font-size:0.82rem;"><strong>Pit vs Match Check:</strong> ${mismatches.map(escHtml).join(' · ')}</div>`
       : '';
 
     const teamPits = pitEntries.filter(e =>String(e.team) === String(team));
