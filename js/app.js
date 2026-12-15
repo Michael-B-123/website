@@ -1596,16 +1596,16 @@ async function saveScoutingForm() {
     const rel = team ? getTeamReliability(team) : null;
     const scoutAvgText = st.count
       ? `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
-          <span><strong>Scout Avg:</strong>${st.avg.toFixed(2)}</span>
-          <span><strong>Std Dev:</strong>±${st.stdDev.toFixed(1)}</span>
-          <span><strong>Matches:</strong>${st.count}</span>
+          <span><strong>Scout Avg:</strong> ${st.avg.toFixed(2)}</span>
+          <span><strong>Std Dev:</strong> ±${st.stdDev.toFixed(1)}</span>
+          <span><strong>Matches:</strong> ${st.count}</span>
           ${trendHtml ? `<span>${trendHtml}</span>` : ''}
         </div>
         <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
-          <span><strong>Max Climb:</strong>${escHtml(mc.label)}</span>
-          <span><strong>Reliability:</strong>${rel !== null ? Math.round(rel) + '%' : '—'}</span>
-          <span><strong>Drive Skill:</strong>${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
-          <span><strong>Speed:</strong>${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</span>
+          <span><strong>Max Climb:</strong> ${escHtml(mc.label)}</span>
+          <span><strong>Reliability:</strong> ${rel !== null ? Math.round(rel) + '%' : '—'}</span>
+          <span><strong>Drive Skill:</strong> ${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
+          <span><strong>Speed:</strong> ${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</span>
         </div>`
       : `<p class="muted" style="font-size:0.88rem; margin-bottom:0.4rem;">No match scouting reports submitted yet for Team ${escHtml(team || '—')}.</p>`;
     const derivedText = derived !== null ? derived.toFixed(2) : '—';
@@ -1620,9 +1620,9 @@ async function saveScoutingForm() {
         <h3>Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
         ${scoutAvgText}
         <div style="display:flex; gap:0.75rem; flex-wrap:wrap; font-size:0.85rem;">
-          <span><strong>Derived OPR:</strong>${derivedText}</span>
-          <span><strong>Auto:</strong>${split.auto !== null ? split.auto.toFixed(1) : '—'}</span>
-          <span><strong>Teleop:</strong>${split.tele !== null ? split.tele.toFixed(1) : '—'}</span>
+          <span><strong>Derived OPR:</strong> ${derivedText}</span>
+          <span><strong>Auto:</strong> ${split.auto !== null ? split.auto.toFixed(1) : '—'}</span>
+          <span><strong>Teleop:</strong> ${split.tele !== null ? split.tele.toFixed(1) : '—'}</span>
         </div>
         ${mismatchHtml}
       </div>
@@ -1653,7 +1653,7 @@ async function saveScoutingForm() {
               rows.map(([k, v]) =>`<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
               '</div>'
             : '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
-          const actionsHtml = `<span style="display:inline-flex; gap:0.25rem; margin-left:0.5rem;">${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="editScoutingEntry('pit', ${pitIdx}, 'ins-pit-edit')">Edit Edit</button>` : ''}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${pitIdx})">✕</button></span>`;
+          const actionsHtml = `<span style="display:inline-flex; gap:0.25rem; margin-left:0.5rem;">${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="editScoutingEntry('pit', ${pitIdx}, 'ins-pit-edit')">Edit</button>` : ''}<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${pitIdx})">✕</button></span>`;
           return `${propsHtml}<p class="muted" style="font-size:0.76rem; margin-top:0.5rem; display:flex; align-items:center; flex-wrap:wrap; gap:0.25rem;">Latest pit report by ${escHtml(latest.scout || 'Scout')}${latest.time ? ' • ' + escHtml(latest.time) : ''} ${actionsHtml}</p><div id="ins-pit-edit" style="display:none; margin-top:0.75rem;"></div>`;
         })()}
       </div>
