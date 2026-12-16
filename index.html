@@ -20,6 +20,7 @@
     <div class="edge-status">
       <select id="roleSelect" class="auth-only" style="display:none; width:auto; margin:0; padding:0.25rem 0.5rem; font-size:0.8rem;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="scout">Scout</option></select>
       <button class="btn btn-sm auth-only" id="confirmRoleBtn" style="display:none;" onclick="renderAdmin(); renderInsights();">Confirm Role</button>
+      <span id="header-queue-badge" class="badge badge-warn" style="display:none;" title="Offline submissions will auto-sync when back online"></span>
       <span id="userBadge" class="badge badge-ok" style="display:none;">Signed In</span>
       <button class="btn btn-secondary btn-sm" id="logoutBtn" style="display:none;" onclick="logout()">Logout</button>
     </div>
@@ -54,7 +55,7 @@
       </div>
     </div>
     <div class="nav-group">
-      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">‍ Lead ▾</button>
+      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Lead ▾</button>
       <div class="nav-menu">
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('customize-leaderboard', this)">LB Columns</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
@@ -246,6 +247,24 @@
           <tbody id="match-schedule-tbody"></tbody>
         </table>
       </div>
+    </div>
+    <div id="match-overlay-card" class="card" style="margin-top:1.25rem;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
+        <div>
+          <h3>Multi-Robot Auto Path Overlay</h3>
+          <p class="muted" style="font-size:0.85rem;">Compare recorded autonomous paths for all 3 robots on an alliance to spot path collisions. Click any match row above or choose a match below.</p>
+        </div>
+        <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+          <select id="match-overlay-select" onchange="renderMatchAutoOverlay()" style="width:auto; margin:0;"></select>
+          <select id="match-overlay-side" onchange="renderMatchAutoOverlay()" style="width:auto; margin:0;">
+            <option value="red">Red Alliance</option>
+            <option value="blue">Blue Alliance</option>
+            <option value="both">Both Alliances</option>
+          </select>
+        </div>
+      </div>
+      <div id="match-overlay-legend" style="display:flex; gap:0.65rem; flex-wrap:wrap; align-items:center; margin-bottom:0.65rem; font-size:0.84rem;"></div>
+      <canvas id="match-overlay-canvas" width="520" height="260" style="width:100%; max-width:640px; border:1px solid var(--border); border-radius:8px; cursor:default;"></canvas>
     </div>
   </section>
 

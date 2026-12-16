@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v7';
+const CACHE = 'frc806-v8';
 const ASSETS = ['/', '/index.html', '/styles.css', '/js/app.js', '/manifest.json', '/assets/frc806_logo.png', '/assets/rebuilt_field.png'];
 self.addEventListener('install', e => {
   self.skipWaiting();

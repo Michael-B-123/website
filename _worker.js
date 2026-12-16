@@ -500,32 +500,58 @@ export default {
         if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
         await ensureSchema(env.DB);
         const ev = (url.searchParams.get('event') || '').trim();
-        if (request.method === 'GET') {
-          if (!ev) return Response.json({ ok: true, picked: [], notes: {} }, { headers: { 'Cache-Control': 'no-store' } });
-          const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('picklist_picked_' + ev).first();
-          let picked = [], notes = {};
+        const parsePicklistVal = rawVal =>{
+          let picked = [], notes = {}, overrides = {};
           try {
-            if (row && row.value) {
-              const parsed = JSON.parse(row.value);
+            if (rawVal) {
+              const parsed = JSON.parse(rawVal);
               if (Array.isArray(parsed)) picked = parsed;
               else if (parsed && typeof parsed === 'object') {
                 if (Array.isArray(parsed.picked)) picked = parsed.picked;
-                if (parsed.notes && typeof parsed.notes === 'object') notes = parsed.notes;
+                if (parsed.notes && typeof parsed.notes === 'object' && !Array.isArray(parsed.notes)) notes = parsed.notes;
+                if (parsed.overrides && typeof parsed.overrides === 'object' && !Array.isArray(parsed.overrides)) overrides = parsed.overrides;
               }
             }
           } catch (_) {}
-          return Response.json({ ok: true, picked, notes }, { headers: { 'Cache-Control': 'no-store' } });
+          return { picked, notes, overrides };
+        };
+        if (request.method === 'GET') {
+          if (!ev) return Response.json({ ok: true, picked: [], notes: {}, overrides: {} }, { headers: { 'Cache-Control': 'no-store' } });
+          const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('picklist_picked_' + ev).first();
+          const { picked, notes, overrides } = parsePicklistVal(row?.value);
+          return Response.json({ ok: true, picked, notes, overrides }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
           const { body, error } = await parseJsonBody(request);
           if (error) return error;
           const eventKey = String(body.event_key || ev || '').trim();
           if (!eventKey) return jsonErr('event_key is required.', 400);
+          const existingRow = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('picklist_picked_' + eventKey).first();
+          const prev = parsePicklistVal(existingRow?.value);
+          const isLead = await isLeadOrAdminEmail(caller, env);
           const picked = Array.isArray(body.picked) ? body.picked.map(String) : [];
-          const notes = (body.notes && typeof body.notes === 'object' && !Array.isArray(body.notes)) ? body.notes : {};
+          const notes = (isLead && body.notes !== undefined && body.notes && typeof body.notes === 'object' && !Array.isArray(body.notes))
+            ? body.notes
+            : prev.notes;
+          let overrides = prev.overrides;
+          if (isLead && body.overrides !== undefined && body.overrides && typeof body.overrides === 'object' && !Array.isArray(body.overrides)) {
+            const cleanOverrides = {};
+            for (const [k, v] of Object.entries(body.overrides)) {
+              if (!v || typeof v !== 'object') continue;
+              if (v.mode !== 'un-dnp' && v.mode !== 'force-dnp') continue;
+              const reason = String(v.reason || '').trim().slice(0, 200);
+              if (!reason) continue;
+              cleanOverrides[String(k)] = {
+                mode: v.mode,
+                reason,
+                by: String(v.by || caller).slice(0, 120)
+              };
+            }
+            overrides = cleanOverrides;
+          }
           await env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)')
-            .bind('picklist_picked_' + eventKey, JSON.stringify({ picked, notes })).run();
-          return Response.json({ ok: true, picked, notes });
+            .bind('picklist_picked_' + eventKey, JSON.stringify({ picked, notes, overrides })).run();
+          return Response.json({ ok: true, picked, notes, overrides });
         }
         return jsonErr('Method not allowed.', 405);
       }
