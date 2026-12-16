@@ -3883,33 +3883,33 @@ setInterval(() =>{
             : Promise.resolve(null)
         ]);
         if (matchesRes && matchesRes.ok) {
-          const mList = await matchesRes.json();
+          const mList = await matchesRes.json().catch(() =>null);
           if (Array.isArray(mList)) tbaMatchesCache[ev] = mList;
         }
-        const oprs = oprsRes.ok ? await oprsRes.json() : null;
-        const coprs = coprsRes.ok ? await coprsRes.json() : null;
-        const rankRaw = (rankRes && rankRes.ok) ? await rankRes.json() : null;
+        const oprs = (oprsRes && oprsRes.ok) ? await oprsRes.json().catch(() =>null) : null;
+        const coprs = (coprsRes && coprsRes.ok) ? await coprsRes.json().catch(() =>null) : null;
+        const rankRaw = (rankRes && rankRes.ok) ? await rankRes.json().catch(() =>null) : null;
         const rankings = {};
         if (Array.isArray(rankRaw?.rankings)) {
           rankRaw.rankings.forEach(r =>{
             if (!r?.team_key) return;
-            const val = typeof r.extra_stats?.[0] === 'number' ? r.extra_stats[0] : (typeof r.sort_orders?.[0] === 'number' ? r.sort_orders[0] : null);
+            const val = Number.isFinite(r.extra_stats?.[0]) ? r.extra_stats[0] : (Number.isFinite(r.sort_orders?.[0]) ? r.sort_orders[0] : null);
             if (val !== null) rankings[r.team_key] = val;
           });
         }
-        const sbRaw = (sbRes && sbRes.ok) ? await sbRes.json() : null;
+        const sbRaw = (sbRes && sbRes.ok) ? await sbRes.json().catch(() =>null) : null;
         const statbotics = {};
         if (Array.isArray(sbRaw)) {
           sbRaw.forEach(item =>{
-            const tn = String(item.team || '');
-            const ep = item.epa?.breakdown || {};
+            const tn = String(item?.team || '');
+            const ep = item?.epa?.breakdown || {};
             if (tn) {
               statbotics[tn] = {
-                total: typeof ep.total_points === 'number' ? ep.total_points : null,
-                auto: typeof ep.auto_points === 'number' ? ep.auto_points : null,
-                teleop: typeof ep.teleop_points === 'number' ? ep.teleop_points : null,
-                endgame: typeof ep.endgame_points === 'number' ? ep.endgame_points : null,
-                unitless: typeof item.epa?.unitless === 'number' ? item.epa.unitless : null
+                total: Number.isFinite(ep.total_points) ? ep.total_points : null,
+                auto: Number.isFinite(ep.auto_points) ? ep.auto_points : null,
+                teleop: Number.isFinite(ep.teleop_points) ? ep.teleop_points : null,
+                endgame: Number.isFinite(ep.endgame_points) ? ep.endgame_points : null,
+                unitless: Number.isFinite(item?.epa?.unitless) ? item.epa.unitless : null
               };
             }
           });

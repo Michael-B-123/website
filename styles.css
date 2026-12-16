@@ -243,6 +243,8 @@
     ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
     ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
 
+    img { max-width: 100%; height: auto; }
+
     @media (max-width: 768px) {
       header { position: static; padding: 0.65rem 0.9rem; }
       header > div:first-child { flex-wrap: wrap; gap: 0.5rem; width: 100%; }
@@ -250,6 +252,7 @@
       #userBadge { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .nav-menu { max-width: calc(100vw - 2rem); }
       main { padding: 0.85rem; }
+      .card { padding: 1rem; }
       .grid-2, .grid-3 { grid-template-columns: 1fr; }
       th, td { white-space: nowrap; }
       input, select, textarea { font-size: 16px; }
