@@ -1827,138 +1827,62 @@ async function saveScoutingForm() {
     runMatchSim();
   }
 
-  // --- Static TBA Alliances View & Elims Bracket Simulator (#3) ---
+  // --- Static TBA Alliances View & Auto-Filled Playoff Schedule Bracket ---
   const tbaAlliancesCache = {};
-  function normalErf(x) {
-    if (x === 0) return 0;
-    const sign = x < 0 ? -1 : 1;
-    const ax = Math.abs(x);
-    const t = 1 / (1 + 0.3275911 * ax);
-    const y = 1 - (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t) * Math.exp(-ax * ax);
-    return sign * y;
-  }
-  function buildElimsAlliances(ev, tbaAlliances) {
+  function buildPlayoffBracketRows(ev, alliances) {
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    let raw = [];
-    let isPreview = false;
-    if (Array.isArray(tbaAlliances) && tbaAlliances.length >= 8) {
-      raw = tbaAlliances.slice(0, 8).map((a, i) =>({
-        seed: i + 1,
-        name: a.name || ('Alliance ' + (i + 1)),
-        teams: (Array.isArray(a.picks) ? a.picks : []).slice(0, 3).map(k =>String(k).replace(/^frc/, '')).filter(Boolean)
-      }));
-    } else if (teams.length >= 24) {
-      isPreview = true;
-      const ranked = [...teams]
-        .map(t =>{
-          const oprVal = typeof oprMap['frc' + t.num] === 'number' ? oprMap['frc' + t.num] : null;
-          return { num: String(t.num), d: getTeamDerivedOpr(t.num, oprVal, ev) };
-        })
-        .sort((a, b) =>((b.d ?? -Infinity) - (a.d ?? -Infinity)) || (Number(a.num) - Number(b.num)));
-      for (let i = 0; i < 8; i++) {
-        raw.push({
-          seed: i + 1,
-          name: 'Proj. Alliance ' + (i + 1),
-          teams: [ranked[i].num, ranked[8 + i].num, ranked[23 - i].num]
-        });
-      }
-    } else {
-      return { alliances: [], isPreview: true };
-    }
-    const alliances = raw.map(al =>{
-      let offense = 0, defImpact = 0, variance = 0;
-      al.teams.forEach(tn =>{
+    const parsed = alliances.slice(0, 8).map((a, i) =>{
+      const tList = (Array.isArray(a.picks) ? a.picks : []).slice(0, 3).map(k =>String(k).replace(/^frc/, '')).filter(Boolean);
+      let offense = 0, defImpact = 0;
+      tList.forEach(tn =>{
         const oprVal = typeof oprMap['frc' + tn] === 'number' ? oprMap['frc' + tn] : null;
         const d = getTeamDerivedOpr(tn, oprVal, ev);
         if (d !== null && Number.isFinite(d)) offense += d;
         const def = getTeamDefenseScore(tn, ev);
         if (def !== null && Number.isFinite(def) && def < 0) defImpact += def;
-        const st = getTeamScoutStats(tn);
-        const sd = (st.stdDev !== null && Number.isFinite(st.stdDev) && st.stdDev > 0) ? st.stdDev : 12;
-        variance += sd * sd;
       });
-      return { ...al, offense, defImpact, variance, has806: al.teams.includes('806') };
+      return { seed: i + 1, name: a.name || ('Alliance ' + (i + 1)), teams: tList, offense, defImpact };
     });
-    return { alliances, isPreview };
-  }
-  function elimsMatchupStats(a, b) {
-    const projA = Math.max(0, a.offense + b.defImpact);
-    const projB = Math.max(0, b.offense + a.defImpact);
-    const sigma = Math.max(15, Math.sqrt(a.variance + b.variance));
-    const probA = 0.5 * (1 + normalErf((projA - projB) / (sigma * Math.SQRT2)));
-    return { projA, projB, probA };
-  }
-  function simulateDoubleElimBracket(alliances, runs = 2000) {
-    const pairCache = {};
-    const getStats = (a, b) =>{
-      const key = `${a.seed}-${b.seed}`;
-      if (!pairCache[key]) pairCache[key] = elimsMatchupStats(a, b);
-      return pairCache[key];
+    const tbaPlayoffs = (tbaMatchesCache[ev] || []).filter(m =>m && m.comp_level && m.comp_level !== 'qm');
+    const sbMap = sbMatchesCache[ev] || {};
+    const findTbaMatch = (rTeams, bTeams) =>{
+      const rSet = new Set(rTeams);
+      const bSet = new Set(bTeams);
+      return tbaPlayoffs.find(m =>{
+        const rk = (m.alliances?.red?.team_keys || []).map(k =>k.replace(/^frc/, ''));
+        const bk = (m.alliances?.blue?.team_keys || []).map(k =>k.replace(/^frc/, ''));
+        return rk.some(t =>rSet.has(t)) && bk.some(t =>bSet.has(t));
+      }) || null;
     };
-    const wins = Object.fromEntries(alliances.map(a =>[a.seed, 0]));
-    const finals = Object.fromEntries(alliances.map(a =>[a.seed, 0]));
-    const upperFinals = Object.fromEntries(alliances.map(a =>[a.seed, 0]));
-    const play = (a, b) =>{
-      const p = getStats(a, b).probA;
-      return Math.random() < p ? [a, b] : [b, a];
-    };
-    const playBo3 = (a, b) =>{
-      const p = getStats(a, b).probA;
-      const pBo3 = p * p * (3 - 2 * p);
-      return Math.random() < pBo3 ? a : b;
-    };
-    for (let r = 0; r < runs; r++) {
-      const [w1, l1] = play(alliances[0], alliances[7]);
-      const [w2, l2] = play(alliances[3], alliances[4]);
-      const [w3, l3] = play(alliances[1], alliances[6]);
-      const [w4, l4] = play(alliances[2], alliances[5]);
-      const [w5] = play(l1, l2);
-      const [w6] = play(l3, l4);
-      const [w7, l7] = play(w1, w2);
-      const [w8, l8] = play(w3, w4);
-      const [w9] = play(l7, w6);
-      const [w10] = play(l8, w5);
-      upperFinals[w7.seed]++;
-      upperFinals[w8.seed]++;
-      const [w11, l11] = play(w7, w8);
-      const [w12] = play(w9, w10);
-      const [w13] = play(l11, w12);
-      finals[w11.seed]++;
-      finals[w13.seed]++;
-      const champ = playBo3(w11, w13);
-      wins[champ.seed]++;
-    }
-    const expectedMatches = [];
-    const det = (id, bracket, red, blue, bo3 = false) =>{
-      const st = getStats(red, blue);
-      const redProb = bo3 ? (st.probA * st.probA * (3 - 2 * st.probA)) : st.probA;
-      const winner = redProb >= 0.5 ? red : blue;
-      const loser = redProb >= 0.5 ? blue : red;
-      expectedMatches.push({ id, bracket, red, blue, projRed: st.projA, projBlue: st.projB, redProb, winner });
+    const rows = [];
+    const play = (id, bracket, red, blue) =>{
+      const projRed = Math.max(0, red.offense + blue.defImpact);
+      const projBlue = Math.max(0, blue.offense + red.defImpact);
+      const tbaM = findTbaMatch(red.teams, blue.teams);
+      const rAct = tbaM?.alliances?.red?.score;
+      const bAct = tbaM?.alliances?.blue?.score;
+      const hasAct = typeof rAct === 'number' && rAct >= 0 && typeof bAct === 'number' && bAct >= 0;
+      const rawProb = tbaM?.key && typeof sbMap[tbaM.key]?.pred?.red_win_prob === 'number' ? sbMap[tbaM.key].pred.red_win_prob : null;
+      const winner = hasAct ? (rAct >= bAct ? red : blue) : (projRed >= projBlue ? red : blue);
+      const loser = winner.seed === red.seed ? blue : red;
+      rows.push({ id, bracket, red, blue, projRed, projBlue, rAct, bAct, hasAct, rawProb, winner });
       return [winner, loser];
     };
-    const [ew1, el1] = det('M1', 'Upper R1', alliances[0], alliances[7]);
-    const [ew2, el2] = det('M2', 'Upper R1', alliances[3], alliances[4]);
-    const [ew3, el3] = det('M3', 'Upper R1', alliances[1], alliances[6]);
-    const [ew4, el4] = det('M4', 'Upper R1', alliances[2], alliances[5]);
-    const [ew5] = det('M5', 'Lower R1', el1, el2);
-    const [ew6] = det('M6', 'Lower R1', el3, el4);
-    const [ew7, el7] = det('M7', 'Upper R2', ew1, ew2);
-    const [ew8, el8] = det('M8', 'Upper R2', ew3, ew4);
-    const [ew9] = det('M9', 'Lower R2', el7, ew6);
-    const [ew10] = det('M10', 'Lower R2', el8, ew5);
-    const [ew11, el11] = det('M11', 'Upper Final', ew7, ew8);
-    const [ew12] = det('M12', 'Lower R3', ew9, ew10);
-    const [ew13] = det('M13', 'Lower Final', el11, ew12);
-    det('Finals', 'Best of 3', ew11, ew13, true);
-
-    const standings = alliances.map(a =>({
-      ...a,
-      upperFinalPct: (upperFinals[a.seed] / runs) * 100,
-      finalsPct: (finals[a.seed] / runs) * 100,
-      winPct: (wins[a.seed] / runs) * 100
-    })).sort((a, b) =>b.winPct - a.winPct || b.finalsPct - a.finalsPct || a.seed - b.seed);
-    return { standings, expectedMatches };
+    const [w1, l1] = play('M1', 'Upper R1', parsed[0], parsed[7]);
+    const [w2, l2] = play('M2', 'Upper R1', parsed[3], parsed[4]);
+    const [w3, l3] = play('M3', 'Upper R1', parsed[1], parsed[6]);
+    const [w4, l4] = play('M4', 'Upper R1', parsed[2], parsed[5]);
+    const [w5] = play('M5', 'Lower R1', l1, l2);
+    const [w6] = play('M6', 'Lower R1', l3, l4);
+    const [w7, l7] = play('M7', 'Upper R2', w1, w2);
+    const [w8, l8] = play('M8', 'Upper R2', w3, w4);
+    const [w9] = play('M9', 'Lower R2', l7, w6);
+    const [w10] = play('M10', 'Lower R2', l8, w5);
+    const [w11, l11] = play('M11', 'Upper Final', w7, w8);
+    const [w12] = play('M12', 'Lower R3', w9, w10);
+    const [w13] = play('M13', 'Lower Final', l11, w12);
+    play('Finals', 'Best of 3', w11, w13);
+    return rows;
   }
   async function renderSetAlliances(forceRefresh) {
     const container = document.getElementById('set-alliances-content');
@@ -1990,70 +1914,52 @@ async function saveScoutingForm() {
       const n = k.replace(/^frc/, '');
       return n === '806' ? '<strong>806</strong>' : escHtml(n);
     };
-    const { alliances: simAlliances, isPreview } = buildElimsAlliances(ev, alliances);
-    let simHtml = '';
-    if (simAlliances.length === 8) {
-      const { standings, expectedMatches } = simulateDoubleElimBracket(simAlliances, 2000);
-      const oddsRows = standings.map(s =>{
-        const teamsStr = s.teams.map(t =>t === '806' ? '<strong>806</strong>' : escHtml(t)).join(', ');
-        return `<tr style="${s.has806 ? 'background:rgba(56,189,248,0.12);' : ''}">
-          <td><strong>${escHtml(s.name)}</strong></td>
-          <td>${teamsStr}</td>
-          <td>${s.offense.toFixed(1)}</td>
-          <td>${s.defImpact.toFixed(1)}</td>
-          <td>${s.finalsPct.toFixed(1)}%</td>
-          <td>
-            <div style="display:flex; align-items:center; gap:0.45rem;">
-              <strong style="min-width:44px;">${s.winPct.toFixed(1)}%</strong>
-              <div style="flex:1; min-width:60px; max-width:110px; height:7px; background:var(--surface-2); border-radius:999px; overflow:hidden; border:1px solid var(--border);">
-                <div style="width:${Math.min(100, s.winPct).toFixed(1)}%; height:100%; background:${s.has806 ? 'var(--cyan)' : 'var(--green)'};"></div>
-              </div>
-            </div>
-          </td>
+    let bracketHtml = '';
+    if (alliances.length >= 8) {
+      const bracketRows = buildPlayoffBracketRows(ev, alliances);
+      const trs = bracketRows.map(m =>{
+        const redWin = m.winner.seed === m.red.seed;
+        const sbText = m.rawProb !== null
+          ? (() =>{
+              const favRed = m.rawProb >= 0.5;
+              const pct = Math.round((favRed ? m.rawProb : (1 - m.rawProb)) * 100);
+              return `<span class="badge" style="color:${favRed ? 'var(--red)' : 'var(--cyan)'};">SB ${favRed ? 'R' : 'B'} ${pct}%</span>`;
+            })()
+          : '<span class="muted">—</span>';
+        const actText = m.hasAct
+          ? `<span style="color:var(--red); ${m.rAct >= m.bAct ? 'font-weight:700;' : ''}">${m.rAct}</span> - <span style="color:var(--cyan); ${m.bAct >= m.rAct ? 'font-weight:700;' : ''}">${m.bAct}</span>`
+          : '<span class="muted">—</span>';
+        return `<tr>
+          <td><strong>${escHtml(m.id)}</strong></td>
+          <td class="muted">${escHtml(m.bracket)}</td>
+          <td style="color:var(--red); ${redWin ? 'font-weight:700;' : ''}">A${m.red.seed}: ${m.red.teams.map(t =>t === '806' ? '<strong>806</strong>' : escHtml(t)).join(', ')}</td>
+          <td style="color:var(--cyan); ${!redWin ? 'font-weight:700;' : ''}">A${m.blue.seed}: ${m.blue.teams.map(t =>t === '806' ? '<strong>806</strong>' : escHtml(t)).join(', ')}</td>
+          <td><span style="color:var(--red);">${m.projRed.toFixed(0)}</span> - <span style="color:var(--cyan);">${m.projBlue.toFixed(0)}</span></td>
+          <td>${sbText}</td>
+          <td>${actText}</td>
         </tr>`;
       }).join('');
-      const bracketCards = expectedMatches.map(m =>{
-        const redWins = m.winner.seed === m.red.seed;
-        const winPct = Math.round((redWins ? m.redProb : (1 - m.redProb)) * 100);
-        return `<div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.55rem 0.7rem; font-size:0.82rem;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.25rem;">
-            <strong>${escHtml(m.id)} <span class="muted">(${escHtml(m.bracket)})</span></strong>
-            <span class="badge ${m.id === 'Finals' ? 'badge-ok' : ''}">${winPct}%</span>
-          </div>
-          <div style="display:flex; justify-content:space-between; color:var(--red); ${redWins ? 'font-weight:700;' : 'opacity:0.75;'}">
-            <span>A${m.red.seed}: ${m.red.teams.map(escHtml).join(', ')}</span>
-            <span>${m.projRed.toFixed(0)}</span>
-          </div>
-          <div style="display:flex; justify-content:space-between; color:var(--cyan); ${!redWins ? 'font-weight:700;' : 'opacity:0.75;'}">
-            <span>A${m.blue.seed}: ${m.blue.teams.map(escHtml).join(', ')}</span>
-            <span>${m.projBlue.toFixed(0)}</span>
-          </div>
-        </div>`;
-      }).join('');
-      simHtml = `
+      bracketHtml = `
       <div class="card" style="margin-top:1.25rem;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
           <div>
-            <h2>Elims Double-Elimination Bracket Simulator</h2>
-            <p class="muted" style="font-size:0.85rem;">${isPreview ? 'Preview using Top 24 teams snake-drafted into 8 alliances (TBA playoff alliances not published yet).' : 'Simulating official TBA playoff alliances.'} Uses Derived OPR + opponent negative Defense Score across 2,000 Monte Carlo runs.</p>
+            <h2>Playoff Schedule Bracket</h2>
+            <p class="muted" style="font-size:0.85rem;">Auto-filled from published TBA alliances using Derived OPR + opponent negative Defense Score.</p>
           </div>
-          <button class="btn btn-secondary btn-sm" onclick="renderSetAlliances(false)">↻ Re-Run Simulation</button>
+          <button class="btn btn-secondary btn-sm" onclick="renderSetAlliances(true)">↻ Refresh</button>
         </div>
-        <h3 style="font-size:0.95rem; margin-bottom:0.4rem;">Projected Championship Odds</h3>
-        <div style="overflow-x:auto; margin-bottom:1.1rem;">
+        <div style="overflow-x:auto;">
           <table>
-            <thead><tr><th>Alliance</th><th>Teams</th><th>Derived OPR</th><th>Def Impact</th><th>Reach Finals %</th><th>Win Event %</th></tr></thead>
-            <tbody>${oddsRows}</tbody>
+            <thead><tr><th>Match</th><th>Bracket</th><th style="color:var(--red);">Red Alliance</th><th style="color:var(--cyan);">Blue Alliance</th><th>Proj. Score</th><th>SB Prob</th><th>Actual</th></tr></thead>
+            <tbody>${trs}</tbody>
           </table>
         </div>
-        <h3 style="font-size:0.95rem; margin-bottom:0.5rem;">Projected Double-Elimination Path</h3>
-        <div class="grid-3">${bracketCards}</div>
       </div>`;
     } else {
-      simHtml = `
+      bracketHtml = `
       <div class="card" style="margin-top:1.25rem;">
-        <h2>Elims Double-Elimination Bracket Simulator</h2>
-        <p class="muted" style="font-size:0.85rem;">Load at least 24 teams (or 8 published TBA playoff alliances) for ${escHtml(ev)} to simulate the double-elimination bracket.</p>
+        <h2>Playoff Schedule Bracket</h2>
+        <p class="muted" style="font-size:0.85rem;">Playoff bracket will auto-fill once alliances are published on TBA.</p>
       </div>`;
     }
     container.innerHTML = `
@@ -2095,7 +2001,7 @@ async function saveScoutingForm() {
             </tbody>
           </table>
         </div>`}
-      </div>${simHtml}`;
+      </div>${bracketHtml}`;
   }
 
   // --- Team Leaderboard & Customize Columns ---
