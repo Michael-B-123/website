@@ -75,8 +75,12 @@
       const d = normalizeDetails(e.details);
       if (Array.isArray(d._autoStrokes) && d._autoStrokes.length) {
         const key = String(e.team);
+        const pos = String(e.pos || '').trim().toLowerCase();
+        const side = pos.startsWith('red') ? 'red' : (pos.startsWith('blue') ? 'blue' : null);
         if (!teamAutoHistory[key]) teamAutoHistory[key] = [];
-        teamAutoHistory[key].push(...d._autoStrokes);
+        d._autoStrokes.forEach(pts =>{
+          if (Array.isArray(pts) && pts.length) teamAutoHistory[key].push({ pts, side });
+        });
       }
     });
   }
@@ -2754,12 +2758,14 @@ function togglePitDisplayAutoRotate(enabled) {
 }
 
 window._lastPitAllianceTeams = [];
+window._lastPitAllianceSide = 'Red';
 function redrawPitOverlay() {
   const c = document.getElementById('pd-auto-overlay');
   if (!c || typeof drawMultiAutoOverlay !== 'function') return;
   const palette = ['#f97316', '#22c55e', '#e879f9'];
   const entries = (window._lastPitAllianceTeams || []).slice(0, 3).map((t, i) =>({
     team: String(t),
+    alliance: window._lastPitAllianceSide || 'Red',
     color: palette[i % palette.length],
     enabled: true
   }));
@@ -2848,6 +2854,7 @@ async function refreshPitDisplay() {
           <canvas id="pd-auto-overlay" width="440" height="220" style="width:100%; max-width:520px; border:1px solid var(--border); border-radius:8px; cursor:default;"></canvas>
         </div>`;
         window._lastPitAllianceTeams = [...allianceTeams];
+        window._lastPitAllianceSide = isRed ? 'Red' : 'Blue';
         redrawPitOverlay();
       }
     } else {
@@ -3026,17 +3033,16 @@ setInterval(() =>{
     renderMatchAutoOverlay();
   }
 
-  function drawMultiAutoOverlay(canvas, entries, mirrorMode = 'none') {
+  function drawMultiAutoOverlay(canvas, entries) {
     if (!canvas) return;
     drawRebuiltField(canvas);
     const ctx = canvas.getContext('2d');
     const w = canvas.width, h = canvas.height;
-    const tx = x =>(mirrorMode === 'x' || mirrorMode === 'both') ? (1 - x) : x;
-    const ty = y =>(mirrorMode === 'y' || mirrorMode === 'both') ? (1 - y) : y;
-    (entries || []).forEach(({ team, color, enabled }) =>{
+    (entries || []).forEach(({ team, alliance, color, enabled }) =>{
       if (!enabled || !team) return;
       const strokes = teamAutoHistory[String(team)] || [];
       if (!strokes.length) return;
+      const targetSide = alliance ? String(alliance).toLowerCase() : null;
       ctx.save();
       ctx.strokeStyle = color;
       ctx.fillStyle = color;
@@ -3044,10 +3050,15 @@ setInterval(() =>{
       ctx.lineWidth = 3;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      let startPt = null;
-      strokes.forEach(pts =>{
+      let startPt = null, startFlip = false;
+      strokes.forEach(item =>{
+        const pts = Array.isArray(item) ? item : item?.pts;
+        const side = Array.isArray(item) ? null : item?.side;
         if (!Array.isArray(pts) || !pts.length) return;
-        if (!startPt) startPt = pts[0];
+        const flip180 = Boolean(targetSide && side && side !== targetSide);
+        const tx = x =>flip180 ? (1 - x) : x;
+        const ty = y =>flip180 ? (1 - y) : y;
+        if (!startPt) { startPt = pts[0]; startFlip = flip180; }
         if (pts.length === 1) {
           ctx.beginPath();
           ctx.arc(tx(pts[0][0]) * w, ty(pts[0][1]) * h, 4, 0, Math.PI * 2);
@@ -3062,7 +3073,8 @@ setInterval(() =>{
         ctx.stroke();
       });
       if (startPt) {
-        const sx = tx(startPt[0]) * w, sy = ty(startPt[1]) * h;
+        const sx = (startFlip ? (1 - startPt[0]) : startPt[0]) * w;
+        const sy = (startFlip ? (1 - startPt[1]) : startPt[1]) * h;
         ctx.globalAlpha = 1;
         ctx.beginPath();
         ctx.arc(sx, sy, 5, 0, Math.PI * 2);
@@ -3169,8 +3181,7 @@ setInterval(() =>{
         <span class="muted">${cnt ? `${cnt} path${cnt === 1 ? '' : 's'}` : 'no auto path'}</span>
       </label>`;
     }).join('');
-    const mirrorMode = document.getElementById('match-overlay-mirror')?.value || 'none';
-    drawMultiAutoOverlay(canvas, entries, mirrorMode);
+    drawMultiAutoOverlay(canvas, entries);
   }
 
   function drawHeatmap(team) {
@@ -3184,7 +3195,8 @@ setInterval(() =>{
     ctx.lineWidth = 3;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    strokes.forEach(pts =>{
+    strokes.forEach(item =>{
+      const pts = Array.isArray(item) ? item : item?.pts;
       if (!Array.isArray(pts) || !pts.length) return;
       if (pts.length === 1) {
         ctx.beginPath();
@@ -4434,9 +4446,11 @@ setInterval(() =>{
       if (hasAuton) {
         const laneY = 0.2 + (tIdx % 4) * 0.2;
         const midY = Math.min(0.88, Math.max(0.12, laneY + ((tIdx % 2 === 0 ? 1 : -1) * 0.08)));
+        const basePts = [[0.14, laneY], [0.28, midY], [0.42 + (tIdx % 3) * 0.04, laneY]];
+        const isBluePos = /^blue/i.test(String(posLabel || ''));
         matchObj['Autonomous Path Drawing'] = 'marked';
         matchObj['Balls in auton'] = autoBalls;
-        matchObj._autoStrokes = [[[0.14, laneY], [0.28, midY], [0.42 + (tIdx % 3) * 0.04, laneY]]];
+        matchObj._autoStrokes = [isBluePos ? basePts.map(([x, y]) =>[1 - x, 1 - y]) : basePts];
       }
       if (hadProb) {
         matchObj['Problems'] = [problemOpts[(tIdx + mSeed) % problemOpts.length]];
