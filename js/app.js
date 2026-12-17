@@ -1827,63 +1827,8 @@ async function saveScoutingForm() {
     runMatchSim();
   }
 
-  // --- Static TBA Alliances View & Auto-Filled Playoff Schedule Bracket ---
+  // --- Static TBA Alliances View ---
   const tbaAlliancesCache = {};
-  function buildPlayoffBracketRows(ev, alliances) {
-    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    const parsed = alliances.slice(0, 8).map((a, i) =>{
-      const tList = (Array.isArray(a.picks) ? a.picks : []).slice(0, 3).map(k =>String(k).replace(/^frc/, '')).filter(Boolean);
-      let offense = 0, defImpact = 0;
-      tList.forEach(tn =>{
-        const oprVal = typeof oprMap['frc' + tn] === 'number' ? oprMap['frc' + tn] : null;
-        const d = getTeamDerivedOpr(tn, oprVal, ev);
-        if (d !== null && Number.isFinite(d)) offense += d;
-        const def = getTeamDefenseScore(tn, ev);
-        if (def !== null && Number.isFinite(def) && def < 0) defImpact += def;
-      });
-      return { seed: i + 1, name: a.name || ('Alliance ' + (i + 1)), teams: tList, offense, defImpact };
-    });
-    const tbaPlayoffs = (tbaMatchesCache[ev] || []).filter(m =>m && m.comp_level && m.comp_level !== 'qm');
-    const sbMap = sbMatchesCache[ev] || {};
-    const findTbaMatch = (rTeams, bTeams) =>{
-      const rSet = new Set(rTeams);
-      const bSet = new Set(bTeams);
-      return tbaPlayoffs.find(m =>{
-        const rk = (m.alliances?.red?.team_keys || []).map(k =>k.replace(/^frc/, ''));
-        const bk = (m.alliances?.blue?.team_keys || []).map(k =>k.replace(/^frc/, ''));
-        return rk.some(t =>rSet.has(t)) && bk.some(t =>bSet.has(t));
-      }) || null;
-    };
-    const rows = [];
-    const play = (id, bracket, red, blue) =>{
-      const projRed = Math.max(0, red.offense + blue.defImpact);
-      const projBlue = Math.max(0, blue.offense + red.defImpact);
-      const tbaM = findTbaMatch(red.teams, blue.teams);
-      const rAct = tbaM?.alliances?.red?.score;
-      const bAct = tbaM?.alliances?.blue?.score;
-      const hasAct = typeof rAct === 'number' && rAct >= 0 && typeof bAct === 'number' && bAct >= 0;
-      const rawProb = tbaM?.key && typeof sbMap[tbaM.key]?.pred?.red_win_prob === 'number' ? sbMap[tbaM.key].pred.red_win_prob : null;
-      const winner = hasAct ? (rAct >= bAct ? red : blue) : (projRed >= projBlue ? red : blue);
-      const loser = winner.seed === red.seed ? blue : red;
-      rows.push({ id, bracket, red, blue, projRed, projBlue, rAct, bAct, hasAct, rawProb, winner });
-      return [winner, loser];
-    };
-    const [w1, l1] = play('M1', 'Upper R1', parsed[0], parsed[7]);
-    const [w2, l2] = play('M2', 'Upper R1', parsed[3], parsed[4]);
-    const [w3, l3] = play('M3', 'Upper R1', parsed[1], parsed[6]);
-    const [w4, l4] = play('M4', 'Upper R1', parsed[2], parsed[5]);
-    const [w5] = play('M5', 'Lower R1', l1, l2);
-    const [w6] = play('M6', 'Lower R1', l3, l4);
-    const [w7, l7] = play('M7', 'Upper R2', w1, w2);
-    const [w8, l8] = play('M8', 'Upper R2', w3, w4);
-    const [w9] = play('M9', 'Lower R2', l7, w6);
-    const [w10] = play('M10', 'Lower R2', l8, w5);
-    const [w11, l11] = play('M11', 'Upper Final', w7, w8);
-    const [w12] = play('M12', 'Lower R3', w9, w10);
-    const [w13] = play('M13', 'Lower Final', l11, w12);
-    play('Finals', 'Best of 3', w11, w13);
-    return rows;
-  }
   async function renderSetAlliances(forceRefresh) {
     const container = document.getElementById('set-alliances-content');
     if (!container) return;
@@ -1914,54 +1859,6 @@ async function saveScoutingForm() {
       const n = k.replace(/^frc/, '');
       return n === '806' ? '<strong>806</strong>' : escHtml(n);
     };
-    let bracketHtml = '';
-    if (alliances.length >= 8) {
-      const bracketRows = buildPlayoffBracketRows(ev, alliances);
-      const trs = bracketRows.map(m =>{
-        const redWin = m.winner.seed === m.red.seed;
-        const sbText = m.rawProb !== null
-          ? (() =>{
-              const favRed = m.rawProb >= 0.5;
-              const pct = Math.round((favRed ? m.rawProb : (1 - m.rawProb)) * 100);
-              return `<span class="badge" style="color:${favRed ? 'var(--red)' : 'var(--cyan)'};">SB ${favRed ? 'R' : 'B'} ${pct}%</span>`;
-            })()
-          : '<span class="muted">—</span>';
-        const actText = m.hasAct
-          ? `<span style="color:var(--red); ${m.rAct >= m.bAct ? 'font-weight:700;' : ''}">${m.rAct}</span> - <span style="color:var(--cyan); ${m.bAct >= m.rAct ? 'font-weight:700;' : ''}">${m.bAct}</span>`
-          : '<span class="muted">—</span>';
-        return `<tr>
-          <td><strong>${escHtml(m.id)}</strong></td>
-          <td class="muted">${escHtml(m.bracket)}</td>
-          <td style="color:var(--red); ${redWin ? 'font-weight:700;' : ''}">A${m.red.seed}: ${m.red.teams.map(t =>t === '806' ? '<strong>806</strong>' : escHtml(t)).join(', ')}</td>
-          <td style="color:var(--cyan); ${!redWin ? 'font-weight:700;' : ''}">A${m.blue.seed}: ${m.blue.teams.map(t =>t === '806' ? '<strong>806</strong>' : escHtml(t)).join(', ')}</td>
-          <td><span style="color:var(--red);">${m.projRed.toFixed(0)}</span> - <span style="color:var(--cyan);">${m.projBlue.toFixed(0)}</span></td>
-          <td>${sbText}</td>
-          <td>${actText}</td>
-        </tr>`;
-      }).join('');
-      bracketHtml = `
-      <div class="card" style="margin-top:1.25rem;">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
-          <div>
-            <h2>Playoff Schedule Bracket</h2>
-            <p class="muted" style="font-size:0.85rem;">Auto-filled from published TBA alliances using Derived OPR + opponent negative Defense Score.</p>
-          </div>
-          <button class="btn btn-secondary btn-sm" onclick="renderSetAlliances(true)">↻ Refresh</button>
-        </div>
-        <div style="overflow-x:auto;">
-          <table>
-            <thead><tr><th>Match</th><th>Bracket</th><th style="color:var(--red);">Red Alliance</th><th style="color:var(--cyan);">Blue Alliance</th><th>Proj. Score</th><th>SB Prob</th><th>Actual</th></tr></thead>
-            <tbody>${trs}</tbody>
-          </table>
-        </div>
-      </div>`;
-    } else {
-      bracketHtml = `
-      <div class="card" style="margin-top:1.25rem;">
-        <h2>Playoff Schedule Bracket</h2>
-        <p class="muted" style="font-size:0.85rem;">Playoff bracket will auto-fill once alliances are published on TBA.</p>
-      </div>`;
-    }
     container.innerHTML = `
       <div class="card">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
@@ -2001,7 +1898,7 @@ async function saveScoutingForm() {
             </tbody>
           </table>
         </div>`}
-      </div>${bracketHtml}`;
+      </div>`;
   }
 
   // --- Team Leaderboard & Customize Columns ---
