@@ -3026,11 +3026,13 @@ setInterval(() =>{
     renderMatchAutoOverlay();
   }
 
-  function drawMultiAutoOverlay(canvas, entries) {
+  function drawMultiAutoOverlay(canvas, entries, mirrorMode = 'none') {
     if (!canvas) return;
     drawRebuiltField(canvas);
     const ctx = canvas.getContext('2d');
     const w = canvas.width, h = canvas.height;
+    const tx = x =>(mirrorMode === 'x' || mirrorMode === 'both') ? (1 - x) : x;
+    const ty = y =>(mirrorMode === 'y' || mirrorMode === 'both') ? (1 - y) : y;
     (entries || []).forEach(({ team, color, enabled }) =>{
       if (!enabled || !team) return;
       const strokes = teamAutoHistory[String(team)] || [];
@@ -3048,19 +3050,19 @@ setInterval(() =>{
         if (!startPt) startPt = pts[0];
         if (pts.length === 1) {
           ctx.beginPath();
-          ctx.arc(pts[0][0] * w, pts[0][1] * h, 4, 0, Math.PI * 2);
+          ctx.arc(tx(pts[0][0]) * w, ty(pts[0][1]) * h, 4, 0, Math.PI * 2);
           ctx.fill();
           return;
         }
         ctx.beginPath();
-        ctx.moveTo(pts[0][0] * w, pts[0][1] * h);
+        ctx.moveTo(tx(pts[0][0]) * w, ty(pts[0][1]) * h);
         for (let i = 1; i < pts.length; i++) {
-          ctx.lineTo(pts[i][0] * w, pts[i][1] * h);
+          ctx.lineTo(tx(pts[i][0]) * w, ty(pts[i][1]) * h);
         }
         ctx.stroke();
       });
       if (startPt) {
-        const sx = startPt[0] * w, sy = startPt[1] * h;
+        const sx = tx(startPt[0]) * w, sy = ty(startPt[1]) * h;
         ctx.globalAlpha = 1;
         ctx.beginPath();
         ctx.arc(sx, sy, 5, 0, Math.PI * 2);
@@ -3167,7 +3169,8 @@ setInterval(() =>{
         <span class="muted">${cnt ? `${cnt} path${cnt === 1 ? '' : 's'}` : 'no auto path'}</span>
       </label>`;
     }).join('');
-    drawMultiAutoOverlay(canvas, entries);
+    const mirrorMode = document.getElementById('match-overlay-mirror')?.value || 'none';
+    drawMultiAutoOverlay(canvas, entries, mirrorMode);
   }
 
   function drawHeatmap(team) {

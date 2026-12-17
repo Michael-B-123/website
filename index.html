@@ -261,6 +261,12 @@
             <option value="blue">Blue Alliance</option>
             <option value="both">Both Alliances</option>
           </select>
+          <select id="match-overlay-mirror" onchange="renderMatchAutoOverlay()" style="width:auto; margin:0;" title="Mirror recorded auto paths">
+            <option value="none">No Mirror</option>
+            <option value="x">Mirror X (Left ↔ Right)</option>
+            <option value="y">Mirror Y (Top ↔ Bottom)</option>
+            <option value="both">Mirror Both (180°)</option>
+          </select>
         </div>
       </div>
       <div id="match-overlay-legend" style="display:flex; gap:0.65rem; flex-wrap:wrap; align-items:center; margin-bottom:0.65rem; font-size:0.84rem;"></div>
