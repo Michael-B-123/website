@@ -25,7 +25,18 @@
     return s;
   }
   function escHtml(str) {
-    return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    let s;
+    if (str === null || str === undefined) s = '';
+    else if (typeof str === 'symbol') s = str.toString();
+    else {
+      try { s = String(str); } catch (_) { s = ''; }
+    }
+    return s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
   function downloadBlob(content, filename, mimeType) {
     const blob = new Blob([content], { type: mimeType });
@@ -35,6 +46,177 @@
     a.download = filename;
     a.click();
     setTimeout(() =>URL.revokeObjectURL(url), 1000);
+  }
+  function escCsv(v) {
+    const s = String(v ?? '');
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function downloadCsv(headers, rows, filename) {
+    const lines = [
+      (Array.isArray(headers) ? headers : []).map(escCsv).join(','),
+      ...(Array.isArray(rows) ? rows : []).map(r => (Array.isArray(r) ? r : []).map(escCsv).join(','))
+    ];
+    downloadBlob(lines.join('\n'), filename, 'text/csv;charset=utf-8;');
+  }
+  function parseCsvText(text) {
+    const src = String(text ?? '').replace(/^\uFEFF/, '');
+    const rows = [];
+    let row = [];
+    let field = '';
+    let inQuotes = false;
+    let fieldStarted = false;
+    for (let i = 0; i < src.length; i++) {
+      const ch = src[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (src[i + 1] === '"') {
+            field += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          field += ch;
+        }
+      } else if (ch === '"' && !fieldStarted) {
+        inQuotes = true;
+        fieldStarted = true;
+      } else if (ch === ',') {
+        row.push(field);
+        field = '';
+        fieldStarted = false;
+      } else if (ch === '\r' || ch === '\n') {
+        if (ch === '\r' && src[i + 1] === '\n') i++;
+        row.push(field);
+        field = '';
+        fieldStarted = false;
+        if (!(row.length === 1 && row[0].trim() === '')) rows.push(row);
+        row = [];
+      } else {
+        field += ch;
+        fieldStarted = true;
+      }
+    }
+    row.push(field);
+    if (!(row.length === 1 && row[0].trim() === '')) rows.push(row);
+    return rows;
+  }
+  const STRICT_DECIMAL_RE = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i;
+  function toStrictFiniteNumber(v) {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+    if (typeof v === 'string') {
+      const s = v.trim();
+      if (!s || !STRICT_DECIMAL_RE.test(s)) return NaN;
+      const n = Number(s);
+      return Number.isFinite(n) ? n : NaN;
+    }
+    return NaN;
+  }
+  function toFiniteNonNeg(v) {
+    const n = toStrictFiniteNumber(v);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  function stripFrc(k) {
+    if (k === null || k === undefined) return '';
+    return String(k).trim().replace(/^frc/i, '');
+  }
+  function sanitizeStrokePts(pts) {
+    if (!Array.isArray(pts)) return [];
+    const isValidCoord = c => Number.isFinite(toStrictFiniteNumber(c));
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const pt = pts[i];
+      if (Array.isArray(pt) && pt.length >= 2 && isValidCoord(pt[0]) && isValidCoord(pt[1])) {
+        out.push([Number(pt[0]), Number(pt[1])]);
+      }
+    }
+    return out;
+  }
+  function drawStrokeList(ctx, strokes, w, h, opts = {}) {
+    if (!ctx || !Array.isArray(strokes) || !strokes.length) return;
+    const { flip180 = false, color = '#f97316', lineWidth = 4, dotRadius = 2 } = opts;
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (let s = 0; s < strokes.length; s++) {
+      const valid = sanitizeStrokePts(strokes[s]);
+      if (!valid.length) continue;
+      const toPx = pt => flip180 ? [(1 - pt[0]) * w, (1 - pt[1]) * h] : [pt[0] * w, pt[1] * h];
+      const p0 = toPx(valid[0]);
+      if (valid.length === 1) {
+        ctx.beginPath();
+        ctx.arc(p0[0], p0[1], dotRadius, 0, Math.PI * 2);
+        ctx.fill();
+        continue;
+      }
+      ctx.beginPath();
+      ctx.moveTo(p0[0], p0[1]);
+      for (let k = 1; k < valid.length; k++) {
+        const pk = toPx(valid[k]);
+        ctx.lineTo(pk[0], pk[1]);
+      }
+      ctx.stroke();
+    }
+  }
+  function normalizeMatchLabel(m) {
+    if (m && typeof m === 'object') {
+      const lbl = typeof formatTbaMatchLabel === 'function' ? formatTbaMatchLabel(m) : '';
+      return String(lbl || '').trim().toUpperCase();
+    }
+    const s = String(m || '').trim().toUpperCase();
+    const pMatch = s.match(/^P(\d+)$/);
+    if (pMatch) return 'SF' + pMatch[1] + '-1';
+    return s;
+  }
+  function compareTbaMatches(a, b) {
+    const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
+    const rank = lvl => (typeof lvl === 'string' && Object.hasOwn(order, lvl)) ? order[lvl] : 99;
+    return (rank(a?.comp_level) - rank(b?.comp_level))
+      || ((a?.set_number || 0) - (b?.set_number || 0))
+      || ((a?.match_number || 0) - (b?.match_number || 0));
+  }
+  function canDeleteEntry(entry) {
+    if (!entry) return false;
+    const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+    if (role === 'admin' || role === 'scouting_lead') return true;
+    const hasId = entry.id !== undefined && entry.id !== null && entry.id !== '';
+    if (!hasId && !simMode) return true;
+    return typeof currentUserEmail === 'string' && Boolean(currentUserEmail)
+      && typeof entry.scoutEmail === 'string' && Boolean(entry.scoutEmail)
+      && entry.scoutEmail.toLowerCase() === currentUserEmail.toLowerCase();
+  }
+  function removeMatchingQueueItem(item, url, ev, entry) {
+    if (!item || !entry) return false;
+    if (entry.queueId && item.clientId) return item.clientId === entry.queueId;
+    if (item.url !== url) return false;
+    const itemEv = String(item.body?.event_key || '').trim().toLowerCase();
+    const targetEv = String(ev || '').trim().toLowerCase();
+    if (targetEv && itemEv && itemEv !== targetEv) return false;
+    if (url === '/api/scout') {
+      const itemMatch = String(item.body?.match_num || '').trim().toUpperCase();
+      const entryMatch = String(entry.match || '').trim().toUpperCase();
+      const itemPos = String(item.body?.position || '').trim().toUpperCase();
+      const entryPos = String(entry.pos || '').trim().toUpperCase();
+      return Boolean(itemMatch) && Boolean(entryMatch) && Boolean(itemPos) && Boolean(entryPos)
+        && itemMatch === entryMatch && itemPos === entryPos;
+    }
+    const itemTeam = String(item.body?.team_num ?? '').trim();
+    const entryTeam = String(entry.team ?? '').trim();
+    return Boolean(itemTeam) && Boolean(entryTeam) && itemTeam === entryTeam;
+  }
+  function togglePitDisplayFullscreen() {
+    const el = document.getElementById('view-pitdisplay');
+    if (!el) return;
+    const handleErr = err => showGlobalError('Fullscreen error: ' + (err?.message || 'Unable to toggle fullscreen.'));
+    if (document.fullscreenElement) {
+      if (typeof document.exitFullscreen === 'function') {
+        Promise.resolve(document.exitFullscreen()).catch(handleErr);
+      }
+    } else if (typeof el.requestFullscreen === 'function') {
+      Promise.resolve(el.requestFullscreen()).catch(handleErr);
+    }
   }
   function normalizeDetails(details) {
     if (details && typeof details === 'object' && !Array.isArray(details)) return details;
@@ -62,7 +244,7 @@
   function formatDetailsSummary(details) {
     const obj = normalizeDetails(details);
     const entries = Object.entries(obj).filter(([k, v]) =>
-      k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length)
+      k !== '_autoStrokes' && k !== '_autoStrokesByField' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length)
     );
     if (!entries.length) return 'No details';
     return entries.map(([k, v]) =>
@@ -98,10 +280,11 @@
     const scores = [], autos = [], teles = [], series = [];
     sorted.forEach((m, idx) =>{
       const d = normalizeDetails(m.details);
-      const autoBalls = Math.max(0, Number(d['Balls in auton']) || 0);
-      const teleBalls = Math.max(0, Number(d['Balls in teleop']) || 0);
+      const autoBalls = toFiniteNonNeg(d['Balls in auton']);
+      const teleBalls = toFiniteNonNeg(d['Balls in teleop']);
       const autoClimb = d['Auto Climb'] === 'Level 1' ? 15 : 0;
-      const endClimb = climbPts[d['Endgame Climb']] || 0;
+      const endClimbKey = d['Endgame Climb'];
+      const endClimb = (typeof endClimbKey === 'string' && Object.hasOwn(climbPts, endClimbKey)) ? climbPts[endClimbKey] : 0;
       const a = autoBalls + autoClimb;
       const t = teleBalls + endClimb;
       const tot = a + t;
@@ -135,8 +318,10 @@
     let best = -1;
     rows.forEach(m =>{
       const d = normalizeDetails(m.details);
-      const rEnd = ranks[d['Endgame Climb']];
-      const rAuto = ranks[d['Auto Climb']];
+      const endKey = d['Endgame Climb'];
+      const autoKey = d['Auto Climb'];
+      const rEnd = (typeof endKey === 'string' && Object.hasOwn(ranks, endKey)) ? ranks[endKey] : NaN;
+      const rAuto = (typeof autoKey === 'string' && Object.hasOwn(ranks, autoKey)) ? ranks[autoKey] : NaN;
       if (Number.isFinite(rEnd) && rEnd > best) best = rEnd;
       if (Number.isFinite(rAuto) && rAuto > best) best = rAuto;
     });
@@ -172,20 +357,20 @@
   }
   function getTeamDriverSkill(teamNum) {
     const vals = getTeamOfficialMatches(teamNum)
-      .map(m =>Number(normalizeDetails(m.details)['Driver effectiveness']))
-      .filter(v =>Number.isFinite(v) && v >0);
+      .map(m => toFiniteNonNeg(normalizeDetails(m.details)['Driver effectiveness']))
+      .filter(v => Number.isFinite(v) && v > 0);
     if (!vals.length) return null;
-    return vals.reduce((a, b) =>a + b, 0) / vals.length;
+    return vals.reduce((a, b) => a + b, 0) / vals.length;
   }
   function getTeamSpeedAvg(teamNum) {
     const legacy = { 'Very fast': 5, 'Fast': 4, 'Average': 3, 'Slow': 2, 'Very Slow': 1 };
     const vals = getTeamOfficialMatches(teamNum)
       .map(m =>{
         const raw = normalizeDetails(m.details)['Speed'];
-        if (typeof raw === 'string' && legacy[raw] !== undefined) return legacy[raw];
-        return Number(raw);
+        if (typeof raw === 'string' && Object.hasOwn(legacy, raw)) return legacy[raw];
+        return toFiniteNonNeg(raw);
       })
-      .filter(v =>Number.isFinite(v) && v >0);
+      .filter(v => Number.isFinite(v) && v > 0);
     if (!vals.length) return null;
     return vals.reduce((a, b) =>a + b, 0) / vals.length;
   }
@@ -196,7 +381,7 @@
     const extVal = (oprVal !== null && Number.isFinite(oprVal)) ? oprVal : (Number.isFinite(sbEpa) ? sbEpa : null);
     if (extVal === null) return sc.avg;
     if (sc.avg === null) return extVal;
-    const officialMatches = matchEntries.filter(e =>String(e.team) === String(teamNum) && !String(e.match || '').trim().toUpperCase().startsWith('PR')).length;
+    const officialMatches = getTeamOfficialMatches(teamNum).length;
     const w = Math.min(0.5, officialMatches / 6);
     return (1 - w) * sc.avg + w * extVal;
   }
@@ -220,11 +405,11 @@
         (Number.isFinite(endFuel) ? endFuel : 0) +
         (Number.isFinite(endTower)
           ? endTower
-          : (!Number.isFinite(autoTower) && Number.isFinite(totTower) ? totTower : 0))
+          : (Number.isFinite(totTower) ? Math.max(0, totTower - (Number.isFinite(autoTower) ? autoTower : 0)) : 0))
       : null;
     const extAuto = coprAuto !== null ? coprAuto : (Number.isFinite(sb?.auto) ? sb.auto : null);
     const extTele = coprTele !== null ? coprTele : (Number.isFinite(sb?.teleop) ? sb.teleop + (Number.isFinite(sb?.endgame) ? sb.endgame : 0) : null);
-    const officialMatches = matchEntries.filter(e =>String(e.team) === String(teamNum) && !String(e.match || '').trim().toUpperCase().startsWith('PR')).length;
+    const officialMatches = getTeamOfficialMatches(teamNum).length;
     const w = Math.min(0.5, officialMatches / 6);
     const fuse = (scVal, extVal) =>{
       if (extVal === null || !Number.isFinite(extVal)) return scVal;
@@ -233,18 +418,74 @@
     };
     return { auto: fuse(st.autoAvg, extAuto), tele: fuse(st.teleAvg, extTele) };
   }
+  const OVERLAY_PALETTE = ['#f97316', '#22c55e', '#e879f9'];
+  function getTeamTbaOpr(ev, teamNum) {
+    const v = tbaStatsCache[ev]?.oprs?.oprs?.['frc' + teamNum];
+    return (typeof v === 'number' && Number.isFinite(v)) ? v : null;
+  }
+  function formatTrendBadge(trend, delta, asBadge = false) {
+    const d = Number.isFinite(delta) ? delta : 0;
+    if (trend === 'up') {
+      return asBadge
+        ? `<span class="badge badge-ok" title="Last 3 matches vs overall">↑ +${d.toFixed(1)}</span>`
+        : `<span style="color:var(--green);">↑ +${d.toFixed(1)}</span>`;
+    }
+    if (trend === 'down') {
+      return asBadge
+        ? `<span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);" title="Last 3 matches vs overall">↓ ${d.toFixed(1)}</span>`
+        : `<span style="color:var(--red);">↓ ${d.toFixed(1)}</span>`;
+    }
+    if (trend === 'flat') {
+      return asBadge ? '<span class="badge">→ Steady</span>' : '<span class="muted">→ 0.0</span>';
+    }
+    return asBadge ? '' : '<span class="muted">—</span>';
+  }
+  const _tbaStatsFetchState = {};
+  function ensureTbaStats(ev, key, onDone) {
+    if (!ev || typeof loadTBAInsightsForTeam !== 'function') return;
+    if (!_tbaStatsFetchState[key]) _tbaStatsFetchState[key] = { fetching: false, attemptedEv: {} };
+    const st = _tbaStatsFetchState[key];
+    const canTry = !st.attemptedEv[ev] || (Date.now() - st.attemptedEv[ev]) > 30000;
+    if (!isStatsCacheFresh(tbaStatsCache[ev]) && !st.fetching && canTry) {
+      st.fetching = true;
+      st.attemptedEv[ev] = Date.now();
+      loadTBAInsightsForTeam(false).finally(() => {
+        st.fetching = false;
+        if (typeof onDone === 'function') onDone();
+      });
+    }
+  }
+  function resetTbaStatsAttempt(ev) {
+    Object.values(_tbaStatsFetchState).forEach(st => { if (st?.attemptedEv && ev) delete st.attemptedEv[ev]; });
+  }
+  function parseTimeToMins(str) {
+    const m = String(str || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+    if (!m) return null;
+    let h = Number(m[1]);
+    const min = Number(m[2]);
+    const ap = (m[3] || '').toUpperCase();
+    if (min < 0 || min >= 60) return null;
+    if (ap) {
+      if (h < 1 || h > 12) return null;
+      if (ap === 'PM' && h < 12) h += 12;
+      if (ap === 'AM' && h === 12) h = 0;
+    } else if (h < 0 || h > 23) {
+      return null;
+    }
+    return h * 60 + min;
+  }
   function getMedianEventDpr(ev) {
     const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
-    const dprs = Object.values(tbaStatsCache[activeEv]?.oprs?.dprs || {}).filter(v =>typeof v === 'number' && Number.isFinite(v)).sort((a, b) =>a - b);
+    const dprs = Object.values(tbaStatsCache[activeEv]?.oprs?.dprs || {}).filter(v => typeof v === 'number' && Number.isFinite(v)).sort((a, b) => a - b);
     if (!dprs.length) return null;
     const mid = Math.floor(dprs.length / 2);
     return dprs.length % 2 !== 0 ? dprs[mid] : (dprs[mid - 1] + dprs[mid]) / 2;
   }
-  function getTeamDefenseScore(teamNum, ev) {
+  function getTeamDefenseScore(teamNum, ev, precomputedMedDpr) {
     const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
     const dpr = tbaStatsCache[activeEv]?.oprs?.dprs?.['frc' + teamNum];
     if (typeof dpr !== 'number' || !Number.isFinite(dpr)) return null;
-    const med = getMedianEventDpr(activeEv);
+    const med = precomputedMedDpr !== undefined ? precomputedMedDpr : getMedianEventDpr(activeEv);
     return med !== null ? (dpr - med) : null;
   }
   function getPitMatchMismatches(teamNum) {
@@ -277,28 +518,33 @@
       }
       if (matches.length >= 2) {
         const capRaw = pitD['Scoring Capabilities'];
+        const capList = Array.isArray(capRaw)
+          ? capRaw.map(c => String(c ?? '').trim()).filter(Boolean)
+          : String(capRaw ?? '').split(/\s*[;,]\s*/).map(c => c.trim()).filter(Boolean);
         const canScoreField = String(pitD['Can Score?'] || '').trim().toLowerCase();
-        const canShoot = canScoreField !== 'no' && (Array.isArray(capRaw) ? capRaw.includes('Shooting') : String(capRaw || '') === 'Shooting');
-        const cantShoot = canScoreField === 'no' || (Array.isArray(capRaw) ? (capRaw.includes('None') && !canShoot) : String(capRaw || '') === 'None');
+        const hasCaps = capList.length > 0;
+        const canShoot = canScoreField !== 'no' && capList.includes('Shooting');
+        const cantShoot = canScoreField === 'no' || (hasCaps && !canShoot) || (capList.includes('None') && !canShoot);
         const totalBalls = matches.reduce((s, m) =>{
           const d = normalizeDetails(m.details);
-          return s + (Number(d['Balls in auton']) || 0) + (Number(d['Balls in teleop']) || 0);
+          return s + toFiniteNonNeg(d['Balls in auton']) + toFiniteNonNeg(d['Balls in teleop']);
         }, 0);
         if (canShoot && totalBalls === 0) {
           flags.push('Pit lists Shooting capability, but 0 balls scored across ' + matches.length + ' matches');
         }
-        if (cantShoot && totalBalls >0) {
-          flags.push('Pit lists no Shooting capability (None), but ' + totalBalls + ' balls scored across ' + matches.length + ' matches');
+        if (cantShoot && totalBalls > 0) {
+          const reason = canScoreField === 'no' ? 'Can Score? = No' : 'no Shooting capability listed';
+          flags.push('Pit lists ' + reason + ', but ' + totalBalls + ' balls scored across ' + matches.length + ' matches');
         }
         if (canShoot && shooterTypes.size === 1 && shooterTypes.has('No shooter')) {
           flags.push('Pit lists Shooting capability, but match scouting lists "No shooter"');
         }
-        const bps = Number(pitD['Est. Balls Per Second (BPS)']);
-        if (Number.isFinite(bps) && bps >0) {
-          const avgTeleBalls = matches.reduce((s, m) =>s + (Number(normalizeDetails(m.details)['Balls in teleop']) || 0), 0) / matches.length;
+        const bps = toFiniteNonNeg(pitD['Est. Balls Per Second (BPS)']);
+        if (bps > 0) {
+          const avgTeleBalls = matches.reduce((s, m) => s + toFiniteNonNeg(normalizeDetails(m.details)['Balls in teleop']), 0) / matches.length;
           if (bps >= 3 && avgTeleBalls < 8) {
             flags.push(`Pit lists ${bps} BPS, but avg teleop balls is ${avgTeleBalls.toFixed(1)} across ${matches.length} matches`);
-          } else if (bps <= 1 && avgTeleBalls >25) {
+          } else if (bps <= 1 && avgTeleBalls > 25) {
             flags.push(`Pit lists ${bps} BPS, but avg teleop balls is ${avgTeleBalls.toFixed(1)} across ${matches.length} matches`);
           }
         }
@@ -308,6 +554,9 @@
   }
   const tbaStatsCache = {};
   const tbaCacheMeta = {};
+  let tbaInsightsSeq = 0;
+  let publishedAssignments = [];
+  let rawScheduleRows = [];
   const TBA_CACHE_TTL_MS = 5 * 60 * 1000;
   function isTbaCacheFresh(ts) {
     return Number.isFinite(ts) && (Date.now() - ts) < TBA_CACHE_TTL_MS;
@@ -340,7 +589,7 @@
       const toRemove = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && (k.startsWith('frc806_cache_scout_') || k.startsWith('frc806_cache_pit_') || k === 'frc806_cache_schedule')) {
+        if (k && (k.startsWith('frc806_cache_scout_') || k.startsWith('frc806_cache_pit_') || k.startsWith('frc806_cache_picklist_') || k === 'frc806_cache_schedule')) {
           toRemove.push(k);
         }
       }
@@ -396,21 +645,42 @@
     }
     if (timer) clearTimeout(timer);
     const text = await res.text();
+    const trimmed = text.trim();
+    const looksHtml = /^<!doctype html|^<html[\s>]|^<!--/i.test(trimmed);
     let data = null;
     try {
-      data = text ? JSON.parse(text) : null;
+      data = trimmed ? JSON.parse(trimmed) : null;
     } catch (_) {
       data = null;
     }
+    const fmtApiErr = raw => {
+      if (raw === null || raw === undefined || raw === '') return '';
+      if (typeof raw === 'string') return raw;
+      if (typeof raw === 'object') {
+        try { return JSON.stringify(raw); } catch (_) { return String(raw); }
+      }
+      return String(raw);
+    };
     if (!res.ok) {
-      const msg = (data && (data.error || data.Error || data.message)) || ('Request failed (HTTP ' + res.status + ')');
+      let msg = data ? fmtApiErr(data.error ?? data.Error ?? data.message) : '';
+      if (!msg && trimmed && !looksHtml) {
+        msg = trimmed.length > 200 ? trimmed.slice(0, 200) + '...' : trimmed;
+      }
+      if (!msg) msg = 'Request failed (HTTP ' + res.status + ')';
       if (!silent) showGlobalError(msg);
       const httpErr = new Error(msg);
       httpErr.status = res.status;
       throw httpErr;
     }
+    if (trimmed && data === null) {
+      const msg = 'Unexpected non-JSON response from ' + url;
+      if (!silent) showGlobalError(msg);
+      const parseErr = new Error(msg);
+      parseErr.status = res.status;
+      throw parseErr;
+    }
     if (data && data.ok === false) {
-      const msg = data.error || data.Error || 'API returned an error.';
+      const msg = fmtApiErr(data.error ?? data.Error) || 'API returned an error.';
       if (!silent) showGlobalError(msg);
       const apiErr = new Error(msg);
       apiErr.status = res.status;
@@ -425,17 +695,43 @@
   let currentUserEmail = '';
   let currentUserRole = 'guest';
 
+  function clampNavMenuToViewport(grp) {
+    const menu = grp?.querySelector?.('.nav-menu');
+    if (!menu) return;
+    menu.style.left = '';
+    menu.style.right = '';
+    menu.style.maxWidth = '';
+    const vw = Number(window.innerWidth) || 0;
+    if (!vw) return;
+    const pad = 8;
+    menu.style.maxWidth = Math.max(0, vw - pad * 2) + 'px';
+    const rect = menu.getBoundingClientRect?.();
+    if (!rect) return;
+    let shift = 0;
+    if (rect.right > vw - pad) shift -= (rect.right - (vw - pad));
+    if (rect.left + shift < pad) shift += (pad - (rect.left + shift));
+    if (shift !== 0) {
+      menu.style.left = shift + 'px';
+      menu.style.right = 'auto';
+    }
+  }
   function toggleNavGroup(btn, e) {
     if (e) e.stopPropagation();
     const grp = btn?.closest('.nav-group');
     if (!grp) return;
     const wasOpen = grp.classList.contains('open');
-    document.querySelectorAll('.nav-group.open').forEach(g =>g.classList.remove('open'));
-    if (!wasOpen) grp.classList.add('open');
+    document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
+    if (!wasOpen) {
+      grp.classList.add('open');
+      clampNavMenuToViewport(grp);
+    }
   }
-  document.addEventListener('click', e =>{
+  window.addEventListener('resize', () => {
+    document.querySelectorAll('.nav-group.open').forEach(clampNavMenuToViewport);
+  });
+  document.addEventListener('click', e => {
     if (!e.target?.closest?.('.nav-group')) {
-      document.querySelectorAll('.nav-group.open').forEach(g =>g.classList.remove('open'));
+      document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
     }
   });
 
@@ -500,7 +796,7 @@
     if (h && document.getElementById('view-' + h)) switchView(h);
   });
 
-  function applyAuthenticatedSession(user) {
+  async function applyAuthenticatedSession(user) {
     isLoggedIn = true;
     currentUserEmail = user.email || '';
     currentUserName = user.name || (user.email ? user.email.split('@')[0] : 'Member');
@@ -530,19 +826,15 @@
       roleSel.value = currentUserRole;
     }
     const badge = document.getElementById('userBadge');
-    if (badge) {
-      badge.textContent = currentUserEmail ? (currentUserEmail + ' (' + currentUserRole + ')') : currentUserRole;
-      badge.style.display = '';
-    }
+    if (badge) badge.style.display = '';
     const logoutBtn = document.getElementById('logoutBtn');
     if (logoutBtn) logoutBtn.style.display = '';
 
     if (typeof renderAdmin === 'function') renderAdmin();
-    if (typeof renderInsights === 'function') renderInsights();
     if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
-    if (typeof restoreActiveEvent === 'function') restoreActiveEvent();
+    if (typeof restoreActiveEvent === 'function') await restoreActiveEvent();
     if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
-    if (!isOffline && typeof getOfflineQueue === 'function' && getOfflineQueue().length >0 && typeof syncOfflineQueue === 'function') {
+    if (!isOffline && typeof getOfflineQueue === 'function' && getOfflineQueue().length > 0 && typeof syncOfflineQueue === 'function') {
       syncOfflineQueue();
     }
 
@@ -602,37 +894,48 @@
     window.location.href = '/cdn-cgi/access/logout';
   }
 
-  document.addEventListener('DOMContentLoaded', () =>{
-    checkCloudflareAccess(false);
-  });
-
-
-  function showFormMsg(msgId, text, isError) {
+  function showFormMsg(msgId, text, isError, isHtml = false) {
     const el = document.getElementById(msgId);
+    if (!el) return;
     el.style.display = 'block';
     el.style.background = isError ? 'rgba(239,68,68,0.15)' : 'rgba(16,185,129,0.15)';
     el.style.border = `1px solid ${isError ? 'var(--red)' : 'var(--green)'}`;
     el.style.color = isError ? 'var(--red)' : 'var(--green)';
-    el.innerHTML = text;
-    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (isHtml) el.innerHTML = text;
+    else el.textContent = String(text ?? '');
+    if (typeof el.scrollIntoView === 'function') {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
   }
 
   function validateScoutingForm(containerId, msgId) {
     const missing = [];
     document.querySelectorAll(`#${containerId} .scout-field`).forEach(el =>{
-      if (el.style.display === 'none' || el.dataset.required === 'false') return;
+      if (el.style.display === 'none') return;
       const type = el.dataset.type;
       const name = el.dataset.name;
       if (type === 'range') {
         const inputs = el.querySelectorAll('input[type="number"]');
-        const v0 = parseFloat(inputs[0]?.value);
-        const v1 = parseFloat(inputs[1]?.value);
-        if (!inputs[0]?.value.trim() || !inputs[1]?.value.trim() || !Number.isFinite(v0) || !Number.isFinite(v1)) {
+        const raw0 = (inputs[0]?.value || '').trim();
+        const raw1 = (inputs[1]?.value || '').trim();
+        if (el.dataset.required === 'false' && !raw0 && !raw1) return;
+        const v0 = toStrictFiniteNumber(raw0);
+        const v1 = toStrictFiniteNumber(raw1);
+        const rawMin = el.dataset?.min ?? inputs[0]?.getAttribute?.('min') ?? inputs[0]?.min;
+        const rawMax = el.dataset?.max ?? inputs[1]?.getAttribute?.('max') ?? inputs[1]?.max;
+        const minBound = toStrictFiniteNumber(rawMin);
+        const maxBound = toStrictFiniteNumber(rawMax);
+        if (!raw0 || !raw1 || !Number.isFinite(v0) || !Number.isFinite(v1)) {
           missing.push(name);
         } else if (v0 > v1) {
           missing.push(`${name} (Min > Max)`);
+        } else if ((Number.isFinite(minBound) && (v0 < minBound || v1 < minBound)) || (Number.isFinite(maxBound) && (v0 > maxBound || v1 > maxBound))) {
+          missing.push(`${name} (out of range)`);
         }
-      } else if (type === 'multi') {
+        return;
+      }
+      if (el.dataset.required === 'false') return;
+      if (type === 'multi') {
         if (!el.querySelector('input[type="checkbox"]:checked')) missing.push(name);
         else { const ot = el.querySelector('.other-text-input'); if (ot && ot.style.display !== 'none' && !ot.value.trim()) missing.push(name + ' (specify Other)'); }
       } else if (type === 'single') {
@@ -640,10 +943,11 @@
         else { const ot = el.querySelector('.other-text-input'); if (ot && ot.style.display !== 'none' && !ot.value.trim()) missing.push(name + ' (specify Other)'); }
       } else if (type === 'pos_int') {
         const val = (el.querySelector('input[type="number"]')?.value || '').trim();
-        if (!/^\d+$/.test(val)) missing.push(name + ' (must be a positive whole number)');
+        if (!/^\d+$/.test(val)) missing.push(name + ' (must be a non-negative whole number)');
       } else if (type === 'pos_dec') {
         const val = (el.querySelector('input[type="number"]')?.value || '').trim();
-        if (!val || isNaN(val) || parseFloat(val) < 0) missing.push(name + ' (must be a positive number)');
+        const n = toStrictFiniteNumber(val);
+        if (!val || !Number.isFinite(n) || n < 0) missing.push(name + ' (must be a non-negative number)');
       } else if (type === 'text') {
         const inp = el.querySelector('input[type="text"]');
         if (!inp || !inp.value.trim()) missing.push(name);
@@ -652,8 +956,8 @@
         if (!c || c.dataset.marked !== 'true') missing.push(name);
       }
     });
-    if (missing.length >0) {
-      showFormMsg(msgId, `<strong>Please fill out all required fields:</strong> ${missing.join(', ')}`, true);
+    if (missing.length > 0) {
+      showFormMsg(msgId, `<strong>Please fill out all required fields:</strong> ${missing.map(escHtml).join(', ')}`, true, true);
       return false;
     }
     return true;
@@ -661,94 +965,159 @@
 
   let isOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
   const teamAutoHistory = {};
+  let lastSubmittedMatchId = null;
+  let lastSubmittedMatchQueueId = null;
+  let lastSubmittedPitId = null;
+  let lastSubmittedPitQueueId = null;
+
+  async function fetchTbaMatchesCached(ev, opts = {}) {
+    const cleanEv = String(ev || '').trim();
+    if (!cleanEv) return { matches: [], fromCache: false, error: 'No active event specified.' };
+    const { forceRefresh = false, requireVideos = false } = opts;
+    const meta = tbaCacheMeta[cleanEv] || {};
+    if (
+      !forceRefresh
+      && Array.isArray(tbaMatchesCache[cleanEv])
+      && tbaMatchesCache[cleanEv].length
+      && isTbaCacheFresh(meta.matchesAt)
+      && (!requireVideos || meta.hasVideos)
+    ) {
+      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(tbaMatchesCache[cleanEv]);
+      return { matches: tbaMatchesCache[cleanEv], fromCache: true, error: null };
+    }
+    try {
+      const matches = await apiFetch('/api/tba?event=' + encodeURIComponent(cleanEv) + '&endpoint=matches', { silent: true });
+      if (!Array.isArray(matches)) {
+        throw new Error('Unexpected response format from TBA matches.');
+      }
+      tbaMatchesCache[cleanEv] = matches;
+      tbaCacheMeta[cleanEv] = { ...(tbaCacheMeta[cleanEv] || {}), matchesAt: Date.now(), hasVideos: true };
+      lsSetJson('frc806_cache_matches_' + cleanEv, matches);
+      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(matches);
+      return { matches, fromCache: false, error: null };
+    } catch (err) {
+      const errMsg = err?.message || 'Failed to load TBA matches.';
+      if (Array.isArray(tbaMatchesCache[cleanEv]) && tbaMatchesCache[cleanEv].length) {
+        if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(tbaMatchesCache[cleanEv]);
+        return { matches: tbaMatchesCache[cleanEv], fromCache: true, error: errMsg };
+      }
+      const cached = lsGetJson('frc806_cache_matches_' + cleanEv, null);
+      if (Array.isArray(cached) && cached.length) {
+        tbaMatchesCache[cleanEv] = cached;
+        if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(cached);
+        return { matches: cached, fromCache: true, error: errMsg };
+      }
+      return { matches: [], fromCache: false, error: errMsg };
+    }
+  }
+
+  async function saveScoutingSubmission(kind, opts) {
+    const { team, url, msgId, label, payload, undoFnName } = opts;
+    const safeTeam = escHtml(team);
+    const undoBtn = `<button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="${undoFnName}()">Undo</button>`;
+    if (isOffline) {
+      const queueId = enqueueOfflineItem(url, payload);
+      showFormMsg(msgId, `✓ Offline: ${label} for Team ${safeTeam} queued locally for sync! ${undoBtn}`, false, true);
+      return { ok: true, savedId: null, queueId, queued: true };
+    }
+    try {
+      const res = await apiFetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        silent: true
+      });
+      const savedId = res && res.id !== undefined && res.id !== null ? res.id : null;
+      updateNetworkStatus(false);
+      showFormMsg(msgId, `✓ ${label} for Team ${safeTeam} saved to D1! ${undoBtn}`, false, true);
+      return { ok: true, savedId, queueId: null, queued: false };
+    } catch (err) {
+      const isTransient = Boolean(err?.isNetworkError || err?.status === 502 || err?.status === 503 || err?.status === 504);
+      if (!isTransient) {
+        showFormMsg(msgId, String(err?.message || ('Failed to save ' + label.toLowerCase() + '.')), true, false);
+        return { ok: false, savedId: null, queueId: null, queued: false };
+      }
+      const queueId = enqueueOfflineItem(url, payload);
+      showFormMsg(msgId, `Network unavailable — ${label} for Team ${safeTeam} saved to offline queue! ${undoBtn}`, false, true);
+      return { ok: true, savedId: null, queueId, queued: true };
+    }
+  }
+
+  function collectCanvasStrokes(container) {
+    const autoStrokes = [];
+    const autoStrokesByField = {};
+    if (!container) return { autoStrokes, autoStrokesByField };
+    const canvases = Array.from(container.querySelectorAll('canvas.field-draw-canvas'));
+    const totalCanvases = canvases.length;
+    canvases.forEach((c, idx) => {
+      const fieldEl = c.closest('.scout-field');
+      if (fieldEl?.style.display === 'none') return;
+      if (!Array.isArray(c._strokes) || !c._strokes.length) return;
+      const cloned = c._strokes.map(s => Array.isArray(s) ? s.map(pt => Array.isArray(pt) ? pt.slice() : pt) : s);
+      if (totalCanvases === 1) {
+        autoStrokes.push(...cloned);
+      } else {
+        const fname = fieldEl?.dataset?.name || ('field_' + idx);
+        autoStrokesByField[fname] = cloned;
+        if (idx === 0) autoStrokes.push(...cloned);
+      }
+    });
+    return { autoStrokes, autoStrokesByField };
+  }
+
   async function saveScoutEntry() {
     if (simMode) { showFormMsg('match-msg', 'Simulation Mode is active — exit Sim Mode before submitting real scouting data.', true); return; }
     try {
-    const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
-    if (!activeEvent) { showFormMsg('match-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
-    if (!validateScoutingForm('custom-scouting-metrics', 'match-msg')) return;
-    const matchVal = document.getElementById('matchNumSelect').value.trim().toUpperCase();
-    const posVal = document.getElementById('matchPosSelect').value;
-    const team = document.getElementById('matchTeamSelect').value;
-    if (!matchVal || !posVal || !team) { showFormMsg('match-msg', 'Please fill out Match Number, Position, and Team before submitting.', true); return; }
-    if (!matchVal.startsWith('PR') && !isOffline) {
-      if (!Object.keys(tbaMatchLookup).length) {
-        if (Array.isArray(tbaMatchesCache[activeEvent]) && tbaMatchesCache[activeEvent].length && isTbaCacheFresh(tbaCacheMeta[activeEvent]?.matchesAt)) {
-          populateTbaMatchLookup(tbaMatchesCache[activeEvent]);
-        } else {
-          try {
-            const mRes = await fetch('/api/tba?event=' + encodeURIComponent(activeEvent) + '&endpoint=matches', { credentials: 'same-origin' });
-            if (mRes.ok) {
-              const matches = await mRes.json().catch(() => null);
-              if (Array.isArray(matches)) {
-                tbaMatchesCache[activeEvent] = matches;
-                tbaCacheMeta[activeEvent] = { ...(tbaCacheMeta[activeEvent] || {}), matchesAt: Date.now(), hasVideos: true };
-                populateTbaMatchLookup(matches);
-              }
-            }
-          } catch (_) {}
+      const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
+      if (!activeEvent) { showFormMsg('match-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
+      if (!validateScoutingForm('custom-scouting-metrics', 'match-msg')) return;
+      const matchVal = document.getElementById('matchNumSelect').value.trim().toUpperCase();
+      const posVal = document.getElementById('matchPosSelect').value;
+      const team = document.getElementById('matchTeamSelect').value;
+      if (!matchVal || !posVal || !team) { showFormMsg('match-msg', 'Please fill out Match Number, Position, and Team before submitting.', true); return; }
+      if (!matchVal.startsWith('PR') && !isOffline) {
+        if (!Object.keys(tbaMatchLookup).length) {
+          const tbaRes = await fetchTbaMatchesCached(activeEvent);
+          if (tbaRes.error) {
+            console.warn('Skipping TBA match validation for ' + activeEvent + ': ' + tbaRes.error);
+          }
         }
-      }
-      if (Object.keys(tbaMatchLookup).length && !tbaMatchLookup[matchVal]) {
-        showFormMsg('match-msg', `Match "${matchVal}" does not exist in the TBA schedule for ${activeEvent}.`, true);
-        return;
-      }
-    }
-    const isDup = matchEntries.some(e =>String(e.match || '').toUpperCase() === matchVal && e.pos === posVal);
-    if (isDup) {
-      showFormMsg('match-msg', 'Duplicate blocked: ' + matchVal + ' (' + posVal + ') has already been scouted!', true);
-      return;
-    }
-    const autoStrokes = [];
-    document.querySelectorAll('#custom-scouting-metrics canvas.field-draw-canvas').forEach(c =>{
-      if (c.closest('.scout-field')?.style.display === 'none') return;
-      if (Array.isArray(c._strokes) && c._strokes.length) {
-        autoStrokes.push(...c._strokes.map(s =>s.map(pt =>pt.slice())));
-      }
-    });
-    const details = collectFormDetails('custom-scouting-metrics');
-    if (autoStrokes.length) details._autoStrokes = autoStrokes;
-    const payload = { event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) };
-    let savedId = null;
-    let queueId = null;
-    const nowMs = Date.now();
-    if (isOffline) {
-      queueId = enqueueOfflineItem('/api/scout', payload);
-      showFormMsg('match-msg', `✓ Offline: Match report for Team ${team} queued locally for sync! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">Undo</button>`, false);
-    } else {
-      try {
-        const res = await apiFetch('/api/scout', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-          silent: true
-        });
-        savedId = res && res.id ? res.id : null;
-        updateNetworkStatus(false);
-        showFormMsg('match-msg', `✓ Match report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">Undo</button>`, false);
-      } catch (err) {
-        if (err && !err.isNetworkError && (!err.status || err.status < 500)) {
-          showFormMsg('match-msg', '' + err.message, true);
+        if (Object.keys(tbaMatchLookup).length && !tbaMatchLookup[matchVal]) {
+          showFormMsg('match-msg', `Match "${matchVal}" does not exist in the TBA schedule for ${activeEvent}.`, true);
           return;
         }
-        queueId = enqueueOfflineItem('/api/scout', payload);
-        showFormMsg('match-msg', `Network unavailable — Match report for Team ${team} saved to offline queue! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastMatch()">Undo</button>`, false);
       }
-    }
-    matchEntries.unshift({ id: savedId, queueId, eventKey: activeEvent, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
-    saveScoutingEventCache(activeEvent);
-    rebuildTeamAutoHistory();
-    refreshDependentViews();
-    resetFormFields('custom-scouting-metrics');
-    const mMatch = matchVal.match(/^([A-Z]+)(\d+)$/);
-    if (mMatch) {
-      const nextMatch = mMatch[1] + (parseInt(mMatch[2], 10) + 1);
-      const mInput = document.getElementById('matchNumSelect');
-      if (mInput) mInput.value = nextMatch;
-      const nextTeam = tbaMatchLookup[nextMatch]?.[posVal];
-      const tSel = document.getElementById('matchTeamSelect');
-      if (tSel) tSel.value = nextTeam || '';
-    }
+      const isDup = matchEntries.some(e => String(e.match || '').toUpperCase() === matchVal && e.pos === posVal);
+      if (isDup) {
+        showFormMsg('match-msg', 'Duplicate blocked: ' + matchVal + ' (' + posVal + ') has already been scouted!', true);
+        return;
+      }
+      const { autoStrokes, autoStrokesByField } = collectCanvasStrokes(document.getElementById('custom-scouting-metrics'));
+      const details = collectFormDetails('custom-scouting-metrics');
+      if (autoStrokes.length) details._autoStrokes = autoStrokes;
+      if (Object.keys(autoStrokesByField).length) details._autoStrokesByField = autoStrokesByField;
+      const payload = { event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) };
+      const nowMs = Date.now();
+      const sub = await saveScoutingSubmission('match', {
+        activeEvent, team, url: '/api/scout', msgId: 'match-msg', label: 'Match report', payload, undoFnName: 'undoLastMatch'
+      });
+      if (!sub.ok) return;
+      lastSubmittedMatchId = sub.savedId;
+      lastSubmittedMatchQueueId = sub.queueId;
+      matchEntries.unshift({ id: sub.savedId, queueId: sub.queueId, eventKey: activeEvent, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
+      saveScoutingEventCache(activeEvent);
+      rebuildTeamAutoHistory();
+      refreshDependentViews();
+      resetFormFields('custom-scouting-metrics');
+      const mMatch = matchVal.match(/^([A-Z]+)(\d+)$/);
+      if (mMatch) {
+        const nextMatch = mMatch[1] + (parseInt(mMatch[2], 10) + 1);
+        const mInput = document.getElementById('matchNumSelect');
+        if (mInput) mInput.value = nextMatch;
+        const nextTeam = tbaMatchLookup[nextMatch]?.[posVal];
+        const tSel = document.getElementById('matchTeamSelect');
+        if (tSel) tSel.value = nextTeam || '';
+      }
     } catch (err) { showFormMsg('match-msg', 'Error: ' + err.message, true); }
   }
 
@@ -760,53 +1129,45 @@
       if (!validateScoutingForm('custom-pit-metrics', 'pit-msg')) return;
       const team = document.getElementById('pitTeamSelect').value;
       if (!team) { showFormMsg('pit-msg', 'Please select a Team before submitting.', true); return; }
-      if (pitEntries.some(e =>String(e.team) === String(team))) {
+      if (pitEntries.some(e => String(e.team) === String(team))) {
         showFormMsg('pit-msg', `Duplicate blocked: Team ${team} already has a pit report!`, true);
         return;
       }
+      const { autoStrokes, autoStrokesByField } = collectCanvasStrokes(document.getElementById('custom-pit-metrics'));
       const details = collectFormDetails('custom-pit-metrics');
+      if (autoStrokes.length) details._autoStrokes = autoStrokes;
+      if (Object.keys(autoStrokesByField).length) details._autoStrokesByField = autoStrokesByField;
       const payload = { event_key: activeEvent, team_num: team, data_json: JSON.stringify(details) };
-      let savedId = null;
-      let queueId = null;
       const nowMs = Date.now();
-      if (isOffline) {
-        queueId = enqueueOfflineItem('/api/pit', payload);
-        showFormMsg('pit-msg', `✓ Offline: Pit report for Team ${team} queued locally for sync! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">Undo</button>`, false);
-      } else {
-        try {
-          const res = await apiFetch('/api/pit', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-            silent: true
-          });
-          savedId = res && res.id ? res.id : null;
-          updateNetworkStatus(false);
-          showFormMsg('pit-msg', `✓ Pit report for Team ${team} saved to D1! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">Undo</button>`, false);
-        } catch (err) {
-          if (err && !err.isNetworkError && (!err.status || err.status < 500)) {
-            showFormMsg('pit-msg', '' + err.message, true);
-            return;
-          }
-          queueId = enqueueOfflineItem('/api/pit', payload);
-          showFormMsg('pit-msg', `Network unavailable — Pit report for Team ${team} saved to offline queue! <button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="undoLastPit()">Undo</button>`, false);
-        }
-      }
-      pitEntries.unshift({ id: savedId, queueId, eventKey: activeEvent, team, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
+      const sub = await saveScoutingSubmission('pit', {
+        activeEvent, team, url: '/api/pit', msgId: 'pit-msg', label: 'Pit report', payload, undoFnName: 'undoLastPit'
+      });
+      if (!sub.ok) return;
+      lastSubmittedPitId = sub.savedId;
+      lastSubmittedPitQueueId = sub.queueId;
+      pitEntries.unshift({ id: sub.savedId, queueId: sub.queueId, eventKey: activeEvent, team, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
       saveScoutingEventCache(activeEvent);
       refreshDependentViews();
-      renderScoutingMetrics();
+      resetFormFields('custom-pit-metrics');
     } catch (err) { showFormMsg('pit-msg', 'Error: ' + err.message, true); }
   }
 
   // --- Shared Team List ---
   const teams = [];
   function renderTeams() {
-    const opts = teams.map(t =>`<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('');
+    const validNums = new Set(teams.map(t => String(t.num)));
+    const opts = teams.map(t => `<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('');
     const emptyOpt = '<option value="">-- No Teams Loaded --</option>';
-    document.getElementById('matchTeamSelect').innerHTML = teams.length ? '<option value="">Team...</option>' + opts : emptyOpt;
-    document.getElementById('pitTeamSelect').innerHTML = teams.length ? opts : emptyOpt;
-    document.getElementById('insightsTeamSelect').innerHTML = teams.length ? opts : emptyOpt;
+    const updateSel = (id, prefix) => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = teams.length ? (prefix + opts) : emptyOpt;
+      if (prev && validNums.has(String(prev))) sel.value = prev;
+    };
+    updateSel('matchTeamSelect', '<option value="">Team...</option>');
+    updateSel('pitTeamSelect', '');
+    updateSel('insightsTeamSelect', '');
     const evTeamsEl = document.getElementById('event-teams-readonly');
     if (evTeamsEl) {
       if (!teams.length) {
@@ -833,7 +1194,9 @@ function collectFormDetails(containerId) {
       obj[name] = Number(el.querySelector('input').value);
     } else if (type === 'range') {
       const i = el.querySelectorAll('input');
-      obj[name] = i[0].value + '-' + i[1].value;
+      const v0 = (i[0]?.value || '').trim();
+      const v1 = (i[1]?.value || '').trim();
+      obj[name] = (v0 !== '' && v1 !== '') ? (v0 + '-' + v1) : '';
     } else if (type === 'multi') {
       obj[name] = Array.from(el.querySelectorAll('input:checked')).map(x =>{
         const lbl = x.parentElement.textContent.trim();
@@ -849,7 +1212,7 @@ function collectFormDetails(containerId) {
     } else if (type === 'text') {
       obj[name] = el.querySelector('input').value.trim();
     } else if (type === 'field') {
-      obj[name] = 'Field marked ✓';
+      obj[name] = el.querySelector('canvas')?.dataset.marked === 'true' ? 'Field marked ✓' : '';
     }
   });
   return obj;
@@ -861,15 +1224,7 @@ function toggleEntryDetail(id) {
 function removeQueuedEntry(url, entry) {
   if (simMode || !entry || typeof getOfflineQueue !== 'function') return;
   const ev = (entry.eventKey || document.getElementById('eventChooser')?.value || '').trim();
-  const q = getOfflineQueue().filter(item =>{
-    if (entry.queueId && item.clientId) return item.clientId !== entry.queueId;
-    if (item.url !== url) return true;
-    if (ev && item.body?.event_key && item.body.event_key !== ev) return true;
-    if (url === '/api/scout') {
-      return !(String(item.body?.match_num || '').toUpperCase() === String(entry.match || '').toUpperCase() && item.body?.position === entry.pos);
-    }
-    return String(item.body?.team_num) !== String(entry.team);
-  });
+  const q = getOfflineQueue().filter(item => !removeMatchingQueueItem(item, url, ev, entry));
   saveOfflineQueue(q);
 }
 async function deleteMatchEntry(i) {
@@ -901,7 +1256,14 @@ function openDeleteAllModal() {
 function resetLocalScoutingState() {
   matchEntries.length = 0;
   pitEntries.length = 0;
+  lastSubmittedMatchId = null;
+  lastSubmittedMatchQueueId = null;
+  lastSubmittedPitId = null;
+  lastSubmittedPitQueueId = null;
   publishedAssignments = [];
+  if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
+  if (typeof picklistNotes !== 'undefined') picklistNotes = {};
+  if (typeof picklistOverrides !== 'undefined') picklistOverrides = {};
   clearAllScoutingEventCaches();
   const schedEl = document.getElementById('published-schedule-container');
   if (schedEl) schedEl.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
@@ -940,15 +1302,15 @@ function editScoutingEntry(kind, idx, detailRowId) {
   const containerId = `edit-form-${kind}-${idx}`;
   const targetMetrics = scoutingMetrics.map((m, i) =>({ m, i })).filter(x =>x.m.target === kind);
   const metricNames = new Set(targetMetrics.map(x =>x.m.name));
-  const extraFields = Object.entries(d).filter(([k]) =>k !== '_autoStrokes' && !metricNames.has(k));
+  const extraFields = Object.entries(d).filter(([k]) => k !== '_autoStrokes' && k !== '_autoStrokesByField' && !metricNames.has(k));
 
   const errId = `edit-err-${kind}-${idx}`;
   const innerHtml = `
     <div id="${errId}" style="display:none; padding:0.55rem 0.75rem; border-radius:6px; margin-bottom:0.5rem; font-size:0.84rem;"></div>
     <div id="${containerId}" data-entry-id="${escHtml(entry.id ?? '')}" data-queue-id="${escHtml(entry.queueId ?? '')}" style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.85rem; margin-bottom:0.65rem;">
-      ${targetMetrics.map(({ m, i }) =>renderFieldHTML({ ...m, target: kind }, `edit-${kind}-${idx}-${i}`)).join('')}
+      ${targetMetrics.map(({ m, i }) => renderFieldHTML({ ...m, target: kind }, `edit-${kind}-${idx}-${i}`, containerId)).join('')}
       ${extraFields.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.5rem; margin-top:0.5rem;">
-        ${extraFields.map(([k, v], fi) =>`<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" data-edit-is-array="${Array.isArray(v) ? '1' : '0'}" id="edit-${kind}-${idx}-extra-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
+        ${extraFields.map(([k, v], fi) => `<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" data-edit-is-array="${Array.isArray(v) ? '1' : '0'}" id="edit-${kind}-${idx}-extra-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
       </div>` : ''}
     </div>
     <div style="display:flex; gap:0.4rem;">
@@ -959,7 +1321,8 @@ function editScoutingEntry(kind, idx, detailRowId) {
 
   const container = document.getElementById(containerId);
   if (container) {
-    container.querySelectorAll('.scout-field').forEach(el =>{
+    let fieldCanvasIdx = 0;
+    container.querySelectorAll('.scout-field').forEach(el => {
       const type = el.dataset.type;
       const name = el.dataset.name;
       const val = d[name];
@@ -970,16 +1333,18 @@ function editScoutingEntry(kind, idx, detailRowId) {
           const strong = el.querySelector('strong');
           if (strong) strong.textContent = val;
         }
-      } else if (type === 'range' && typeof val === 'string' && val.includes('-')) {
-        const [v0, v1] = val.split('-');
-        const inputs = el.querySelectorAll('input[type="number"]');
-        if (inputs[0]) inputs[0].value = v0;
-        if (inputs[1]) inputs[1].value = v1;
+      } else if (type === 'range' && typeof val === 'string') {
+        const rMatch = val.trim().match(/^(-?\d+(?:\.\d+)?)\s*-\s*(-?\d+(?:\.\d+)?)$/);
+        if (rMatch) {
+          const inputs = el.querySelectorAll('input[type="number"]');
+          if (inputs[0]) inputs[0].value = rMatch[1];
+          if (inputs[1]) inputs[1].value = rMatch[2];
+        }
       } else if (type === 'multi') {
         const arr = Array.isArray(val) ? val : (val ? [String(val)] : []);
-        el.querySelectorAll('input[type="checkbox"]').forEach(cb =>{
+        el.querySelectorAll('input[type="checkbox"]').forEach(cb => {
           const lbl = cb.parentElement.textContent.trim();
-          const otherMatch = arr.find(v =>String(v).startsWith('Other: '));
+          const otherMatch = arr.find(v => String(v).startsWith('Other: '));
           if (arr.includes(lbl) || (lbl === 'Other' && otherMatch)) {
             cb.checked = true;
             if (lbl === 'Other' && otherMatch) {
@@ -990,7 +1355,7 @@ function editScoutingEntry(kind, idx, detailRowId) {
         });
       } else if (type === 'single' && val !== undefined && val !== '') {
         const strVal = String(val);
-        el.querySelectorAll('input[type="radio"]').forEach(rb =>{
+        el.querySelectorAll('input[type="radio"]').forEach(rb => {
           const lbl = rb.parentElement.textContent.trim();
           if (lbl === strVal || (lbl === 'Other' && strVal.startsWith('Other: '))) {
             rb.checked = true;
@@ -1007,39 +1372,35 @@ function editScoutingEntry(kind, idx, detailRowId) {
         const c = el.querySelector('canvas.field-draw-canvas');
         if (c) {
           drawRebuiltField(c);
-          if (Array.isArray(d._autoStrokes) && d._autoStrokes.length) {
-            c._strokes = d._autoStrokes.map(s =>s.map(pt =>pt.slice()));
+          const isPrimary = fieldCanvasIdx === 0;
+          fieldCanvasIdx++;
+          const hasByField = d._autoStrokesByField && typeof d._autoStrokesByField === 'object' && Object.hasOwn(d._autoStrokesByField, name);
+          const storedStrokes = hasByField
+            ? d._autoStrokesByField[name]
+            : (isPrimary ? d._autoStrokes : null);
+          if (Array.isArray(storedStrokes) && storedStrokes.length) {
+            const cleanStrokes = storedStrokes
+              .map(s => sanitizeStrokePts(s))
+              .filter(s => s.length > 0);
+            if (cleanStrokes.length) {
+              c._strokes = cleanStrokes;
+              c.dataset.marked = 'true';
+              drawStrokeList(c.getContext('2d'), c._strokes, c.width, c.height, { color: '#f97316', lineWidth: 4, dotRadius: 2 });
+            } else {
+              c._strokes = [];
+              c.dataset.marked = 'false';
+            }
+          } else if (!Array.isArray(storedStrokes) && val) {
             c.dataset.marked = 'true';
-            const ctx = c.getContext('2d');
-            ctx.strokeStyle = '#f97316';
-            ctx.lineWidth = 4;
-            ctx.lineCap = 'round';
-            ctx.lineJoin = 'round';
-            c._strokes.forEach(pts =>{
-              if (!Array.isArray(pts) || !pts.length) return;
-              const valid = pts.filter(pt => Array.isArray(pt) && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1])));
-              if (!valid.length) return;
-              if (valid.length === 1) {
-                ctx.fillStyle = '#f97316';
-                ctx.beginPath();
-                ctx.arc(Number(valid[0][0]) * c.width, Number(valid[0][1]) * c.height, 4, 0, Math.PI * 2);
-                ctx.fill();
-                return;
-              }
-              ctx.beginPath();
-              ctx.moveTo(Number(valid[0][0]) * c.width, Number(valid[0][1]) * c.height);
-              for (let k = 1; k < valid.length; k++) ctx.lineTo(Number(valid[k][0]) * c.width, Number(valid[k][1]) * c.height);
-              ctx.stroke();
-            });
           }
-          bindFieldDrawCanvas(c);
+          bindFieldDrawCanvas(c, () => updateConditionalFields(containerId));
         }
       }
     });
     // Wire conditional updates to this edit container
-    container.querySelectorAll('input').forEach(inp =>{
-      inp.addEventListener('change', () =>updateConditionalFields(containerId));
-      inp.addEventListener('input', () =>updateConditionalFields(containerId));
+    container.querySelectorAll('input').forEach(inp => {
+      inp.addEventListener('change', () => updateConditionalFields(containerId));
+      inp.addEventListener('input', () => updateConditionalFields(containerId));
     });
     updateConditionalFields(containerId);
   }
@@ -1058,15 +1419,10 @@ async function saveEditedEntry(kind, idx) {
   if (!entry) return;
   if (!validateScoutingForm(containerId, errId)) return;
   const updated = collectFormDetails(containerId);
-  const autoStrokes = [];
-  container.querySelectorAll('canvas.field-draw-canvas').forEach(c =>{
-    if (c.closest('.scout-field')?.style.display === 'none') return;
-    if (Array.isArray(c._strokes) && c._strokes.length) {
-      autoStrokes.push(...c._strokes.map(s =>s.map(pt =>pt.slice())));
-    }
-  });
+  const { autoStrokes, autoStrokesByField } = collectCanvasStrokes(container);
   if (autoStrokes.length) updated._autoStrokes = autoStrokes;
-  container.querySelectorAll('input[data-edit-key]').forEach(inp =>{
+  if (Object.keys(autoStrokesByField).length) updated._autoStrokesByField = autoStrokesByField;
+  container.querySelectorAll('input[data-edit-key]').forEach(inp => {
     const raw = inp.value.trim();
     updated[inp.dataset.editKey] = inp.dataset.editIsArray === '1'
       ? (raw ? raw.split(',').map(s => s.trim()).filter(Boolean) : [])
@@ -1082,16 +1438,11 @@ async function saveEditedEntry(kind, idx) {
     } else if (!simMode && typeof getOfflineQueue === 'function') {
       const targetUrl = kind === 'pit' ? '/api/pit' : '/api/scout';
       const ev = (entry.eventKey || document.getElementById('eventChooser')?.value || '').trim();
-      const q = getOfflineQueue().map(item =>{
-        const matchesQueue = (entry.queueId && item.clientId)
-          ? (item.clientId === entry.queueId)
-          : (item.url === targetUrl && (!ev || !item.body?.event_key || item.body.event_key === ev) && (
-              targetUrl === '/api/scout'
-                ? (String(item.body?.match_num || '').toUpperCase() === String(entry.match || '').toUpperCase() && item.body?.position === entry.pos)
-                : String(item.body?.team_num) === String(entry.team)
-            ));
-        return matchesQueue ? { ...item, body: { ...item.body, data_json: JSON.stringify(updated) } } : item;
-      });
+      const q = getOfflineQueue().map(item =>
+        removeMatchingQueueItem(item, targetUrl, ev, entry)
+          ? { ...item, body: { ...item.body, data_json: JSON.stringify(updated) } }
+          : item
+      );
       saveOfflineQueue(q);
     }
     entry.details = updated;
@@ -1105,7 +1456,6 @@ function renderScoutingData() {
   const pt = document.getElementById('data-pit-tbody');
   const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
   const canEdit = role === 'admin' || role === 'scouting_lead';
-  const canDeleteEntry = e => canEdit || (!e.id && !simMode) || (Boolean(currentUserEmail) && Boolean(e.scoutEmail) && e.scoutEmail.toLowerCase() === currentUserEmail.toLowerCase());
   if (mt) mt.innerHTML = matchEntries.map((e, i) =>{
     const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">Edit</button>` : '';
     const delBtn = canDeleteEntry(e) ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button>` : '';
@@ -1178,9 +1528,13 @@ renderScoutingData();
       if (type === 'slider') {
         const inp = el.querySelector('input[type="range"]');
         if (inp) {
-          inp.value = '3';
+          const target = containerId === 'custom-pit-metrics' ? 'pit' : 'match';
+          const metricName = el.dataset.name;
+          const metric = typeof scoutingMetrics !== 'undefined' ? scoutingMetrics.find(x => x.target === target && x.name === metricName) : null;
+          const defVal = (metric && metric.val !== undefined && metric.val !== '') ? String(metric.val) : (el.dataset.defaultVal || '3');
+          inp.value = defVal;
           const strong = el.querySelector('strong');
-          if (strong) strong.textContent = '3';
+          if (strong) strong.textContent = defVal;
         }
       } else if (type === 'multi' || type === 'single') {
         el.querySelectorAll('input[type="checkbox"], input[type="radio"]').forEach(inp =>{ inp.checked = false; });
@@ -1254,36 +1608,40 @@ renderScoutingData();
   // --- 1. Theme & Color ---
   function updateTheme(color, skipSave) {
     if (!color) return;
-    try { localStorage.setItem('frc806_theme_color', color); } catch (_) {}
-    if (!skipSave && typeof logAudit === 'function') logAudit('Changed accent color to ' + color, true);
+    const raw = String(color).trim();
+    if (!/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(raw)) return;
+    const trimmed = raw.length === 4
+      ? ('#' + raw[1] + raw[1] + raw[2] + raw[2] + raw[3] + raw[3]).toLowerCase()
+      : raw.toLowerCase();
+    try { localStorage.setItem('frc806_theme_color', trimmed); } catch (_) {}
+    if (!skipSave && typeof logAudit === 'function') logAudit('Changed accent color to ' + trimmed, true);
     let r = 255, g = 255, b = 255;
-    const hex = String(color).trim().replace(/^#/, '');
-    if (/^[0-9a-f]{3}$/i.test(hex)) {
+    const hex = trimmed.slice(1);
+    if (hex.length === 3) {
       r = parseInt(hex[0] + hex[0], 16);
       g = parseInt(hex[1] + hex[1], 16);
       b = parseInt(hex[2] + hex[2], 16);
-    } else if (/^[0-9a-f]{6}$/i.test(hex)) {
+    } else {
       r = parseInt(hex.slice(0, 2), 16);
       g = parseInt(hex.slice(2, 4), 16);
       b = parseInt(hex.slice(4, 6), 16);
     }
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-    const accentText = lum >0.55 ? '#000000' : '#ffffff';
-    const shift = lum >0.55 ? -28 : 28;
-    const toHex = v =>Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
+    const accentText = lum > 0.55 ? '#000000' : '#ffffff';
+    const shift = lum > 0.55 ? -28 : 28;
+    const toHex = v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
     const accentHover = `#${toHex(r + shift)}${toHex(g + shift)}${toHex(b + shift)}`;
-    document.documentElement.style.setProperty('--accent', color);
+    document.documentElement.style.setProperty('--accent', trimmed);
     document.documentElement.style.setProperty('--accent-hover', accentHover);
     document.documentElement.style.setProperty('--accent-text', accentText);
     const inp = document.getElementById('themeColor');
-    if (inp) inp.value = color;
+    if (inp) inp.value = trimmed;
     if (!skipSave && !simMode && currentUserRole === 'admin') {
       apiFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ theme_color: color }),
-        silent: true
-      }).catch(() =>{});
+        body: JSON.stringify({ theme_color: trimmed })
+      }).catch(err => showGlobalError('Failed to save accent color: ' + (err?.message || 'Unknown error')));
     }
   }
   function toggleThemeMode(mode, skipSave) {
@@ -1301,7 +1659,7 @@ renderScoutingData();
     } else {
       r.setProperty('--bg', '#000000');
       r.setProperty('--surface', '#0a0a0a');
-      r.setProperty('--surface-2', '#141414');
+      r.setProperty('--surface-2', '#0f0f0f');
       r.setProperty('--border', '#2a2a2a');
       r.setProperty('--text', '#ffffff');
       r.setProperty('--muted', '#a1a1aa');
@@ -1312,9 +1670,8 @@ renderScoutingData();
       apiFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ theme_mode: m }),
-        silent: true
-      }).catch(() =>{});
+        body: JSON.stringify({ theme_mode: m })
+      }).catch(err => showGlobalError('Failed to save theme mode: ' + (err?.message || 'Unknown error')));
     }
   }
 
@@ -1351,6 +1708,12 @@ renderScoutingData();
     }
     if (type === 'multi') {
       return Array.from(el.querySelectorAll('input[type="checkbox"]:checked')).map(c =>c.parentElement.textContent.trim());
+    }
+    if (type === 'range') {
+      const inputs = el.querySelectorAll('input[type="number"]');
+      const v0 = (inputs[0]?.value || '').trim();
+      const v1 = (inputs[1]?.value || '').trim();
+      return (v0 !== '' && v1 !== '') ? (v0 + '-' + v1) : '';
     }
     if (type === 'text' || type === 'slider' || type === 'pos_int' || type === 'pos_dec') {
       const inp = el.querySelector('input');
@@ -1400,6 +1763,7 @@ renderScoutingData();
       return [(e.clientX - r.left) * (canvas.width / r.width), (e.clientY - r.top) * (canvas.height / r.height)];
     };
     canvas.addEventListener('pointerdown', e =>{
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       const pos = getPos(e);
       if (!pos) return;
       const [x, y] = pos;
@@ -1441,7 +1805,7 @@ renderScoutingData();
     });
   }
 
-  function renderFieldHTML(m, i) {
+  function renderFieldHTML(m, i, containerIdOverride) {
     const isReq = m.required !== false;
     const reqAttr = `data-required="${isReq}"`;
     const reqStar = isReq ? ' <span style="color:var(--red);">*</span>' : '';
@@ -1449,19 +1813,26 @@ renderScoutingData();
     const subHtml = m.subtitle ? `<div class="muted" style="font-size:0.78rem; margin-bottom:0.25rem;">${escHtml(m.subtitle)}</div>` : '';
     const condAttr = `data-show-if="${escHtml(m.showIf || '')}" ${reqAttr}`;
     const condStyle = m.showIf ? 'display:none;' : '';
-    const cid = m.target === 'match' ? 'custom-scouting-metrics' : 'custom-pit-metrics';
+    const cid = containerIdOverride || (m.target === 'match' ? 'custom-scouting-metrics' : 'custom-pit-metrics');
     if (m.type === 'slider') {
-      return `<div class="scout-field" data-type="slider" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
-        <label style="color:var(--text);">${safeName}: <strong id="val-m-${i}">${m.val || 3}</strong>/5</label>
-        <input type="range" min="1" max="5" value="${m.val || 3}" oninput="document.getElementById('val-m-${i}').textContent=this.value; updateConditionalFields('${cid}');" style="margin-bottom:0;" />
+      const defVal = (m.val !== undefined && m.val !== '') ? m.val : 3;
+      return `<div class="scout-field" data-type="slider" data-name="${safeName}" data-default-val="${escHtml(defVal)}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
+        <label style="color:var(--text);">${safeName}: <strong id="val-m-${i}">${escHtml(defVal)}</strong>/5</label>
+        <input type="range" min="1" max="5" value="${escHtml(defVal)}" oninput="document.getElementById('val-m-${i}').textContent=this.value; updateConditionalFields('${cid}');" style="margin-bottom:0;" />
       </div>`;
     }
     if (m.type === 'range') {
-      return `<div class="scout-field" data-type="range" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
+      const minNum = toStrictFiniteNumber(m.min);
+      const maxNum = toStrictFiniteNumber(m.max);
+      const minAttr = Number.isFinite(minNum) ? ` min="${escHtml(minNum)}"` : '';
+      const maxAttr = Number.isFinite(maxNum) ? ` max="${escHtml(maxNum)}"` : '';
+      const dataMin = Number.isFinite(minNum) ? ` data-min="${escHtml(minNum)}"` : '';
+      const dataMax = Number.isFinite(maxNum) ? ` data-max="${escHtml(maxNum)}"` : '';
+      return `<div class="scout-field" data-type="range" data-name="${safeName}"${dataMin}${dataMax} ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
         <label style="color:var(--text);">${safeName} ${reqStar}</label>${subHtml}
         <div style="display:flex; gap:0.5rem;">
-          <input type="number" placeholder="Min" value="" style="margin:0;" />
-          <input type="number" placeholder="Max" value="" style="margin:0;" />
+          <input type="number"${minAttr}${maxAttr} placeholder="Min" value="" oninput="updateConditionalFields('${cid}')" style="margin:0;" />
+          <input type="number"${minAttr}${maxAttr} placeholder="Max" value="" oninput="updateConditionalFields('${cid}')" style="margin:0;" />
         </div>
       </div>`;
     }
@@ -1483,7 +1854,7 @@ renderScoutingData();
     }
     if (m.type === 'pos_int' || m.type === 'pos_dec') {
       const step = m.type === 'pos_int' ? '1' : 'any';
-      const ph = m.type === 'pos_int' ? 'Enter whole number (0, 1, 2...)' : 'Enter positive number...';
+      const ph = m.type === 'pos_int' ? 'Enter whole number (0, 1, 2...)' : 'Enter non-negative number...';
       const quickBtns = m.type === 'pos_int'
         ? `<div style="display:flex; gap:0.25rem; flex-shrink:0; flex-wrap:wrap;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="const i=this.closest('.scout-field').querySelector('input'); i.value=Math.max(0,(parseInt(i.value,10)||0)-5); updateConditionalFields('${cid}')">-5</button>
@@ -1600,7 +1971,7 @@ renderScoutingData();
     if (!row) return;
     const m = scoutingMetrics[idx];
     const locked = isProtectedMetric(m);
-    const esc = (s) =>(s || '').replace(/"/g, '&quot;');
+    const esc = escHtml;
     const types = [
       ['slider', 'Slider (1-5)'], ['range', 'Range (Min-Max)'], ['multi', 'Multiple Choice'],
       ['single', 'Single Choice'], ['field', 'Field Map (Canvas)'], ['text', 'Text Input'],
@@ -1762,7 +2133,11 @@ function logAudit(action, isSystem) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ actor, action, is_system: Boolean(isSystem || !currentUserName) }),
       silent: true
-    }).catch(() =>{});
+    }).catch(err => {
+      if (err && !err.isNetworkError && err.status !== 401) {
+        showGlobalError('Failed to save audit log: ' + (err.message || 'Unknown error'));
+      }
+    });
   }
 }
 async function loadAuditLog() {
@@ -1877,19 +2252,12 @@ async function saveScoutingForm() {
     }
     const team = document.getElementById('insightsTeamSelect')?.value || '';
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    const tbaOprVal = tbaStatsCache[ev]?.oprs?.oprs?.['frc' + team];
-    const oprNum = Number.isFinite(tbaOprVal) ? tbaOprVal : null;
+    const oprNum = getTeamTbaOpr(ev, team);
     const st = getTeamScoutStats(team);
     const mc = getTeamMaxClimb(team);
-    const derived = getTeamDerivedOpr(team, oprNum);
+    const derived = getTeamDerivedOpr(team, oprNum, ev);
     const split = getTeamDerivedSplit(team, ev);
-    const trendHtml = st.trend === 'up'
-      ? `<span class="badge badge-ok" title="Last 3 matches vs overall">↑ +${st.trendDelta.toFixed(1)}</span>`
-      : st.trend === 'down'
-      ? `<span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);" title="Last 3 matches vs overall">↓ ${st.trendDelta.toFixed(1)}</span>`
-      : st.trend === 'flat'
-      ? '<span class="badge">→ Steady</span>'
-      : '';
+    const trendHtml = formatTrendBadge(st.trend, st.trendDelta, true);
     const driveSkill = team ? getTeamDriverSkill(team) : null;
     const speedAvg = team ? getTeamSpeedAvg(team) : null;
     const rel = team ? getTeamReliability(team) : null;
@@ -1950,7 +2318,7 @@ async function saveScoutingForm() {
     <div class="grid-2" style="margin-top:1.25rem;">
       <div class="card">
         <h3>Auto-Path Heatmap — Team ${escHtml(team || '—')}</h3>
-        <canvas id="insights-heatmap" width="260" height="130" style="width:100%; max-width:300px; border:1px solid var(--border); border-radius:8px;"></canvas>
+        <canvas id="insights-heatmap" width="520" height="250" style="width:100%; max-width:520px; border:1px solid var(--border); border-radius:8px;"></canvas>
       </div>
       <div class="card">
         <h3>Physical Robot Properties (Pit Scouting) — Team ${escHtml(team || '—')}</h3>
@@ -1960,13 +2328,13 @@ async function saveScoutingForm() {
           const pitIdx = pitEntries.indexOf(latest);
           const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
           const canEdit = role === 'admin' || role === 'scouting_lead';
-          const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) =>k !== '_autoStrokes' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
+          const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) => k !== '_autoStrokes' && k !== '_autoStrokesByField' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
           const propsHtml = rows.length
             ? '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
               rows.map(([k, v]) =>`<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
               '</div>'
             : '<p class="muted" style="font-size:0.88rem;">Pit report recorded, but no properties filled in.</p>';
-          const canDelPit = canEdit || (!latest.id && !simMode) || (Boolean(currentUserEmail) && Boolean(latest.scoutEmail) && latest.scoutEmail.toLowerCase() === currentUserEmail.toLowerCase());
+          const canDelPit = canDeleteEntry(latest);
           const actionsHtml = `<span style="display:inline-flex; gap:0.25rem; margin-left:0.5rem;">${canEdit ? `<button class="btn btn-secondary btn-sm" onclick="editScoutingEntry('pit', ${pitIdx}, 'ins-pit-edit')">Edit</button>` : ''}${canDelPit ? `<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${pitIdx})">✕</button>` : ''}</span>`;
           return `${propsHtml}<p class="muted" style="font-size:0.76rem; margin-top:0.5rem; display:flex; align-items:center; flex-wrap:wrap; gap:0.25rem;">Latest pit report by ${escHtml(latest.scout || 'Scout')}${latest.time ? ' • ' + escHtml(latest.time) : ''} ${actionsHtml}</p><div id="ins-pit-edit" style="display:none; margin-top:0.75rem;"></div>`;
         })()}
@@ -1989,13 +2357,14 @@ async function saveScoutingForm() {
             const climb = [autoL, teleL].filter(Boolean).join(', ') || 'None';
             const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
             const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">Edit</button>` : '';
-            const mUpper = String(m.match || '').trim().toUpperCase();
-            const tbaM = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev].find(tmObj => formatTbaMatchLabel(tmObj).toUpperCase() === mUpper || (tmObj.comp_level === 'sf' && tmObj.match_number === 1 && tmObj.set_number != null && ('P' + tmObj.set_number) === mUpper)) : null;
-            const matchHref = getMatchVideoUrl(tbaM, ev);
-            const matchCell = matchHref
-              ? `<a href="${matchHref}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${tbaM ? 'Open match video / TBA page' : 'Open event results on TBA'}">${escHtml(m.match)} Video</a>`
+            const mNorm = normalizeMatchLabel(m.match);
+            const tbaM = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev].find(tmObj => normalizeMatchLabel(tmObj) === mNorm) : null;
+            const vInfo = (isPracticeMatch(m.match) && !tbaM) ? { url: '', isVideo: false } : getMatchVideoInfo(tbaM, ev);
+            const linkLabel = vInfo.isVideo ? 'Video' : 'TBA';
+            const matchCell = vInfo.url
+              ? `<a href="${escHtml(vInfo.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${vInfo.isVideo ? 'Open match video on YouTube' : 'Open match / event on TBA'}">${escHtml(m.match)} ${linkLabel}</a>`
               : `<strong>${escHtml(m.match)}</strong>`;
-            const canDelM = canEdit || (!m.id && !simMode) || (Boolean(currentUserEmail) && Boolean(m.scoutEmail) && m.scoutEmail.toLowerCase() === currentUserEmail.toLowerCase());
+            const canDelM = canDeleteEntry(m);
             const delBtnM = canDelM ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button>` : '';
             return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
               `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
@@ -2011,6 +2380,13 @@ async function saveScoutingForm() {
   function renderComparison() {
     const container = document.getElementById('comparison-content');
     if (!container) return;
+    const selIds = ['cmp-a', 'cmp-b', 'sim-t1', 'sim-t2', 'sim-t3', 'sim-r1', 'sim-r2', 'sim-r3', 'sim-b1', 'sim-b2', 'sim-b3'];
+    const prevVals = {};
+    selIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el) prevVals[id] = el.value;
+    });
+    const hadCmpOut = Boolean(document.getElementById('cmp-out')?.innerHTML);
     const teamOpts = teams.length
       ? teams.map(t =>`<option value="${escHtml(t.num)}">Team ${escHtml(t.num)} — ${escHtml(t.name)}</option>`).join('')
       : '<option value="">—</option>';
@@ -2059,6 +2435,14 @@ async function saveScoutingForm() {
           <div id="match-sim-result" style="font-size:0.95rem;"></div>
         </div>
       </div>`;
+    const validTeams = new Set(teams.map(t => String(t.num)));
+    selIds.forEach(id => {
+      const el = document.getElementById(id);
+      if (el && prevVals[id] !== undefined && (prevVals[id] === '' || validTeams.has(String(prevVals[id])))) {
+        el.value = prevVals[id];
+      }
+    });
+    if (hadCmpOut && typeof runTeamCompare === 'function') runTeamCompare();
     runAllianceSim();
     runMatchSim();
   }
@@ -2091,9 +2475,9 @@ async function saveScoutingForm() {
     }
     const alliances = tbaAlliancesCache[ev] || [];
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    const fmtTeam = k =>{
-      if (!k) return '<span class="muted">—</span>';
-      const n = k.replace(/^frc/, '');
+    const fmtTeam = k => {
+      const n = stripFrc(k);
+      if (!n) return '<span class="muted">—</span>';
       return n === '806' ? '<strong>806</strong>' : escHtml(n);
     };
     container.innerHTML = `
@@ -2114,9 +2498,10 @@ async function saveScoutingForm() {
                 const picks = Array.isArray(a.picks) ? a.picks : [];
                 const backupKey = picks[3] || a.backup?.in || '';
                 let sum = 0, count = 0;
-                picks.slice(0, 3).forEach(k =>{
-                  const t = k.replace(/^frc/, '');
-                  const oprVal = Number.isFinite(oprMap[k]) ? oprMap[k] : null;
+                picks.slice(0, 3).forEach(k => {
+                  const t = stripFrc(k);
+                  if (!t) return;
+                  const oprVal = getTeamTbaOpr(ev, t);
                   const d = getTeamDerivedOpr(t, oprVal, ev);
                   if (d !== null) { sum += d; count++; }
                 });
@@ -2164,9 +2549,13 @@ async function saveScoutingForm() {
   let leaderboardColOrder = LEADERBOARD_COLS_META.map(c =>c.key);
   function applyLeaderboardColOrder(order) {
     if (!Array.isArray(order)) return;
-    const valid = new Set(LEADERBOARD_COLS_META.map(c =>c.key));
-    const next = order.filter(k =>valid.has(k));
-    LEADERBOARD_COLS_META.forEach(c =>{ if (!next.includes(c.key)) next.push(c.key); });
+    const valid = new Set(LEADERBOARD_COLS_META.map(c => c.key));
+    const seen = new Set();
+    const next = [];
+    order.forEach(k => {
+      if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
+    });
+    LEADERBOARD_COLS_META.forEach(c => { if (!seen.has(c.key)) { seen.add(c.key); next.push(c.key); } });
     leaderboardColOrder = next;
   }
   function getOrderedLeaderboardCols() {
@@ -2247,40 +2636,38 @@ async function saveScoutingForm() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprData = tbaStatsCache[ev]?.oprs || {};
     const rankData = tbaStatsCache[ev]?.rankings || {};
-    if (!renderLeaderboard._attemptedEv) renderLeaderboard._attemptedEv = {};
-    const lbCanTry = !renderLeaderboard._attemptedEv[ev] || (Date.now() - renderLeaderboard._attemptedEv[ev]) > 30000;
-    if (ev && !isStatsCacheFresh(tbaStatsCache[ev]) && !renderLeaderboard._fetching && lbCanTry && typeof loadTBAInsightsForTeam === 'function') {
-      renderLeaderboard._fetching = true;
-      renderLeaderboard._attemptedEv[ev] = Date.now();
-      loadTBAInsightsForTeam(false).finally(() =>{ renderLeaderboard._fetching = false; renderLeaderboard(); });
-    }
+    ensureTbaStats(ev, 'lb', () => renderLeaderboard());
     const cols = getOrderedLeaderboardCols();
-    thead.innerHTML = '<tr>' + cols.map(c =>{
+    thead.innerHTML = '<tr>' + cols.map(c => {
       const active = leaderboardSort.col === c.key;
       const arrow = active ? (leaderboardSort.dir === 'asc' ? '▲' : '▼') : '⇅';
       return '<th style="text-align:left; padding:0.5rem 0.6rem; border-bottom:1px solid var(--border); white-space:nowrap;">' +
-        c.label + ' <button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.75rem; margin-left:0.2rem;" onclick="sortLeaderboard(\'' + c.key + '\')">' + arrow + '</button></th>';
+        escHtml(c.label) + ' <button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.75rem; margin-left:0.2rem;" onclick="sortLeaderboard(\'' + escHtml(c.key) + '\')">' + arrow + '</button></th>';
     }).join('') + '</tr>';
 
     if (!teams.length) {
+      renderLeaderboard._lastRows = [];
       if (statusEl) statusEl.textContent = 'No teams loaded. Select an event in Event Manager.';
       tbody.innerHTML = '<tr><td colspan="' + cols.length + '" class="muted" style="padding:0.75rem;">No teams to display.</td></tr>';
       return;
     }
 
-    const rows = teams.map(t =>{
+    const medDpr = getMedianEventDpr(ev);
+    const rankIsAvg = tbaStatsCache[ev]?.rankIsAvg || {};
+    const rows = teams.map(t => {
       const st = getTeamScoutStats(t.num);
       const split = getTeamDerivedSplit(t.num, ev);
       const mc = getTeamMaxClimb(t.num);
       const rel = getTeamReliability(t.num);
-      const pitCount = pitEntries.filter(p =>String(p.team) === String(t.num)).length;
+      const pitCount = pitEntries.filter(p => String(p.team) === String(t.num)).length;
       const tk = 'frc' + t.num;
-      const tbaOpr = Number.isFinite(oprData.oprs?.[tk]) ? oprData.oprs[tk] : null;
+      const tbaOpr = getTeamTbaOpr(ev, t.num);
       const sbTot = tbaStatsCache[ev]?.statbotics?.[String(t.num)]?.total;
       return {
         num: Number(t.num) || 0,
         name: t.name || '',
         rp: Number.isFinite(rankData[tk]) ? rankData[tk] : null,
+        rpIsAvg: Boolean(rankIsAvg[tk]),
         scoutAvg: st.avg,
         stdDev: st.stdDev,
         trend: st.trend,
@@ -2298,7 +2685,7 @@ async function saveScoutingForm() {
         tbaOpr,
         sbEpa: Number.isFinite(sbTot) ? sbTot : null,
         tbaDpr: Number.isFinite(oprData.dprs?.[tk]) ? oprData.dprs[tk] : null,
-        defScore: getTeamDefenseScore(t.num, ev),
+        defScore: getTeamDefenseScore(t.num, ev, medDpr),
         tbaCcwm: Number.isFinite(oprData.ccwms?.[tk]) ? oprData.ccwms[tk] : null
       };
     });
@@ -2320,21 +2707,23 @@ async function saveScoutingForm() {
     if (statusEl) {
       statusEl.textContent = rows.length + ' team(s)' + (ev ? ' · Event: ' + ev : '') + ' · Click any row to open Team Insights';
     }
-    const fmt = v =>v === null ? '<span class="muted">—</span>' : v.toFixed(1);
-    const fmtTrend = r =>{
-      if (r.trend === 'up') return `<span style="color:var(--green);">↑ +${r.trendDelta.toFixed(1)}</span>`;
-      if (r.trend === 'down') return `<span style="color:var(--red);">↓ ${r.trendDelta.toFixed(1)}</span>`;
-      if (r.trend === 'flat') return '<span class="muted">→ 0.0</span>';
-      return '<span class="muted">—</span>';
+    const fmt = v => v === null ? '<span class="muted">—</span>' : v.toFixed(1);
+    const fmtRp = r => {
+      if (r.rp === null) return '<span class="muted">—</span>';
+      if (!Number.isInteger(r.rp)) {
+        const title = r.rpIsAvg ? ' title="Ranking Score (avg RP per match)"' : '';
+        return `<span${title}>${r.rp.toFixed(2)}</span>`;
+      }
+      return String(r.rp);
     };
-    const cellFor = (r, key) =>{
+    const cellFor = (r, key) => {
       switch (key) {
         case 'num': return `<td style="padding:0.45rem 0.6rem; font-weight:600;">${r.num}</td>`;
         case 'name': return `<td style="padding:0.45rem 0.6rem;">${escHtml(r.name)}</td>`;
-        case 'rp': return `<td style="padding:0.45rem 0.6rem;">${r.rp === null ? '<span class="muted">—</span>' : r.rp}</td>`;
+        case 'rp': return `<td style="padding:0.45rem 0.6rem;">${fmtRp(r)}</td>`;
         case 'scoutAvg': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.scoutAvg)}</td>`;
         case 'stdDev': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.stdDev)}</td>`;
-        case 'trendDelta': return `<td style="padding:0.45rem 0.6rem;">${fmtTrend(r)}</td>`;
+        case 'trendDelta': return `<td style="padding:0.45rem 0.6rem;">${formatTrendBadge(r.trend, r.trendDelta, false)}</td>`;
         case 'derivedAuto': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedAuto)}</td>`;
         case 'derivedTele': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedTele)}</td>`;
         case 'derivedOpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedOpr)}</td>`;
@@ -2362,39 +2751,60 @@ async function saveScoutingForm() {
     const rows = renderLeaderboard._lastRows || [];
     if (!rows.length) { showGlobalError('No leaderboard data to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
-    const escCsv = v =>`"${String(v ?? '').replace(/"/g, '""')}"`;
     const cols = getOrderedLeaderboardCols();
-    const headers = cols.map(c =>c.label);
-    const lines = [headers.map(escCsv).join(',')];
-    const f = v =>v === null ? '' : v.toFixed(1);
-    const csvVal = (r, key) =>{
+    const headers = cols.map(c => c.label);
+    const f = v => v === null ? '' : v.toFixed(1);
+    const csvVal = (r, key) => {
       if (key === 'maxClimb') return r.maxClimbLabel;
       if (key === 'reliability') return r.reliability === null ? '' : Math.round(r.reliability);
-      if (['num', 'name', 'rp', 'matches', 'pitCount'].includes(key)) return r[key] ?? '';
+      if (key === 'rp') return r.rp === null ? '' : (Number.isInteger(r.rp) ? r.rp : r.rp.toFixed(2));
+      if (['num', 'name', 'matches', 'pitCount'].includes(key)) return r[key] ?? '';
       return f(r[key]);
     };
-    rows.forEach(r =>{
-      lines.push(cols.map(c =>csvVal(r, c.key)).map(escCsv).join(','));
-    });
-    downloadBlob(lines.join('\n'), `frc806_${ev}_leaderboard.csv`, 'text/csv;charset=utf-8;');
+    downloadCsv(headers, rows.map(r => cols.map(c => csvVal(r, c.key))), `frc806_${ev}_leaderboard.csv`);
   }
 
   // --- Alliance Picklist (Offense / Defense / DNP) ---
   let pickedTeamsSet = new Set();
   let picklistNotes = {};
   let picklistOverrides = {};
-  async function savePicklistState() {
-    if (simMode) return;
+  function snapshotPicklistState() {
+    return {
+      picked: Array.from(pickedTeamsSet),
+      notes: { ...picklistNotes },
+      overrides: JSON.parse(JSON.stringify(picklistOverrides))
+    };
+  }
+  function restorePicklistState(snap) {
+    if (!snap) return;
+    pickedTeamsSet = new Set(snap.picked);
+    picklistNotes = { ...snap.notes };
+    picklistOverrides = JSON.parse(JSON.stringify(snap.overrides));
+  }
+  async function savePicklistState(prevSnap) {
+    if (simMode) return true;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
-    if (!ev) return;
-    lsSetJson('frc806_cache_picklist_' + ev, { picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides });
+    if (!ev) return false;
+    const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+    const canEditMeta = effRole === 'admin' || effRole === 'scouting_lead';
+    const payload = canEditMeta
+      ? { event_key: ev, picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides }
+      : { event_key: ev, picked: Array.from(pickedTeamsSet) };
     try {
       await apiFetch('/api/picklist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ event_key: ev, picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides })
+        body: JSON.stringify(payload)
       });
-    } catch (_) {}
+      lsSetJson('frc806_cache_picklist_' + ev, { picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides });
+      return true;
+    } catch (_) {
+      if (prevSnap) {
+        restorePicklistState(prevSnap);
+        renderPicklist();
+      }
+      return false;
+    }
   }
   async function loadPicklist() {
     if (simMode) { renderPicklist(); return; }
@@ -2424,18 +2834,20 @@ async function saveScoutingForm() {
     renderPicklist();
   }
   async function togglePicklistTeam(teamNum) {
+    const snap = snapshotPicklistState();
     const key = String(teamNum);
     if (pickedTeamsSet.has(key)) pickedTeamsSet.delete(key);
     else pickedTeamsSet.add(key);
     renderPicklist();
-    await savePicklistState();
+    await savePicklistState(snap);
   }
   async function clearPicklist() {
     if (pickedTeamsSet.size === 0) return;
     if (!confirm(`Clear all ${pickedTeamsSet.size} picked team(s) from the picklist?`)) return;
+    const snap = snapshotPicklistState();
     pickedTeamsSet.clear();
     renderPicklist();
-    await savePicklistState();
+    await savePicklistState(snap);
   }
   async function editPicklistNote(teamNum, ev) {
     if (ev) ev.stopPropagation();
@@ -2443,14 +2855,16 @@ async function saveScoutingForm() {
     const cur = picklistNotes[key] || '';
     const next = prompt(`Picklist note for Team ${key}:`, cur);
     if (next === null) return;
+    const snap = snapshotPicklistState();
     if (next.trim()) picklistNotes[key] = next.trim();
     else delete picklistNotes[key];
     renderPicklist();
-    await savePicklistState();
+    await savePicklistState(snap);
   }
   async function togglePicklistDnpOverride(teamNum, isCurrentlyDnp, ev) {
     if (ev) ev.stopPropagation();
     const key = String(teamNum);
+    const snap = snapshotPicklistState();
     if (picklistOverrides[key]) {
       if (!confirm(`Remove manual DNP override for Team ${key}?`)) return;
       delete picklistOverrides[key];
@@ -2467,7 +2881,7 @@ async function saveScoutingForm() {
       };
     }
     renderPicklist();
-    await savePicklistState();
+    await savePicklistState(snap);
   }
   function renderPicklist() {
     const offEl = document.getElementById('picklist-offense');
@@ -2481,22 +2895,18 @@ async function saveScoutingForm() {
     const oprMap = oprData.oprs || {};
     const dprMap = oprData.dprs || {};
     const ccwmMap = oprData.ccwms || {};
-    if (!renderPicklist._attemptedEv) renderPicklist._attemptedEv = {};
-    const plCanTry = !renderPicklist._attemptedEv[ev] || (Date.now() - renderPicklist._attemptedEv[ev]) > 30000;
-    if (ev && !isStatsCacheFresh(tbaStatsCache[ev]) && !renderPicklist._fetching && plCanTry && typeof loadTBAInsightsForTeam === 'function') {
-      renderPicklist._fetching = true;
-      renderPicklist._attemptedEv[ev] = Date.now();
-      loadTBAInsightsForTeam(false).finally(() =>{ renderPicklist._fetching = false; renderPicklist(); });
-    }
+    ensureTbaStats(ev, 'pl', () => renderPicklist());
     if (!teams.length) {
+      renderPicklist._last = null;
       if (statusEl) statusEl.textContent = 'No teams loaded. Select an event in Event Manager.';
       offEl.innerHTML = defEl.innerHTML = dnpEl.innerHTML = '<span class="muted" style="font-size:0.84rem;">No teams.</span>';
       return;
     }
 
+    const medDpr = getMedianEventDpr(ev);
     const rankedForTop32 = teams
-      .map(t =>{
-        const oprVal = Number.isFinite(oprMap['frc' + t.num]) ? oprMap['frc' + t.num] : null;
+      .map(t => {
+        const oprVal = getTeamTbaOpr(ev, t.num);
         return { num: String(t.num), derivedVal: getTeamDerivedOpr(t.num, oprVal, ev) };
       })
       .filter(x =>x.derivedVal !== null && Number.isFinite(x.derivedVal))
@@ -2536,9 +2946,9 @@ async function saveScoutingForm() {
       const split = getTeamDerivedSplit(t.num, ev);
       const mc = getTeamMaxClimb(t.num);
       const rel = getTeamReliability(t.num);
-      const oprVal = Number.isFinite(oprMap['frc' + t.num]) ? oprMap['frc' + t.num] : null;
+      const oprVal = getTeamTbaOpr(ev, t.num);
       const dprVal = Number.isFinite(dprMap['frc' + t.num]) ? dprMap['frc' + t.num] : null;
-      const defScore = getTeamDefenseScore(t.num, ev);
+      const defScore = getTeamDefenseScore(t.num, ev, medDpr);
       const ccwmVal = Number.isFinite(ccwmMap['frc' + t.num]) ? ccwmMap['frc' + t.num] : null;
       const derivedVal = getTeamDerivedOpr(t.num, oprVal, ev);
       const climbPts = mc.rank >0 ? mc.rank * 10 : 0;
@@ -2585,8 +2995,10 @@ async function saveScoutingForm() {
     });
 
     const byScore = (a, b) =>b.sortScore - a.sortScore || (Number(a.num) - Number(b.num));
-    const byDefScore = (a, b) =>{
-      if (a.defScore !== null && b.defScore !== null) return a.defScore - b.defScore;
+    const byDefScore = (a, b) => {
+      if (a.defScore !== null && b.defScore !== null) {
+        return a.defScore !== b.defScore ? (a.defScore - b.defScore) : byScore(a, b);
+      }
       if (a.defScore !== null) return -1;
       if (b.defScore !== null) return 1;
       return byScore(a, b);
@@ -2604,13 +3016,7 @@ async function saveScoutingForm() {
       const isPicked = pickedTeamsSet.has(String(item.num));
       const note = picklistNotes[String(item.num)] || '';
       const f = v =>v !== null ? v.toFixed(1) : '—';
-      const trendHtml = item.trend === 'up'
-        ? `<span style="color:var(--green);">↑ +${item.trendDelta.toFixed(1)}</span>`
-        : item.trend === 'down'
-        ? `<span style="color:var(--red);">↓ ${item.trendDelta.toFixed(1)}</span>`
-        : item.trend === 'flat'
-        ? '<span class="muted">→ 0.0</span>'
-        : '<span class="muted">—</span>';
+      const trendHtml = formatTrendBadge(item.trend, item.trendDelta, false);
       const pillsArr = [];
       if (item.defReason) {
         pillsArr.push(`<span class="badge" style="background:rgba(56,189,248,0.14); color:var(--cyan); border:1px solid rgba(56,189,248,0.3);">${escHtml(item.defReason)}</span>`);
@@ -2657,19 +3063,18 @@ async function saveScoutingForm() {
     const last = renderPicklist._last;
     if (!last) { showGlobalError('Open Picklist first to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
-    const escCsv = v =>`"${String(v ?? '').replace(/"/g, '""')}"`;
     const headers = ['Category', 'Rank', 'Team #', 'Name', 'Picked', 'Derived OPR', 'Scout Avg', 'Max Climb', 'OPR', 'DPR', 'Defense Score', 'CCWM', 'Reliability', 'Problems', 'Note', 'DNP Override'];
-    const lines = [headers.map(escCsv).join(',')];
-    [['Offense', last.off], ['Defense', last.def], ['DNP', last.dnp]].forEach(([cat, arr]) =>{
-      arr.forEach((item, idx) =>{
-        const f = v =>v !== null ? v.toFixed(1) : '';
+    const csvRows = [];
+    [['Offense', last.off], ['Defense', last.def], ['DNP', last.dnp]].forEach(([cat, arr]) => {
+      arr.forEach((item, idx) => {
+        const f = v => v !== null ? v.toFixed(1) : '';
         const ov = picklistOverrides[String(item.num)];
         const ovStr = ov ? `${ov.mode}: ${ov.reason}` : '';
         const relStr = item.rel !== null ? Math.round(item.rel) + '%' : '';
-        lines.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), item.mcLabel, f(item.oprVal), f(item.dprVal), f(item.defScore), f(item.ccwmVal), relStr, item.probCount, picklistNotes[String(item.num)] || '', ovStr].map(escCsv).join(','));
+        csvRows.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), item.mcLabel, f(item.oprVal), f(item.dprVal), f(item.defScore), f(item.ccwmVal), relStr, item.probCount, picklistNotes[String(item.num)] || '', ovStr]);
       });
     });
-    downloadBlob(lines.join('\n'), `frc806_${ev}_picklist.csv`, 'text/csv;charset=utf-8;');
+    downloadCsv(headers, csvRows, `frc806_${ev}_picklist.csv`);
   }
   // --- 5. Scout Shift Scheduler ---
   function toMins(t) {
@@ -2775,7 +3180,7 @@ async function saveScoutingForm() {
   function updateRowBusyStates(tr) {
     const selects = Array.from(tr.querySelectorAll('select.sched-cell-select'));
     const chosenInRow = selects.map(s =>s.value);
-    const rowCounts = {};
+    const rowCounts = Object.create(null);
     chosenInRow.forEach(v =>{ if (v && v !== '—') rowCounts[v] = (rowCounts[v] || 0) + 1; });
 
     selects.forEach((sel, myIdx) =>{
@@ -2799,28 +3204,11 @@ async function saveScoutingForm() {
     });
   }
 
-  let publishedAssignments = [];
   function parseShiftRangeMins(timeStr) {
-    const parseOne = str =>{
-      const m = String(str || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-      if (!m) return null;
-      let h = Number(m[1]);
-      const min = Number(m[2]);
-      const ap = (m[3] || '').toUpperCase();
-      if (min < 0 || min >= 60) return null;
-      if (ap) {
-        if (h < 1 || h > 12) return null;
-        if (ap === 'PM' && h < 12) h += 12;
-        if (ap === 'AM' && h === 12) h = 0;
-      } else if (h < 0 || h > 23) {
-        return null;
-      }
-      return h * 60 + min;
-    };
-    const parts = String(timeStr || '').split(/[-–—]/).map(s =>s.trim());
+    const parts = String(timeStr || '').split(/[-–—]/).map(s => s.trim());
     if (parts.length < 2) return null;
-    const start = parseOne(parts[0]);
-    const end = parseOne(parts[1]);
+    const start = parseTimeToMins(parts[0]);
+    const end = parseTimeToMins(parts[1]);
     if (start === null || end === null) return null;
     return { start, end };
   }
@@ -2867,32 +3255,12 @@ async function saveScoutingForm() {
       showFormMsg('match-msg', 'Could not determine your scout name.', true);
       return;
     }
-    const parseTimeToMins = str =>{
-      const m = String(str || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
-      if (!m) return null;
-      let h = Number(m[1]);
-      const min = Number(m[2]);
-      const ap = (m[3] || '').toUpperCase();
-      if (min < 0 || min >= 60) return null;
-      if (ap) {
-        if (h < 1 || h > 12) return null;
-        if (ap === 'PM' && h < 12) h += 12;
-        if (ap === 'AM' && h === 12) h = 0;
-      } else if (h < 0 || h > 23) {
-        return null;
-      }
-      return h * 60 + min;
-    };
     const now = new Date();
     const nowMins = now.getHours() * 60 + now.getMinutes();
     const posNames = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
-    const currentRow = publishedAssignments.find(row =>{
-      const parts = String(row.time || '').split(/[-–—]/).map(s =>s.trim());
-      if (parts.length < 2) return false;
-      const start = parseTimeToMins(parts[0]);
-      const end = parseTimeToMins(parts[1]);
-      if (start === null || end === null) return false;
-      return nowMins >= start && nowMins < end;
+    const currentRow = publishedAssignments.find(row => {
+      const range = parseShiftRangeMins(row.time);
+      return Boolean(range && nowMins >= range.start && nowMins < range.end);
     });
     if (!currentRow) {
       showFormMsg('match-msg', 'No scouting shift is scheduled for the current time.', true);
@@ -2931,14 +3299,14 @@ async function saveScoutingForm() {
     }
 
     const clone = out.cloneNode(true);
-    publishedAssignments = [];
+    const nextAssignments = [];
     const payloadRows = [];
     clone.querySelectorAll('tbody tr').forEach(tr =>{
       const selects = tr.querySelectorAll('select.sched-cell-select');
       const time = tr.cells[0]?.textContent || '';
       if (selects.length === 6) {
         const slots = Array.from(selects).map(s =>s.value);
-        publishedAssignments.push({ time, slots });
+        nextAssignments.push({ time, slots });
         payloadRows.push({
           time_slot: time,
           red1: slots[0] || '', red2: slots[1] || '', red3: slots[2] || '',
@@ -2964,9 +3332,13 @@ async function saveScoutingForm() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rows: payloadRows })
       });
+      publishedAssignments = nextAssignments;
+      rawScheduleRows = payloadRows;
+      if (payloadRows.length) lsSetJson('frc806_cache_schedule', payloadRows);
+      else lsRemove('frc806_cache_schedule');
       document.getElementById('published-schedule-container').innerHTML = clone.innerHTML;
       msg.style.color = 'var(--green)';
-      msg.textContent = '✓ Schedule published to Scouting Schedule tab!';
+      msg.textContent = '✓ Schedule published to My Shifts tab!';
       if (typeof logAudit === 'function') logAudit('Published new Scout Shift Schedule');
       updateScoutAssignment();
     } catch (err) {
@@ -2977,7 +3349,9 @@ async function saveScoutingForm() {
 
   async function deleteCurrentSchedule() {
     const msg = document.getElementById('sched-save-msg');
-    if (!publishedAssignments.length) {
+    const container = document.getElementById('published-schedule-container');
+    const hasTable = Boolean(container?.querySelector('table'));
+    if (!publishedAssignments.length && !rawScheduleRows.length && !hasTable) {
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'No published schedule to delete.'; }
       else if (typeof showGlobalError === 'function') showGlobalError('No published schedule to delete.');
       return;
@@ -2990,13 +3364,17 @@ async function saveScoutingForm() {
         body: JSON.stringify({ rows: [] })
       });
       publishedAssignments = [];
-      const container = document.getElementById('published-schedule-container');
+      rawScheduleRows = [];
+      lsRemove('frc806_cache_schedule');
       if (container) {
         container.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
       }
+      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ Published schedule deleted.'; }
       if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
       if (typeof logAudit === 'function') logAudit('Deleted published Scout Shift Schedule');
-    } catch (_) {}
+    } catch (err) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '✗ Failed to delete schedule: ' + (err?.message || 'Error'); }
+    }
   }
 
 // --- 3-Team Alliance Simulator (Derived OPR) ---
@@ -3014,20 +3392,19 @@ function runAllianceSim() {
     if (d !== null) { sum += d; count++; }
   });
   out.innerHTML = count
-    ? `Proj. Derived OPR: <strong>${sum.toFixed(1)}</strong>`
+    ? `Proj. Derived OPR: <strong>${sum.toFixed(1)}</strong>${count < 3 ? ` <span class="muted" style="font-size:0.82rem;">(${count}/3 teams with data)</span>` : ''}`
     : '<span class="muted">Proj. Derived OPR: —</span>';
 }
 function runMatchSim() {
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
-  const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
   const out = document.getElementById('match-sim-result');
   if (!out) return;
-  const sumFor = ids =>{
+  const sumFor = ids => {
     let sum = 0, count = 0;
-    ids.forEach(id =>{
+    ids.forEach(id => {
       const t = document.getElementById(id)?.value || '';
       if (!t) return;
-      const oprVal = Number.isFinite(oprMap['frc' + t]) ? oprMap['frc' + t] : null;
+      const oprVal = getTeamTbaOpr(ev, t);
       const d = getTeamDerivedOpr(t, oprVal, ev);
       if (d !== null) { sum += d; count++; }
     });
@@ -3039,11 +3416,13 @@ function runMatchSim() {
     out.innerHTML = '<span class="muted">Proj. Winner: —</span>';
     return;
   }
-  const winnerLabel = Math.abs(r.sum - b.sum) < 1e-9 ? 'TIE' : (r.sum > b.sum ? 'RED' : 'BLUE');
+  const partialTag = c => (c < 3 ? ` <span class="muted" style="font-size:0.78rem;">(${c}/3)</span>` : '');
+  const winnerLabel = (r.count === b.count || (r.count === 3 && b.count === 3))
+    ? ` → <strong>${Math.abs(r.sum - b.sum) < 1e-9 ? 'TIE' : (r.sum > b.sum ? 'RED' : 'BLUE')}</strong>`
+    : ' <span class="badge badge-warn" title="Partial team data — winner suppressed">Partial</span>';
   out.innerHTML =
-    `<span style="color:var(--red);"><strong>Red:</strong> ${r.sum.toFixed(1)}</span> &nbsp;vs&nbsp; ` +
-    `<span style="color:var(--cyan);"><strong>Blue:</strong> ${b.sum.toFixed(1)}</span> → ` +
-    `<strong>${winnerLabel}</strong>`;
+    `<span style="color:var(--red);"><strong>Red:</strong> ${r.sum.toFixed(1)}${partialTag(r.count)}</span> &nbsp;vs&nbsp; ` +
+    `<span style="color:var(--cyan);"><strong>Blue:</strong> ${b.sum.toFixed(1)}${partialTag(b.count)}</span>${winnerLabel}`;
 }
 
 let pitDisplaySubtab = 'all';
@@ -3080,11 +3459,10 @@ window._lastPitAllianceSide = 'Red';
 function redrawPitOverlay() {
   const c = document.getElementById('pd-auto-overlay');
   if (!c || typeof drawMultiAutoOverlay !== 'function') return;
-  const palette = ['#f97316', '#22c55e', '#e879f9'];
-  const entries = (window._lastPitAllianceTeams || []).slice(0, 3).map((t, i) =>({
+  const entries = (window._lastPitAllianceTeams || []).slice(0, 3).map((t, i) => ({
     team: String(t),
     alliance: window._lastPitAllianceSide || 'Red',
-    color: palette[i % palette.length],
+    color: OVERLAY_PALETTE[i % OVERLAY_PALETTE.length],
     enabled: true
   }));
   drawMultiAutoOverlay(c, entries);
@@ -3097,51 +3475,75 @@ async function refreshPitDisplay() {
   const pEl = document.getElementById('pd-partners');
   const oEl = document.getElementById('pd-opponents');
   const sEl = document.getElementById('pd-sync');
+  const briefEl = document.getElementById('pd-alliance-brief');
   const rankBody = document.getElementById('pd-rankings-body');
+  const setAllianceColor = color => {
+    if (aEl) {
+      aEl.style.color = color || 'var(--text)';
+      const card = aEl.closest('.card');
+      if (card) card.style.borderColor = color || 'var(--border)';
+    }
+  };
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
   if (!ev) {
     window._lastPitAllianceTeams = [];
     if (mEl) mEl.textContent = '—';
     if (qEl) qEl.textContent = 'Est. Queue: —';
     if (aEl) aEl.textContent = '—';
+    setAllianceColor('');
     if (pEl) pEl.textContent = 'Partners: —';
     if (oEl) oEl.textContent = '—';
     if (sEl) sEl.textContent = 'No active event selected';
+    if (briefEl) briefEl.textContent = 'Select an active event to load next Team 806 match from Nexus.';
     if (rankBody) rankBody.textContent = 'Select an active event to load TBA rankings.';
+    redrawPitOverlay();
     return;
   }
-  if (!refreshPitDisplay._attemptedEv) refreshPitDisplay._attemptedEv = {};
-  const pdCanTry = !refreshPitDisplay._attemptedEv[ev] || (Date.now() - refreshPitDisplay._attemptedEv[ev]) > 30000;
-  if (!isStatsCacheFresh(tbaStatsCache[ev]) && pdCanTry && typeof loadTBAInsightsForTeam === 'function') {
-    refreshPitDisplay._attemptedEv[ev] = Date.now();
-    await loadTBAInsightsForTeam(false);
+  if (!isStatsCacheFresh(tbaStatsCache[ev])) {
+    if (!_tbaStatsFetchState.pd) _tbaStatsFetchState.pd = { fetching: false, attemptedEv: {} };
+    const pdSt = _tbaStatsFetchState.pd;
+    const pdCanTry = !pdSt.attemptedEv[ev] || (Date.now() - pdSt.attemptedEv[ev]) > 30000;
+    if (!pdSt.fetching && pdCanTry && typeof loadTBAInsightsForTeam === 'function') {
+      pdSt.fetching = true;
+      pdSt.attemptedEv[ev] = Date.now();
+      try { await loadTBAInsightsForTeam(false); } finally { pdSt.fetching = false; }
+    }
   }
   if (rankBody) {
     const rankMap = tbaStatsCache[ev]?.rankings || {};
-    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    const ranked = teams.map(t =>({
+    const ranked = teams.map(t => ({
       num: String(t.num),
       name: t.name || '',
       rp: Number.isFinite(rankMap['frc' + t.num]) ? rankMap['frc' + t.num] : null,
-      opr: Number.isFinite(oprMap['frc' + t.num]) ? oprMap['frc' + t.num] : null
-    })).sort((a, b) =>{
-      const rDiff = (b.rp ?? -Infinity) - (a.rp ?? -Infinity);
-      if (rDiff !== 0) return Number.isNaN(rDiff) ? 0 : rDiff;
-      const oDiff = (b.opr ?? -Infinity) - (a.opr ?? -Infinity);
-      return Number.isNaN(oDiff) ? (Number(a.num) - Number(b.num)) : oDiff;
+      opr: getTeamTbaOpr(ev, t.num)
+    })).sort((a, b) => {
+      if (a.rp !== b.rp) {
+        if (a.rp === null) return 1;
+        if (b.rp === null) return -1;
+        return b.rp - a.rp;
+      }
+      if (a.opr !== b.opr) {
+        if (a.opr === null) return 1;
+        if (b.opr === null) return -1;
+        return b.opr - a.opr;
+      }
+      return (Number(a.num) || 0) - (Number(b.num) || 0);
     });
     if (ranked.length) {
-      rankBody.innerHTML = `<div style="overflow-x:auto;"><table><thead><tr><th>#</th><th>Team</th><th>RP</th><th>TBA OPR</th></tr></thead><tbody>${ranked.slice(0, 16).map((r, i) =>`<tr style="${r.num === '806' ? 'background:rgba(56,189,248,0.14); font-weight:700;' : ''}"><td>${i + 1}</td><td>${escHtml(r.num)} — ${escHtml(r.name)}</td><td>${r.rp !== null ? r.rp : '—'}</td><td>${r.opr !== null ? r.opr.toFixed(1) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+      rankBody.innerHTML = `<div style="overflow-x:auto;"><table><thead><tr><th>#</th><th>Team</th><th>RP</th><th>TBA OPR</th></tr></thead><tbody>${ranked.slice(0, 16).map((r, i) => `<tr style="${r.num === '806' ? 'background:rgba(56,189,248,0.14); font-weight:700;' : ''}"><td>${i + 1}</td><td>${escHtml(r.num)} — ${escHtml(r.name)}</td><td>${r.rp !== null ? (Number.isInteger(r.rp) ? r.rp : r.rp.toFixed(2)) : '—'}</td><td>${r.opr !== null ? r.opr.toFixed(1) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
     } else {
       rankBody.textContent = 'No ranking data loaded yet.';
     }
   }
   try {
     const res = await fetch('/api/nexus?event=' + encodeURIComponent(ev), { credentials: 'same-origin', cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
     const nexus = await res.json().catch(() => null);
+    if (!res.ok) {
+      const errDetail = nexus?.error || nexus?.Error || ('HTTP ' + res.status);
+      throw new Error(errDetail);
+    }
     const matches = Array.isArray(nexus?.matches) ? nexus.matches : [];
-    const normTeams = arr => Array.isArray(arr) ? arr.map(String) : [];
+    const normTeams = arr => Array.isArray(arr) ? arr.map(stripFrc).filter(Boolean) : [];
     const next = matches.find(m => m && m.status !== 'On field' && (normTeams(m.redTeams).includes('806') || normTeams(m.blueTeams).includes('806')));
     if (next) {
       const redTeams = normTeams(next.redTeams);
@@ -3153,17 +3555,17 @@ async function refreshPitDisplay() {
       if (mEl) mEl.textContent = next.label || '—';
       if (qEl) qEl.textContent = 'Status: ' + (next.status || 'Scheduled');
       if (aEl) aEl.textContent = (isRed ? 'RED ' : 'BLUE ') + (pos || '');
-      if (pEl) pEl.textContent = 'Partners: ' + allianceTeams.filter(t =>t !== '806').join(', ');
+      setAllianceColor(isRed ? 'var(--red)' : 'var(--cyan)');
+      if (pEl) pEl.textContent = 'Partners: ' + allianceTeams.filter(t => t !== '806').join(', ');
       if (oEl) oEl.textContent = oppTeams.join(' • ');
-      const briefEl = document.getElementById('pd-alliance-brief');
       if (briefEl) {
-        const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-        const renderTeamBrief = t =>{
+        const renderTeamBrief = t => {
           const sc = getTeamScoutAvg(t);
           const mc = getTeamMaxClimb(t);
           const rel = getTeamReliability(t);
-          const opr = Number.isFinite(oprMap['frc' + t]) ? oprMap['frc' + t].toFixed(1) : '—';
-          return `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.84rem; cursor:pointer;" onclick="openTeamInInsights('${escHtml(t)}')">
+          const oprVal = getTeamTbaOpr(ev, t);
+          const opr = oprVal !== null ? oprVal.toFixed(1) : '—';
+          return `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.84rem; cursor:pointer;" data-team="${escHtml(t)}" onclick="openTeamInInsights(this.dataset.team)">
             <strong>Team ${escHtml(t)}${t === '806' ? ' (Us)' : ''}</strong><br/>
             <span class="muted">Scout Avg:</span> <strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong> ·
             <span class="muted">Climb:</span> <strong>${escHtml(mc.label)}</strong> ·
@@ -3171,10 +3573,9 @@ async function refreshPitDisplay() {
             <span class="muted">OPR:</span> <strong>${opr}</strong>
           </div>`;
         };
-        const palette = ['#f97316', '#22c55e', '#e879f9'];
-        const legendHtml = allianceTeams.slice(0, 3).map((t, i) =>{
+        const legendHtml = allianceTeams.slice(0, 3).map((t, i) => {
           const cnt = (teamAutoHistory[String(t)] || []).length;
-          return `<span style="display:inline-flex; align-items:center; gap:0.3rem;"><span style="width:10px; height:10px; border-radius:50%; background:${palette[i]}; display:inline-block;"></span><strong>${escHtml(t)}</strong>${cnt ? ` (${cnt})` : ' (no path)'}</span>`;
+          return `<span style="display:inline-flex; align-items:center; gap:0.3rem;"><span style="width:10px; height:10px; border-radius:50%; background:${OVERLAY_PALETTE[i % OVERLAY_PALETTE.length]}; display:inline-block;"></span><strong>${escHtml(t)}</strong>${cnt ? ` (${cnt})` : ' (no path)'}</span>`;
         }).join('');
         briefEl.innerHTML = `<div class="grid-2">
           <div><div class="muted" style="font-size:0.78rem; margin-bottom:0.35rem;">OUR ALLIANCE (${isRed ? 'RED' : 'BLUE'})</div><div style="display:flex; flex-direction:column; gap:0.4rem;">${allianceTeams.map(renderTeamBrief).join('')}</div></div>
@@ -3194,20 +3595,24 @@ async function refreshPitDisplay() {
       if (mEl) mEl.textContent = '—';
       if (qEl) qEl.textContent = 'No upcoming Team 806 match in Nexus';
       if (aEl) aEl.textContent = '—';
+      setAllianceColor('');
       if (pEl) pEl.textContent = 'Partners: —';
       if (oEl) oEl.textContent = '—';
-      const briefEl = document.getElementById('pd-alliance-brief');
       if (briefEl) briefEl.textContent = 'No upcoming Team 806 match in Nexus.';
+      redrawPitOverlay();
     }
     if (sEl) sEl.textContent = 'Nexus Sync (' + ev + '): ' + new Date().toLocaleTimeString();
-  } catch (_) {
+  } catch (err) {
     window._lastPitAllianceTeams = [];
     if (mEl) mEl.textContent = '—';
     if (qEl) qEl.textContent = 'Est. Queue: —';
     if (aEl) aEl.textContent = '—';
+    setAllianceColor('');
     if (pEl) pEl.textContent = 'Partners: —';
     if (oEl) oEl.textContent = '—';
-    if (sEl) sEl.textContent = 'Nexus unavailable for ' + ev;
+    if (briefEl) briefEl.textContent = 'Nexus unavailable: ' + (err?.message || 'Network error');
+    if (sEl) sEl.textContent = 'Nexus unavailable for ' + ev + ' (' + (err?.message || 'error') + ')';
+    redrawPitOverlay();
   }
 }
 
@@ -3278,8 +3683,7 @@ setInterval(() =>{
       const bKeys = m.alliances?.blue?.team_keys || [];
       return rKeys.includes('frc806') || bKeys.includes('frc806');
     });
-    const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
-    matches.sort((a, b) =>(order[a.comp_level] || 9) - (order[b.comp_level] || 9) || ((a.set_number || 0) - (b.set_number || 0)) || ((a.match_number || 0) - (b.match_number || 0)));
+    matches.sort(compareTbaMatches);
 
     if (!matches.length) {
       const scope = only806 ? 'Team 806 ' : '';
@@ -3289,39 +3693,53 @@ setInterval(() =>{
       return;
     }
 
-    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
-    const fmtTeams = keys =>(keys || []).map(k =>{
-      const n = k.replace(/^frc/, '');
+    const medDpr = getMedianEventDpr(ev);
+    const fmtTeams = keys => (keys || []).map(k => {
+      const n = stripFrc(k);
+      if (!n) return '';
       return n === '806' ? '<strong>806</strong>' : escHtml(n);
-    }).join(', ');
-    const projWithDef = (ownKeys, oppKeys) =>{
-      let sum = 0, hasOpr = false;
-      (ownKeys || []).forEach(k =>{
-        if (Number.isFinite(oprMap[k])) { sum += oprMap[k]; hasOpr = true; }
+    }).filter(Boolean).join(', ');
+    const projWithDef = (ownKeys, oppKeys) => {
+      let sum = 0, oprCount = 0;
+      (ownKeys || []).forEach(k => {
+        const tn = stripFrc(k);
+        const opr = tn ? getTeamTbaOpr(ev, tn) : null;
+        if (opr !== null) { sum += opr; oprCount++; }
       });
-      (oppKeys || []).forEach(k =>{
-        const defAdj = getTeamDefenseScore(k.replace(/^frc/, ''), ev);
-        if (defAdj !== null && defAdj < 0) sum += defAdj;
-      });
-      return hasOpr ? Math.max(0, sum) : null;
+      if (oprCount > 0) {
+        (oppKeys || []).forEach(k => {
+          const tn = stripFrc(k);
+          const defAdj = tn ? getTeamDefenseScore(tn, ev, medDpr) : null;
+          if (defAdj !== null && defAdj < 0) sum += defAdj;
+        });
+      }
+      return oprCount > 0 ? { val: Math.max(0, sum), count: oprCount, total: (ownKeys || []).length || 3 } : null;
     };
-    const wlTag = (us, them) =>{
+    const wlTag = (us, them) => {
       if (us === them) return ' <span class="badge badge-warn">Tie</span>';
-      return us >them
+      return us > them
         ? ' <span class="badge badge-ok">Win</span>'
         : ' <span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);">Loss</span>';
     };
+    const scoutedPosByMatch = new Map();
+    matchEntries.forEach(e => {
+      const norm = normalizeMatchLabel(e.match);
+      if (!norm) return;
+      if (!scoutedPosByMatch.has(norm)) scoutedPosByMatch.set(norm, new Set());
+      const posKey = String(e.pos || '').trim().toUpperCase() || ('TEAM:' + String(e.team || '').trim());
+      scoutedPosByMatch.get(norm).add(posKey);
+    });
 
     if (statusEl) statusEl.textContent = `${matches.length}${only806 ? ' Team 806' : ''} match(es) · Event: ${ev}`;
-    tbody.innerHTML = matches.map(m =>{
+    tbody.innerHTML = matches.map(m => {
       const lbl = formatTbaMatchLabel(m);
       const rKeys = m.alliances?.red?.team_keys || [];
       const bKeys = m.alliances?.blue?.team_keys || [];
       const isRed806 = rKeys.includes('frc806');
       const isBlue806 = bKeys.includes('frc806');
       const has806 = isRed806 || isBlue806;
-      const rWithDef = projWithDef(rKeys, bKeys);
-      const bWithDef = projWithDef(bKeys, rKeys);
+      const rProj = projWithDef(rKeys, bKeys);
+      const bProj = projWithDef(bKeys, rKeys);
       const rAct = m.alliances?.red?.score;
       const bAct = m.alliances?.blue?.score;
       const hasAct = Number.isFinite(rAct) && rAct >= 0 && Number.isFinite(bAct) && bAct >= 0;
@@ -3330,7 +3748,8 @@ setInterval(() =>{
         ? `<span style="color:var(--red); ${rAct >= bAct ? 'font-weight:700;' : ''}">${rAct}</span> - <span style="color:var(--cyan); ${bAct >= rAct ? 'font-weight:700;' : ''}">${bAct}</span>${actWL}`
         : '<span class="muted">—</span>';
       const sbMatch = sbMatchesCache[ev]?.[m.key];
-      const rawRedProb = Number.isFinite(sbMatch?.pred?.red_win_prob) ? sbMatch.pred.red_win_prob : null;
+      const rawP = sbMatch?.pred?.red_win_prob;
+      const rawRedProb = (typeof rawP === 'number' && Number.isFinite(rawP) && rawP >= 0 && rawP <= 1) ? rawP : null;
       let sbBadge = '';
       if (rawRedProb !== null) {
         if (has806) {
@@ -3342,27 +3761,30 @@ setInterval(() =>{
           sbBadge = ` <span class="badge" style="color:${favRed ? 'var(--red)' : 'var(--cyan)'};" title="Statbotics Win Probability">SB ${favRed ? 'R' : 'B'} ${pct}%</span>`;
         }
       }
-      const fmtProj = (rVal, bVal, withSb) =>{
+      const fmtProj = (rP, bP, withSb) => {
         const badge = withSb ? sbBadge : '';
-        if (rVal === null || bVal === null) return badge || '<span class="muted">—</span>';
-        const wl = has806 ? wlTag(isRed806 ? rVal : bVal, isRed806 ? bVal : rVal) : '';
-        return `<span style="color:var(--red);">${rVal.toFixed(0)}</span> - <span style="color:var(--cyan);">${bVal.toFixed(0)}</span>${wl}${badge}`;
+        if (!rP || !bP) return badge || '<span class="muted">—</span>';
+        const isPartial = rP.count < rP.total || bP.count < bP.total;
+        const partialNote = isPartial ? ` <span class="badge badge-warn" title="Partial OPR data (R ${rP.count}/${rP.total}, B ${bP.count}/${bP.total})">R${rP.count}/B${bP.count}</span>` : '';
+        const wl = (!isPartial && has806) ? wlTag(isRed806 ? rP.val : bP.val, isRed806 ? bP.val : rP.val) : '';
+        return `<span style="color:var(--red);">${rP.val.toFixed(0)}</span> - <span style="color:var(--cyan);">${bP.val.toFixed(0)}</span>${wl}${partialNote}${badge}`;
       };
-      const scoutedCount = matchEntries.filter(e =>String(e.match || '').trim().toUpperCase() === lbl.toUpperCase()).length;
+      const scoutedCount = scoutedPosByMatch.get(normalizeMatchLabel(lbl))?.size || 0;
       const scoutAlert = hasAct
         ? (scoutedCount < 6
           ? ` <span class="badge badge-warn" title="Missing scouted robots (${scoutedCount}/6)">${scoutedCount}/6</span>`
           : ` <span class="badge badge-ok" title="All 6 robots scouted">✓ 6/6</span>`)
         : '';
-      const matchHref = getMatchVideoUrl(m, ev);
-      const matchLink = matchHref
-        ? `<a href="${matchHref}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="Open match video / TBA page">${escHtml(lbl)} Video</a>`
+      const vInfo = getMatchVideoInfo(m, ev);
+      const linkLbl = vInfo.isVideo ? 'Video' : 'TBA';
+      const matchLink = vInfo.url
+        ? `<a href="${escHtml(vInfo.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${vInfo.isVideo ? 'Open match video on YouTube' : 'Open match page on TBA'}">${escHtml(lbl)} ${linkLbl}</a>`
         : `<strong>${escHtml(lbl)}</strong>`;
       return `<tr style="cursor:pointer;" onclick="selectMatchForOverlay('${escHtml(m.key || lbl)}')" title="Click to preview auto paths in overlay">
         <td>${matchLink}${scoutAlert}</td>
         <td style="${isRed806 ? 'background:rgba(239,68,68,0.14); border-radius:4px;' : ''}">${fmtTeams(rKeys)}</td>
         <td style="${isBlue806 ? 'background:rgba(56,189,248,0.14); border-radius:4px;' : ''}">${fmtTeams(bKeys)}</td>
-        <td>${fmtProj(rWithDef, bWithDef, true)}</td>
+        <td>${fmtProj(rProj, bProj, true)}</td>
         <td>${actHtml}</td>
       </tr>`;
     }).join('');
@@ -3387,30 +3809,14 @@ setInterval(() =>{
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       let startPt = null, startFlip = false;
-      strokes.forEach(item =>{
+      strokes.forEach(item => {
         const rawPts = Array.isArray(item) ? item : item?.pts;
         const side = Array.isArray(item) ? null : item?.side;
-        if (!Array.isArray(rawPts) || !rawPts.length) return;
-        const pts = rawPts
-          .filter(pt => Array.isArray(pt) && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1])))
-          .map(pt => [Number(pt[0]), Number(pt[1])]);
+        const pts = sanitizeStrokePts(rawPts);
         if (!pts.length) return;
         const flip180 = Boolean(targetSide && side && side !== targetSide);
-        const tx = x =>flip180 ? (1 - x) : x;
-        const ty = y =>flip180 ? (1 - y) : y;
         if (!startPt) { startPt = pts[0]; startFlip = flip180; }
-        if (pts.length === 1) {
-          ctx.beginPath();
-          ctx.arc(tx(pts[0][0]) * w, ty(pts[0][1]) * h, 4, 0, Math.PI * 2);
-          ctx.fill();
-          return;
-        }
-        ctx.beginPath();
-        ctx.moveTo(tx(pts[0][0]) * w, ty(pts[0][1]) * h);
-        for (let i = 1; i < pts.length; i++) {
-          ctx.lineTo(tx(pts[i][0]) * w, ty(pts[i][1]) * h);
-        }
-        ctx.stroke();
+        drawStrokeList(ctx, [pts], w, h, { flip180, color, lineWidth: 3, dotRadius: 4 });
       });
       if (startPt) {
         const sx = (startFlip ? (1 - startPt[0]) : startPt[0]) * w;
@@ -3462,8 +3868,7 @@ setInterval(() =>{
     if (!sel || !canvas || !legendEl) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const rawMatches = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev] : [];
-    const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
-    const sorted = [...rawMatches].sort((a, b) =>(order[a.comp_level] || 9) - (order[b.comp_level] || 9) || ((a.set_number || 0) - (b.set_number || 0)) || ((a.match_number || 0) - (b.match_number || 0)));
+    const sorted = [...rawMatches].sort(compareTbaMatches);
     if (!sorted.length) {
       sel.innerHTML = '<option value="">No matches loaded</option>';
       legendEl.innerHTML = '<span class="muted">Select an active event with TBA matches to preview alliance auto paths.</span>';
@@ -3473,8 +3878,8 @@ setInterval(() =>{
     const prevVal = forceMatchKey || sel.value;
     sel.innerHTML = sorted.map(m =>{
       const k = m.key || formatTbaMatchLabel(m);
-      const rNums = (m.alliances?.red?.team_keys || []).map(x =>x.replace(/^frc/, ''));
-      const bNums = (m.alliances?.blue?.team_keys || []).map(x =>x.replace(/^frc/, ''));
+      const rNums = (m.alliances?.red?.team_keys || []).map(stripFrc).filter(Boolean);
+      const bNums = (m.alliances?.blue?.team_keys || []).map(stripFrc).filter(Boolean);
       const has806 = rNums.includes('806') || bNums.includes('806');
       return `<option value="${escHtml(k)}">${escHtml(formatTbaMatchLabel(m))}${has806 ? ' ★ 806' : ''} — ${escHtml(rNums.join('/'))} vs ${escHtml(bNums.join('/'))}</option>`;
     }).join('');
@@ -3491,8 +3896,8 @@ setInterval(() =>{
     if (forceMatchKey) matchOverlayHiddenTeams.clear();
 
     const match = sorted.find(m =>(m.key || formatTbaMatchLabel(m)) === sel.value) || sorted[0];
-    const rTeams = (match?.alliances?.red?.team_keys || []).map(x =>x.replace(/^frc/, '')).slice(0, 3);
-    const bTeams = (match?.alliances?.blue?.team_keys || []).map(x =>x.replace(/^frc/, '')).slice(0, 3);
+    const rTeams = (match?.alliances?.red?.team_keys || []).map(stripFrc).filter(Boolean).slice(0, 3);
+    const bTeams = (match?.alliances?.blue?.team_keys || []).map(stripFrc).filter(Boolean).slice(0, 3);
     let side = sideSel ? sideSel.value : 'red';
     if (!forceMatchKey && !sel.dataset.sideAutoPicked) {
       if (bTeams.includes('806') && sideSel) { side = 'blue'; sideSel.value = 'blue'; }
@@ -3500,13 +3905,12 @@ setInterval(() =>{
     }
 
     const entries = [];
-    const singlePal = ['#f97316', '#22c55e', '#e879f9'];
     const redPal = ['#ef4444', '#f97316', '#facc15'];
     const bluePal = ['#38bdf8', '#22c55e', '#a855f7'];
     if (side === 'red') {
-      rTeams.forEach((t, i) =>entries.push({ team: t, alliance: 'Red', color: singlePal[i % 3], enabled: !matchOverlayHiddenTeams.has(String(t)) }));
+      rTeams.forEach((t, i) => entries.push({ team: t, alliance: 'Red', color: OVERLAY_PALETTE[i % 3], enabled: !matchOverlayHiddenTeams.has(String(t)) }));
     } else if (side === 'blue') {
-      bTeams.forEach((t, i) =>entries.push({ team: t, alliance: 'Blue', color: singlePal[i % 3], enabled: !matchOverlayHiddenTeams.has(String(t)) }));
+      bTeams.forEach((t, i) => entries.push({ team: t, alliance: 'Blue', color: OVERLAY_PALETTE[i % 3], enabled: !matchOverlayHiddenTeams.has(String(t)) }));
     } else {
       rTeams.forEach((t, i) =>entries.push({ team: t, alliance: 'Red', color: redPal[i % 3], enabled: !matchOverlayHiddenTeams.has(String(t)) }));
       bTeams.forEach((t, i) =>entries.push({ team: t, alliance: 'Blue', color: bluePal[i % 3], enabled: !matchOverlayHiddenTeams.has(String(t)) }));
@@ -3530,32 +3934,15 @@ setInterval(() =>{
     drawRebuiltField(c);
     const ctx = c.getContext('2d');
     const strokes = teamAutoHistory[String(team)] || [];
-    ctx.strokeStyle = 'rgba(249,115,22,0.85)';
-    ctx.fillStyle = 'rgba(249,115,22,0.85)';
-    ctx.lineWidth = 3;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    strokes.forEach(item =>{
+    strokes.forEach(item => {
       const rawPts = Array.isArray(item) ? item : item?.pts;
       const side = Array.isArray(item) ? null : item?.side;
-      if (!Array.isArray(rawPts) || !rawPts.length) return;
-      const flip180 = side === 'blue';
-      const pts = rawPts
-        .filter(pt => Array.isArray(pt) && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1])))
-        .map(pt => flip180 ? [1 - Number(pt[0]), 1 - Number(pt[1])] : [Number(pt[0]), Number(pt[1])]);
-      if (!pts.length) return;
-      if (pts.length === 1) {
-        ctx.beginPath();
-        ctx.arc(pts[0][0] * c.width, pts[0][1] * c.height, 4, 0, Math.PI * 2);
-        ctx.fill();
-        return;
-      }
-      ctx.beginPath();
-      ctx.moveTo(pts[0][0] * c.width, pts[0][1] * c.height);
-      for (let i = 1; i < pts.length; i++) {
-        ctx.lineTo(pts[i][0] * c.width, pts[i][1] * c.height);
-      }
-      ctx.stroke();
+      drawStrokeList(ctx, [rawPts], c.width, c.height, {
+        flip180: side === 'blue',
+        color: 'rgba(249,115,22,0.85)',
+        lineWidth: 3.5,
+        dotRadius: 4.5
+      });
     });
   }
 
@@ -3571,26 +3958,24 @@ setInterval(() =>{
       return;
     }
     try {
-      const res = await fetch('/api/tba?event=' + encodeURIComponent(key));
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      const data = await res.json().catch(() => null);
-      if (!data || data.Error) throw new Error(data?.Error || 'Invalid event');
-      const tRes = await fetch('/api/tba?event=' + encodeURIComponent(key) + '&endpoint=teams/simple');
-      if (!tRes.ok) throw new Error('Could not load event team list (HTTP ' + tRes.status + ')');
-      const tList = await tRes.json().catch(() => null);
-      if (!Array.isArray(tList) || !tList.some(t =>Number(t.team_number) === 806)) {
+      const data = await apiFetch('/api/tba?event=' + encodeURIComponent(key), { silent: true });
+      if (!data || typeof data !== 'object' || data.Error) throw new Error(data?.Error || 'Invalid event');
+      const tList = await apiFetch('/api/tba?event=' + encodeURIComponent(key) + '&endpoint=teams/simple', { silent: true });
+      if (!Array.isArray(tList) || !tList.some(t => t && toFiniteNonNeg(t.team_number) === 806)) {
         msg.style.color = 'var(--red)';
         msg.textContent = 'Event "' + key + '" does not include Team 806.';
         return;
       }
-      teams.length = 0;
-      tList.sort((a, b) =>a.team_number - b.team_number).forEach(t =>{
-        teams.push({ num: String(t.team_number), name: t.nickname || t.name || ('Team ' + t.team_number) });
-      });
-      if (typeof renderTeams === 'function') renderTeams();
-      if (typeof renderInsights === 'function') renderInsights();
+      const cleanTeams = tList
+        .filter(t => t && toFiniteNonNeg(t.team_number) > 0)
+        .sort((a, b) => toFiniteNonNeg(a.team_number) - toFiniteNonNeg(b.team_number))
+        .map(t => {
+          const num = String(toFiniteNonNeg(t.team_number));
+          return { num, name: t.nickname || t.name || ('Team ' + num) };
+        });
+      lsSetJson('frc806_cache_teams_' + key, cleanTeams);
       const sel = document.getElementById('eventChooser');
-      if (![...sel.options].some(o =>o.value === key)) {
+      if (![...sel.options].some(o => o.value === key)) {
         const opt = document.createElement('option');
         opt.value = key;
         opt.textContent = key + (data.name ? ' (' + data.name + ')' : '');
@@ -3598,12 +3983,12 @@ setInterval(() =>{
       }
       sel.value = key;
       input.value = '';
-      await onEventChange();
+      await onEventChange(false, cleanTeams);
       msg.style.color = 'var(--green)';
       msg.textContent = '✓ Added and activated event "' + key + '".';
     } catch (err) {
       msg.style.color = 'var(--red)';
-      msg.textContent = 'TBA inaccessible (no API key configured or invalid event "' + key + '").';
+      msg.textContent = 'Failed to add event "' + key + '": ' + (err?.message || 'TBA error');
     }
   }
   async function deleteSelectedEvent() {
@@ -3620,14 +4005,21 @@ setInterval(() =>{
       const opt = [...sel.options].find(o =>o.value === ev);
       if (opt) opt.remove();
       sel.value = '';
-      const wasLocked = lockedEventsSet.delete(ev);
+      const wasLocked = lockedEventsSet.has(ev);
+      let unlockWarning = '';
       if (wasLocked) {
-        await apiFetch('/api/settings', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ locked_events: [...lockedEventsSet] }),
-          silent: true
-        }).catch(() => {});
+        lockedEventsSet.delete(ev);
+        try {
+          await apiFetch('/api/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ locked_events: [...lockedEventsSet] }),
+            silent: true
+          });
+        } catch (uErr) {
+          lockedEventsSet.add(ev);
+          unlockWarning = ' (warning: failed to remove lock flag: ' + (uErr?.message || 'Error') + ')';
+        }
       }
       if (typeof tbaStatsCache !== 'undefined') delete tbaStatsCache[ev];
       if (typeof tbaCacheMeta !== 'undefined') delete tbaCacheMeta[ev];
@@ -3642,12 +4034,16 @@ setInterval(() =>{
       if (typeof picklistNotes !== 'undefined') picklistNotes = {};
       if (typeof picklistOverrides !== 'undefined') picklistOverrides = {};
       await onEventChange();
-      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data.'; }
+      if (typeof logAudit === 'function') logAudit('Deleted event ' + ev);
+      if (msg) {
+        msg.style.color = unlockWarning ? 'var(--yellow)' : 'var(--green)';
+        msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data' + unlockWarning + '.';
+      }
     } catch (err) {
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '' + err.message; }
     }
   }
-  async function onEventChange(skipSave) {
+  async function onEventChange(skipSave, preloadedTeams) {
     const sel = document.getElementById('eventChooser');
     const ev = (sel?.value || '').trim();
     if (simMode) {
@@ -3661,10 +4057,14 @@ setInterval(() =>{
     if (typeof matchOverlayHiddenTeams !== 'undefined') matchOverlayHiddenTeams.clear();
     const overlaySel = document.getElementById('match-overlay-select');
     if (overlaySel) { delete overlaySel.dataset.sideAutoPicked; overlaySel.value = ''; }
-    if (renderLeaderboard._attemptedEv) delete renderLeaderboard._attemptedEv[ev];
-    if (renderPicklist._attemptedEv) delete renderPicklist._attemptedEv[ev];
-    if (refreshPitDisplay._attemptedEv) delete refreshPitDisplay._attemptedEv[ev];
+    renderLeaderboard._lastRows = [];
+    renderPicklist._last = null;
+    resetTbaStatsAttempt(ev);
 
+    lastSubmittedMatchId = null;
+    lastSubmittedMatchQueueId = null;
+    lastSubmittedPitId = null;
+    lastSubmittedPitQueueId = null;
     if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
     if (typeof picklistNotes !== 'undefined') picklistNotes = {};
     if (typeof picklistOverrides !== 'undefined') picklistOverrides = {};
@@ -3685,27 +4085,42 @@ setInterval(() =>{
     }
     if (ev) {
       let loadedTeams = false;
-      try {
-        const tRes = await fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=teams/simple', { credentials: 'same-origin' });
-        if (tRes.ok) {
-          const tList = await tRes.json().catch(() => null);
-          if (Array.isArray(tList)) {
-            teams.length = 0;
-            tList.sort((a, b) =>a.team_number - b.team_number).forEach(t =>{
-              teams.push({ num: String(t.team_number), name: t.nickname || t.name || ('Team ' + t.team_number) });
-            });
-            lsSetJson('frc806_cache_teams_' + ev, teams);
-            loadedTeams = true;
-            if (typeof renderTeams === 'function') renderTeams();
-          }
+      let tbaErrMsg = '';
+      if (Array.isArray(preloadedTeams)) {
+        teams.length = 0;
+        teams.push(...preloadedTeams);
+        loadedTeams = true;
+        if (typeof renderTeams === 'function') renderTeams();
+      } else try {
+        const tList = await apiFetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=teams/simple', { silent: true });
+        if (!Array.isArray(tList)) {
+          throw new Error('Unexpected response format from TBA teams/simple.');
         }
-      } catch (_) {}
+        teams.length = 0;
+        tList
+          .filter(t => t && toFiniteNonNeg(t.team_number) > 0)
+          .sort((a, b) => toFiniteNonNeg(a.team_number) - toFiniteNonNeg(b.team_number))
+          .forEach(t => {
+            const num = String(toFiniteNonNeg(t.team_number));
+            teams.push({ num, name: t.nickname || t.name || ('Team ' + num) });
+          });
+        lsSetJson('frc806_cache_teams_' + ev, teams);
+        loadedTeams = true;
+        if (typeof renderTeams === 'function') renderTeams();
+      } catch (err) {
+        tbaErrMsg = err?.message || 'Failed to reach TBA.';
+      }
       if (!loadedTeams) {
         const cachedTeams = lsGetJson('frc806_cache_teams_' + ev, null);
         if (Array.isArray(cachedTeams) && cachedTeams.length) {
           teams.length = 0;
           teams.push(...cachedTeams);
           if (typeof renderTeams === 'function') renderTeams();
+          showGlobalError(`Failed to load TBA teams for ${ev} (${tbaErrMsg}). Showing cached team list.`);
+        } else {
+          teams.length = 0;
+          if (typeof renderTeams === 'function') renderTeams();
+          showGlobalError(`Failed to load TBA teams for ${ev} (${tbaErrMsg}). No cached teams available.`);
         }
       }
     } else {
@@ -3715,7 +4130,7 @@ setInterval(() =>{
 
     if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
     if (!skipSave && typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
-    if (typeof refreshPitDisplay === 'function') refreshPitDisplay();
+    if (isViewActive('pitdisplay') && typeof refreshPitDisplay === 'function') refreshPitDisplay();
     if (typeof updateLockEventBtn === 'function') updateLockEventBtn(ev);
     if (isViewActive('picklist') && typeof loadPicklist === 'function') loadPicklist();
   }
@@ -3731,7 +4146,11 @@ setInterval(() =>{
     if (inc('bk-pit')) { data.pitEntries = pitEntries; included.push('Pit Reports'); }
     if (inc('bk-forms')) { data.scoutingMetrics = scoutingMetrics; included.push('Scouting Forms'); }
     if (inc('bk-lb')) { data.leaderboardColOrder = leaderboardColOrder; included.push('Leaderboard Order'); }
-    if (inc('bk-sched')) { data.publishedAssignments = publishedAssignments; included.push('Schedule'); }
+    if (inc('bk-sched')) {
+      data.publishedAssignments = publishedAssignments;
+      if (Array.isArray(rawScheduleRows) && rawScheduleRows.length) data.rawScheduleRows = rawScheduleRows;
+      included.push('Schedule');
+    }
     if (inc('bk-picklist')) { data.picklist = { picked: [...pickedTeamsSet], notes: picklistNotes, overrides: picklistOverrides }; included.push('Picklist'); }
     if (!included.length) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Select at least one item to back up.'; }
@@ -3752,88 +4171,152 @@ setInterval(() =>{
       return;
     }
     const r = new FileReader();
-    r.onload = async e =>{
+    r.onerror = () => {
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Failed to read backup file.'; }
+      input.value = '';
+    };
+    r.onload = async e => {
       try {
         const d = JSON.parse(e.target.result);
-        const ev = (d.activeEvent || document.getElementById('eventChooser')?.value || '').trim();
+        if (!d || typeof d !== 'object' || Array.isArray(d)) {
+          throw new Error('Backup JSON must be an object.');
+        }
+        const evChooser = document.getElementById('eventChooser');
+        const currentEv = (evChooser?.value || '').trim();
+        const ev = String(d.activeEvent || currentEv || '').trim();
+        const hasMatchOrPit = (Array.isArray(d.matchEntries) && d.matchEntries.length > 0) || (Array.isArray(d.pitEntries) && d.pitEntries.length > 0);
+        const hasSched = (Array.isArray(d.rawScheduleRows) && d.rawScheduleRows.length > 0) || (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length > 0);
+        const hasPicklist = Boolean(d.picklist && typeof d.picklist === 'object' && !Array.isArray(d.picklist) && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object') || (d.picklist.overrides && typeof d.picklist.overrides === 'object')));
         const found = [];
         if (Array.isArray(d.teams) && d.teams.length) found.push(`Teams (${d.teams.length})`);
         if (Array.isArray(d.matchEntries)) found.push(`Match Entries (${d.matchEntries.length})`);
         if (Array.isArray(d.pitEntries)) found.push(`Pit Reports (${d.pitEntries.length})`);
         if (Array.isArray(d.scoutingMetrics) && d.scoutingMetrics.length) found.push('Scouting Forms');
         if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) found.push('Leaderboard Order');
-        if (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length) found.push('Schedule');
-        if (d.picklist && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object') || (d.picklist.overrides && typeof d.picklist.overrides === 'object'))) found.push('Picklist');
+        if (hasSched) found.push('Schedule');
+        if (hasPicklist) found.push('Picklist');
         if (!found.length) {
           if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'No recognizable backup sections found in this file.'; }
+          return;
+        }
+        if ((hasMatchOrPit || hasPicklist) && !ev) {
+          if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Select an active event in Event Manager before restoring match, pit, or picklist data.'; }
           return;
         }
         if (!confirm(`Restore [${found.join(', ')}]${ev ? ' for event ' + ev : ''} into D1?`)) return;
         if (msgEl) { msgEl.style.color = 'var(--muted)'; msgEl.textContent = 'Restoring to D1...'; }
         const sectionErrors = [];
-        if (Array.isArray(d.teams) && d.teams.length) { teams.length = 0; teams.push(...d.teams); renderTeams(); }
+        if (ev && evChooser && ev !== currentEv) {
+          if (![...evChooser.options].some(o => o.value === ev)) {
+            const opt = document.createElement('option');
+            opt.value = ev;
+            opt.textContent = ev;
+            evChooser.appendChild(opt);
+          }
+          evChooser.value = ev;
+          try { localStorage.setItem('frc806_active_event', ev); } catch (_) {}
+        }
+        if (Array.isArray(d.teams) && d.teams.length) {
+          const validTeams = d.teams.filter(t => t && toFiniteNonNeg(t.num) > 0).map(t => ({ num: String(t.num).trim(), name: String(t.name || ('Team ' + t.num)) }));
+          if (validTeams.length) {
+            teams.length = 0;
+            teams.push(...validTeams);
+            renderTeams();
+          }
+        }
         if (Array.isArray(d.scoutingMetrics) && d.scoutingMetrics.length) {
-          scoutingMetrics.length = 0;
-          scoutingMetrics.push(...d.scoutingMetrics);
-          renderScoutingMetrics();
-          await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: scoutingMetrics }), silent: true }).catch(err => sectionErrors.push('Forms: ' + err.message));
+          const validMetrics = d.scoutingMetrics.filter(m => m && typeof m === 'object' && m.name && m.target && m.type);
+          if (validMetrics.length) {
+            try {
+              await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: validMetrics, scouting_metrics_updated_at: new Date().toISOString() }), silent: true });
+              scoutingMetrics.length = 0;
+              scoutingMetrics.push(...validMetrics);
+              renderScoutingMetrics();
+            } catch (err) {
+              sectionErrors.push('Forms: ' + (err?.message || 'Error'));
+            }
+          }
         }
         if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) {
+          const prevOrder = [...leaderboardColOrder];
           applyLeaderboardColOrder(d.leaderboardColOrder);
-          if (typeof renderCustomizeLeaderboard === 'function') renderCustomizeLeaderboard();
-          await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ leaderboard_cols: leaderboardColOrder }), silent: true }).catch(err => sectionErrors.push('Leaderboard cols: ' + err.message));
+          const candidateOrder = [...leaderboardColOrder];
+          try {
+            await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ leaderboard_cols: candidateOrder }), silent: true });
+            if (typeof renderCustomizeLeaderboard === 'function') renderCustomizeLeaderboard();
+          } catch (err) {
+            leaderboardColOrder = prevOrder;
+            sectionErrors.push('Leaderboard cols: ' + (err?.message || 'Error'));
+          }
         }
-        if (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length) {
-          await apiFetch('/api/schedule', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ rows: d.publishedAssignments.map(row =>({ time_slot: row.time, red1: row.slots?.[0] || '', red2: row.slots?.[1] || '', red3: row.slots?.[2] || '', blue1: row.slots?.[3] || '', blue2: row.slots?.[4] || '', blue3: row.slots?.[5] || '' })) }),
-            silent: true
-          }).catch(err => sectionErrors.push('Schedule: ' + err.message));
-          if (typeof loadPublishedSchedule === 'function') await loadPublishedSchedule();
+        if (hasSched) {
+          const rowsPayload = Array.isArray(d.rawScheduleRows) && d.rawScheduleRows.length
+            ? d.rawScheduleRows
+            : d.publishedAssignments.map(row => ({ time_slot: row.time, red1: row.slots?.[0] || '', red2: row.slots?.[1] || '', red3: row.slots?.[2] || '', blue1: row.slots?.[3] || '', blue2: row.slots?.[4] || '', blue3: row.slots?.[5] || '' }));
+          try {
+            await apiFetch('/api/schedule', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: rowsPayload }), silent: true });
+            if (typeof loadPublishedSchedule === 'function') await loadPublishedSchedule();
+          } catch (err) {
+            sectionErrors.push('Schedule: ' + (err?.message || 'Error'));
+          }
         }
-        if (ev && d.picklist && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object') || (d.picklist.overrides && typeof d.picklist.overrides === 'object'))) {
+        if (ev && hasPicklist) {
           const picked = Array.isArray(d.picklist.picked) ? d.picklist.picked.map(String) : [];
           const notes = (d.picklist.notes && typeof d.picklist.notes === 'object' && !Array.isArray(d.picklist.notes)) ? d.picklist.notes : {};
           const overrides = (d.picklist.overrides && typeof d.picklist.overrides === 'object' && !Array.isArray(d.picklist.overrides)) ? d.picklist.overrides : {};
-          pickedTeamsSet.clear();
-          picked.forEach(p =>pickedTeamsSet.add(p));
-          picklistNotes = { ...notes };
-          picklistOverrides = { ...overrides };
-          await apiFetch('/api/picklist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, picked, notes, overrides }), silent: true }).catch(err => sectionErrors.push('Picklist: ' + err.message));
-          if (typeof renderPicklist === 'function') renderPicklist();
+          try {
+            await apiFetch('/api/picklist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, picked, notes, overrides }), silent: true });
+            pickedTeamsSet = new Set(picked);
+            picklistNotes = { ...notes };
+            picklistOverrides = { ...overrides };
+            lsSetJson('frc806_cache_picklist_' + ev, { picked, notes, overrides });
+            if (typeof renderPicklist === 'function') renderPicklist();
+          } catch (err) {
+            sectionErrors.push('Picklist: ' + (err?.message || 'Error'));
+          }
         }
-        let mOk = 0, pOk = 0, mFail = 0, pFail = 0, lockedHit = false;
+        let mOk = 0, pOk = 0, mDup = 0, pDup = 0, mFail = 0, pFail = 0, lockedHit = false, firstErr = '';
         if (ev && Array.isArray(d.matchEntries)) {
           for (const m of [...d.matchEntries].reverse()) {
             try {
-              const res = await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m.match, team_num: m.team, position: m.pos || '', data_json: JSON.stringify(m.details || {}) }) });
-              if (res.ok) mOk++;
-              else { mFail++; if (res.status === 423) lockedHit = true; }
-            } catch (_) { mFail++; }
+              await apiFetch('/api/scout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m?.match, team_num: m?.team, position: m?.pos || '', data_json: JSON.stringify(m?.details || {}) }), silent: true });
+              mOk++;
+            } catch (err) {
+              if (err?.status === 409) mDup++;
+              else { mFail++; if (err?.status === 423) lockedHit = true; if (!firstErr) firstErr = err?.message || 'Error'; }
+            }
           }
         }
         if (ev && Array.isArray(d.pitEntries)) {
           for (const p of [...d.pitEntries].reverse()) {
             try {
-              const res = await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: p.team, data_json: JSON.stringify(p.details || {}) }) });
-              if (res.ok) pOk++;
-              else { pFail++; if (res.status === 423) lockedHit = true; }
-            } catch (_) { pFail++; }
+              await apiFetch('/api/pit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: p?.team, data_json: JSON.stringify(p?.details || {}) }), silent: true });
+              pOk++;
+            } catch (err) {
+              if (err?.status === 409) pDup++;
+              else { pFail++; if (err?.status === 423) lockedHit = true; if (!firstErr) firstErr = err?.message || 'Error'; }
+            }
           }
         }
-        if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
+        if (ev && typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
         const failParts = [];
-        if (mFail) failParts.push(`${mFail} match failed/skipped`);
-        if (pFail) failParts.push(`${pFail} pit failed/skipped`);
+        if (mDup) failParts.push(`${mDup} match duplicate(s)`);
+        if (pDup) failParts.push(`${pDup} pit duplicate(s)`);
+        if (mFail) failParts.push(`${mFail} match failed`);
+        if (pFail) failParts.push(`${pFail} pit failed`);
         if (lockedHit) failParts.push('event is locked (423)');
+        if (firstErr) failParts.push(firstErr);
         if (sectionErrors.length) failParts.push(...sectionErrors);
+        const hasErrors = mFail > 0 || pFail > 0 || lockedHit || sectionErrors.length > 0;
         if (msgEl) {
-          msgEl.style.color = failParts.length ? 'var(--yellow)' : 'var(--green)';
+          msgEl.style.color = hasErrors ? 'var(--red)' : (mDup || pDup ? 'var(--yellow)' : 'var(--green)');
           msgEl.textContent = `Backup restore finished: ${mOk} match, ${pOk} pit uploaded` + (failParts.length ? ` (${failParts.join('; ')}).` : '.');
         }
-      } catch (_) {
-        if (msgEl) msgEl.textContent = 'Invalid JSON file.';
+      } catch (err) {
+        if (msgEl) {
+          msgEl.style.color = 'var(--red)';
+          msgEl.textContent = 'Backup restore failed: ' + (err?.message || 'Invalid JSON file.');
+        }
       } finally {
         input.value = '';
       }
@@ -3843,49 +4326,73 @@ setInterval(() =>{
 
 
   async function undoLastMatch() {
-    if (matchEntries.length >0) {
-      const entry = matchEntries.shift();
-      if (entry && entry.id) {
-        try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) {
-          matchEntries.unshift(entry);
-          return;
-        }
-      } else if (entry) {
-        removeQueuedEntry('/api/scout', entry);
-      }
-      saveScoutingEventCache((entry?.eventKey || document.getElementById('eventChooser')?.value || '').trim());
+    const idx = matchEntries.findIndex(e =>
+      (lastSubmittedMatchId !== null && lastSubmittedMatchId !== undefined && e.id === lastSubmittedMatchId)
+      || (lastSubmittedMatchQueueId && e.queueId === lastSubmittedMatchQueueId)
+    );
+    if (idx === -1) {
+      showFormMsg('match-msg', 'No recent match submission from this session to undo.', true);
+      return;
     }
+    const entry = matchEntries[idx];
+    const hasId = entry && entry.id !== undefined && entry.id !== null && entry.id !== '';
+    if (hasId) {
+      try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
+    } else if (entry) {
+      removeQueuedEntry('/api/scout', entry);
+    }
+    const freshIdx = matchEntries.findIndex(e =>
+      e === entry
+      || (hasId && e.id === entry.id)
+      || (!hasId && entry.queueId && e.queueId === entry.queueId)
+    );
+    if (freshIdx !== -1) matchEntries.splice(freshIdx, 1);
+    lastSubmittedMatchId = null;
+    lastSubmittedMatchQueueId = null;
+    saveScoutingEventCache((entry?.eventKey || document.getElementById('eventChooser')?.value || '').trim());
     rebuildTeamAutoHistory();
     refreshDependentViews();
-    showFormMsg('match-msg', 'Last match submission undone.', true);
+    showFormMsg('match-msg', 'Last match submission undone.', false);
   }
   async function undoLastPit() {
-    if (pitEntries.length >0) {
-      const entry = pitEntries.shift();
-      if (entry && entry.id) {
-        try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) {
-          pitEntries.unshift(entry);
-          return;
-        }
-      } else if (entry) {
-        removeQueuedEntry('/api/pit', entry);
-      }
-      saveScoutingEventCache((entry?.eventKey || document.getElementById('eventChooser')?.value || '').trim());
+    const idx = pitEntries.findIndex(e =>
+      (lastSubmittedPitId !== null && lastSubmittedPitId !== undefined && e.id === lastSubmittedPitId)
+      || (lastSubmittedPitQueueId && e.queueId === lastSubmittedPitQueueId)
+    );
+    if (idx === -1) {
+      showFormMsg('pit-msg', 'No recent pit submission from this session to undo.', true);
+      return;
     }
+    const entry = pitEntries[idx];
+    const hasId = entry && entry.id !== undefined && entry.id !== null && entry.id !== '';
+    if (hasId) {
+      try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
+    } else if (entry) {
+      removeQueuedEntry('/api/pit', entry);
+    }
+    const freshIdx = pitEntries.findIndex(e =>
+      e === entry
+      || (hasId && e.id === entry.id)
+      || (!hasId && entry.queueId && e.queueId === entry.queueId)
+    );
+    if (freshIdx !== -1) pitEntries.splice(freshIdx, 1);
+    lastSubmittedPitId = null;
+    lastSubmittedPitQueueId = null;
+    saveScoutingEventCache((entry?.eventKey || document.getElementById('eventChooser')?.value || '').trim());
     refreshDependentViews();
-    showFormMsg('pit-msg', 'Last pit submission undone.', true);
+    showFormMsg('pit-msg', 'Last pit submission undone.', false);
   }
   const tbaMatchLookup = {};
   function populateTbaMatchLookup(matches) {
     if (!Array.isArray(matches)) return;
-    matches.forEach(m =>{
-      const r = (m.alliances?.red?.team_keys || []).map(k =>k.replace(/^frc/, ''));
-      const b = (m.alliances?.blue?.team_keys || []).map(k =>k.replace(/^frc/, ''));
+    matches.forEach(m => {
+      const r = (m.alliances?.red?.team_keys || []).map(stripFrc);
+      const b = (m.alliances?.blue?.team_keys || []).map(stripFrc);
       const row = {
         'Red 1': r[0] || '', 'Red 2': r[1] || '', 'Red 3': r[2] || '',
         'Blue 1': b[0] || '', 'Blue 2': b[1] || '', 'Blue 3': b[2] || ''
       };
-      const label = formatTbaMatchLabel(m);
+      const label = normalizeMatchLabel(m);
       if (label) tbaMatchLookup[label] = row;
       if (m.comp_level === 'sf' && m.match_number === 1 && m.set_number != null) {
         tbaMatchLookup['P' + m.set_number] = row;
@@ -3908,23 +4415,12 @@ setInterval(() =>{
     if (/^\d+$/.test(mKey)) mKey = 'Q' + mKey;
     matchInput.value = mKey;
 
-    if (!tbaMatchLookup[mKey] && Array.isArray(tbaMatchesCache[activeEvent]) && tbaMatchesCache[activeEvent].length && isTbaCacheFresh(tbaCacheMeta[activeEvent]?.matchesAt)) {
-      populateTbaMatchLookup(tbaMatchesCache[activeEvent]);
-    }
     let row = tbaMatchLookup[mKey];
     if (!row) {
-      try {
-        const res = await fetch('/api/tba?event=' + encodeURIComponent(activeEvent) + '&endpoint=matches', { credentials: 'same-origin' });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const matches = await res.json().catch(() => null);
-        if (Array.isArray(matches)) {
-          tbaMatchesCache[activeEvent] = matches;
-          tbaCacheMeta[activeEvent] = { ...(tbaCacheMeta[activeEvent] || {}), matchesAt: Date.now(), hasVideos: true };
-          populateTbaMatchLookup(matches);
-        }
-        row = tbaMatchLookup[mKey];
-      } catch (err) {
-        showFormMsg('match-msg', 'Failed to load TBA matches for ' + activeEvent + ': ' + err.message, true);
+      const res = await fetchTbaMatchesCached(activeEvent);
+      row = tbaMatchLookup[mKey];
+      if (!row && res.error) {
+        showFormMsg('match-msg', 'Failed to load TBA matches for ' + activeEvent + ': ' + res.error, true);
         return;
       }
     }
@@ -3938,9 +4434,9 @@ setInterval(() =>{
     showFormMsg('match-msg', '✓ TBA: ' + mKey + ' (' + pos + ') → ' + teamLabel, false);
   }
   function renderPitProgress() {
-    const doneSet = new Set(pitEntries.map(e =>e.team));
+    const doneSet = new Set(pitEntries.map(e => String(e.team)));
     const total = teams.length;
-    const doneCount = teams.filter(t =>doneSet.has(t.num)).length;
+    const doneCount = teams.filter(t => doneSet.has(String(t.num))).length;
     const pct = total ? Math.round((doneCount / total) * 100) : 0;
     const txt = document.getElementById('pit-progress-text');
     const bar = document.getElementById('pit-progress-bar');
@@ -3948,7 +4444,7 @@ setInterval(() =>{
     if (txt) txt.textContent = doneCount + ' / ' + total + ' teams (' + pct + '%)';
     if (bar) bar.style.width = pct + '%';
     if (list) list.innerHTML = teams.map(t =>
-      '<span class="badge ' + (doneSet.has(t.num) ? 'badge-ok' : 'badge-warn') + '" style="cursor:pointer;" title="Click to select Team ' + escHtml(t.num) + '" onclick="const s=document.getElementById(\'pitTeamSelect\'); if(s){s.value=\'' + escHtml(t.num) + '\';}">' + (doneSet.has(t.num) ? '✓ ' : '○ ') + 'Team ' + escHtml(t.num) + '</span>'
+      '<span class="badge ' + (doneSet.has(String(t.num)) ? 'badge-ok' : 'badge-warn') + '" style="cursor:pointer;" data-team="' + escHtml(t.num) + '" title="Click to select Team ' + escHtml(t.num) + '" onclick="const s=document.getElementById(\'pitTeamSelect\'); if(s){s.value=this.dataset.team;}">' + (doneSet.has(String(t.num)) ? '✓ ' : '○ ') + 'Team ' + escHtml(t.num) + '</span>'
     ).join('');
   }
   renderPitProgress();
@@ -4043,26 +4539,29 @@ setInterval(() =>{
     if (!ev) { showGlobalError('Select an active event in Event Manager first.'); return; }
     let overlay = null;
     try {
-      const res = await fetch('/api/nexus?event=' + encodeURIComponent(ev), { credentials: 'same-origin', cache: 'no-store' });
-      if (res.ok) {
-        const nx = await res.json().catch(() => null);
-        const normT = arr => Array.isArray(arr) ? arr.map(String) : [];
-        const m = (Array.isArray(nx?.matches) ? nx.matches : []).find(x => x && x.status !== 'On field' && (normT(x.redTeams).includes('806') || normT(x.blueTeams).includes('806')));
-        if (m) overlay = { label: m.label || 'Next', redTeams: normT(m.redTeams), blueTeams: normT(m.blueTeams) };
-      }
+      const nx = await apiFetch('/api/nexus?event=' + encodeURIComponent(ev), { silent: true });
+      const normT = arr => Array.isArray(arr) ? arr.map(stripFrc).filter(Boolean) : [];
+      const m = (Array.isArray(nx?.matches) ? nx.matches : []).find(x => x && x.status !== 'On field' && (normT(x.redTeams).includes('806') || normT(x.blueTeams).includes('806')));
+      if (m) overlay = { label: m.label || 'Next', redTeams: normT(m.redTeams), blueTeams: normT(m.blueTeams) };
     } catch (_) {}
-    if (!overlay && Array.isArray(tbaMatchesCache[ev])) {
-      const m = tbaMatchesCache[ev].find(x =>{
+    if (!overlay) {
+      let tbaList = Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev] : [];
+      if (!tbaList.length) {
+        const res = await fetchTbaMatchesCached(ev);
+        tbaList = res.matches || [];
+      }
+      const sorted = [...tbaList].sort(compareTbaMatches);
+      const m = sorted.find(x => {
         const r = x.alliances?.red?.team_keys || [];
         const b = x.alliances?.blue?.team_keys || [];
-        const unplayed = (x.alliances?.red?.score ?? -1) < 0;
+        const unplayed = (x.alliances?.red?.score ?? -1) < 0 && (x.alliances?.blue?.score ?? -1) < 0;
         return unplayed && (r.includes('frc806') || b.includes('frc806'));
       });
       if (m) {
         overlay = {
           label: formatTbaMatchLabel(m),
-          redTeams: (m.alliances?.red?.team_keys || []).map(k =>k.replace(/^frc/, '')),
-          blueTeams: (m.alliances?.blue?.team_keys || []).map(k =>k.replace(/^frc/, ''))
+          redTeams: (m.alliances?.red?.team_keys || []).map(stripFrc).filter(Boolean),
+          blueTeams: (m.alliances?.blue?.team_keys || []).map(stripFrc).filter(Boolean)
         };
       }
     }
@@ -4076,28 +4575,48 @@ setInterval(() =>{
   (function initWhiteboard() {
     const c = document.getElementById('wbCanvas');
     if (!c) return;
-    const getPos = (e) =>{
+    let wbPointerId = null;
+    const ctx = c.getContext('2d');
+    const getPos = e => {
       const r = c.getBoundingClientRect();
       if (!r.width || !r.height) return null;
       return [(e.clientX - r.left) * (c.width / r.width), (e.clientY - r.top) * (c.height / r.height)];
     };
-    c.addEventListener('pointerdown', e =>{
+    c.addEventListener('pointerdown', e => {
+      if (wbPointerId !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
       const pos = getPos(e);
       if (!pos) return;
+      wbPointerId = e.pointerId;
       c.setPointerCapture?.(e.pointerId);
       wbDrawing = true;
       wbCurrent = { color: wbColor, pts: [pos] };
       wbStrokes.push(wbCurrent);
-      renderWhiteboard();
+      ctx.fillStyle = wbColor;
+      ctx.beginPath();
+      ctx.arc(pos[0], pos[1], 2.5, 0, Math.PI * 2);
+      ctx.fill();
     });
-    c.addEventListener('pointermove', e =>{
-      if (!wbDrawing || !wbCurrent) return;
+    c.addEventListener('pointermove', e => {
+      if (!wbDrawing || !wbCurrent || e.pointerId !== wbPointerId) return;
       const pos = getPos(e);
       if (!pos) return;
+      const prev = wbCurrent.pts[wbCurrent.pts.length - 1];
       wbCurrent.pts.push(pos);
-      renderWhiteboard();
+      ctx.strokeStyle = wbCurrent.color;
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(prev[0], prev[1]);
+      ctx.lineTo(pos[0], pos[1]);
+      ctx.stroke();
     });
-    const endWb = () =>{ wbDrawing = false; wbCurrent = null; };
+    const endWb = e => {
+      if (e && wbPointerId !== null && e.pointerId !== undefined && e.pointerId !== wbPointerId) return;
+      wbDrawing = false;
+      wbCurrent = null;
+      wbPointerId = null;
+    };
     window.addEventListener('pointerup', endWb);
     c.addEventListener('pointercancel', endWb);
     rebuiltFieldImg.addEventListener('load', renderWhiteboard);
@@ -4148,10 +4667,15 @@ setInterval(() =>{
 
       let keyStatus = 'N/A';
       let queryStatus = '';
+      const errMsg = (data && (data.error || data.Error || data.message)) || '';
+      const isMissingKey = data?.code === 'MISSING_API_KEY' || ((res.status === 503 || res.status === 500) && /not configured/i.test(errMsg));
       if (kind === 'tba' || kind === 'nexus') {
-        if (res.status === 500) {
+        if (isMissingKey) {
           keyStatus = '✗ Not Configured (missing API key env var)';
-          queryStatus = '✗ Skipped';
+          queryStatus = '✗ ' + (errMsg || 'Skipped');
+        } else if (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
+          keyStatus = '✗ Upstream / Server Error';
+          queryStatus = '✗ ' + (errMsg || `HTTP ${res.status}`);
         } else if (res.status === 401 || res.status === 403) {
           keyStatus = '✗ Invalid / Rejected API Key';
           queryStatus = '✗ Unauthorized';
@@ -4163,16 +4687,20 @@ setInterval(() =>{
           queryStatus = `✓ Event "${ev}" data loaded` + (data?.name ? ` (${data.name})` : '');
         } else {
           keyStatus = '✓ Configured';
-          queryStatus = '✗ ' + ((data && (data.error || data.Error)) || `HTTP ${res.status}`);
+          queryStatus = '✗ ' + (errMsg || `HTTP ${res.status}`);
         }
       } else if (kind === 'statbotics') {
         keyStatus = '✓ Public API (No Key Required)';
         if (res.ok && Array.isArray(data)) {
-          queryStatus = `✓ Event "${ev}" loaded (${data.length} teams)`;
-        } else if (res.status === 404 || (res.ok && (!data || !data.length))) {
+          queryStatus = data.length
+            ? `✓ Event "${ev}" loaded (${data.length} teams)`
+            : `○ No data published for "${ev}" yet`;
+        } else if (res.ok) {
+          queryStatus = '✗ Unexpected non-array JSON response from Statbotics';
+        } else if (res.status === 404) {
           queryStatus = `○ No data published for "${ev}" yet`;
         } else {
-          queryStatus = '✗ ' + ((data && (data.error || data.Error)) || `HTTP ${res.status}`);
+          queryStatus = '✗ ' + (errMsg || `HTTP ${res.status}`);
         }
       } else if (kind === 'auth') {
         keyStatus = '✓ Cloudflare Access';
@@ -4181,9 +4709,11 @@ setInterval(() =>{
           : '✗ Not authenticated';
       }
 
+      const isStatboticsBadShape = kind === 'statbotics' && res.ok && !Array.isArray(data);
+      const okForStatus = !isStatboticsBadShape && (res.ok || (res.status === 404 && kind !== 'auth' && kind !== 'd1'));
       if (statusEl) {
         statusEl.textContent = `${kind.toUpperCase()} — HTTP ${res.status}`;
-        statusEl.style.color = (res.ok || res.status === 404) ? 'var(--green)' : 'var(--red)';
+        statusEl.style.color = okForStatus ? 'var(--green)' : 'var(--red)';
       }
       if (outEl) {
         outEl.textContent = [
@@ -4221,17 +4751,19 @@ setInterval(() =>{
   function hydrateOfflineQueueIntoEntries(ev) {
     if (!ev || simMode || typeof getOfflineQueue !== 'function') return;
     const q = getOfflineQueue();
+    const evLow = String(ev).trim().toLowerCase();
     for (let i = 0; i < q.length; i++) {
       const item = q[i];
-      if (!item || !item.body || item.body.event_key !== ev) continue;
+      if (!item || !item.body || String(item.body.event_key || '').trim().toLowerCase() !== evLow) continue;
       let details = {};
       try { details = normalizeDetails(JSON.parse(item.body.data_json || '{}')); } catch (_) { details = normalizeDetails(item.body.data_json); }
       const tsMs = Number.isFinite(item.createdAtMs) ? item.createdAtMs : NaN;
       const timeStr = Number.isFinite(tsMs) ? new Date(tsMs).toLocaleTimeString() + ' (Queued)' : 'Queued';
       if (item.url === '/api/scout') {
-        const mUp = String(item.body.match_num || '').toUpperCase();
+        const mUp = String(item.body.match_num || '').trim().toUpperCase();
         const pos = String(item.body.position || '');
-        const exists = matchEntries.some(e => (item.clientId && e.queueId === item.clientId) || (String(e.match || '').toUpperCase() === mUp && String(e.pos || '') === pos));
+        const posUp = pos.trim().toUpperCase();
+        const exists = matchEntries.some(e => (item.clientId && e.queueId === item.clientId) || (Boolean(mUp) && Boolean(posUp) && String(e.match || '').trim().toUpperCase() === mUp && String(e.pos || '').trim().toUpperCase() === posUp));
         if (!exists) {
           matchEntries.unshift({
             id: null,
@@ -4247,8 +4779,8 @@ setInterval(() =>{
           });
         }
       } else if (item.url === '/api/pit') {
-        const tn = String(item.body.team_num || '');
-        const exists = pitEntries.some(e => (item.clientId && e.queueId === item.clientId) || String(e.team) === tn);
+        const tn = String(item.body.team_num ?? '').trim();
+        const exists = pitEntries.some(e => (item.clientId && e.queueId === item.clientId) || (Boolean(tn) && String(e.team ?? '').trim() === tn));
         if (!exists) {
           pitEntries.unshift({
             id: null,
@@ -4270,20 +4802,26 @@ setInterval(() =>{
     if (!ev) {
       matchEntries.length = 0;
       pitEntries.length = 0;
-      Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
+      Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
       refreshDependentViews();
       return;
     }
-    try {
-      const [mData, pData] = await Promise.all([
-        apiFetch('/api/scout?event=' + encodeURIComponent(ev)),
-        apiFetch('/api/pit?event=' + encodeURIComponent(ev))
-      ]);
-      if (seq !== loadD1Seq) return;
-      matchEntries.length = 0;
-      pitEntries.length = 0;
+    const [mSettled, pSettled] = await Promise.allSettled([
+      apiFetch('/api/scout?event=' + encodeURIComponent(ev), { silent: true }),
+      apiFetch('/api/pit?event=' + encodeURIComponent(ev), { silent: true })
+    ]);
+    if (seq !== loadD1Seq) return;
+
+    const errors = [];
+    let hasNonNetworkErr = false;
+    let mUpdated = false;
+    let pUpdated = false;
+
+    if (mSettled.status === 'fulfilled') {
+      const mData = mSettled.value;
       if (mData && Array.isArray(mData.results)) {
-        mData.results.forEach(r =>{
+        matchEntries.length = 0;
+        mData.results.forEach(r => {
           let details = {};
           try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           matchEntries.push({
@@ -4299,9 +4837,22 @@ setInterval(() =>{
             details
           });
         });
+        mUpdated = true;
+      } else {
+        hasNonNetworkErr = true;
+        errors.push('Unexpected response format from /api/scout');
       }
+    } else {
+      const err = mSettled.reason;
+      if (!err?.isNetworkError) hasNonNetworkErr = true;
+      errors.push(err?.message || 'Failed to load /api/scout');
+    }
+
+    if (pSettled.status === 'fulfilled') {
+      const pData = pSettled.value;
       if (pData && Array.isArray(pData.results)) {
-        pData.results.forEach(r =>{
+        pitEntries.length = 0;
+        pData.results.forEach(r => {
           let details = {};
           try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           pitEntries.push({
@@ -4315,22 +4866,39 @@ setInterval(() =>{
             details
           });
         });
+        pUpdated = true;
+      } else {
+        hasNonNetworkErr = true;
+        errors.push('Unexpected response format from /api/pit');
       }
-      hydrateOfflineQueueIntoEntries(ev);
-      saveScoutingEventCache(ev);
-      rebuildTeamAutoHistory();
-      refreshDependentViews();
-    } catch (_) {
-      if (seq !== loadD1Seq) return;
+    } else {
+      const err = pSettled.reason;
+      if (!err?.isNetworkError) hasNonNetworkErr = true;
+      errors.push(err?.message || 'Failed to load /api/pit');
+    }
+
+    if (!mUpdated) {
       matchEntries.length = 0;
-      pitEntries.length = 0;
       const cachedM = lsGetJson('frc806_cache_scout_' + ev, []);
-      const cachedP = lsGetJson('frc806_cache_pit_' + ev, []);
       if (Array.isArray(cachedM)) matchEntries.push(...cachedM);
+    }
+    if (!pUpdated) {
+      pitEntries.length = 0;
+      const cachedP = lsGetJson('frc806_cache_pit_' + ev, []);
       if (Array.isArray(cachedP)) pitEntries.push(...cachedP);
-      hydrateOfflineQueueIntoEntries(ev);
-      rebuildTeamAutoHistory();
-      refreshDependentViews();
+    }
+
+    hydrateOfflineQueueIntoEntries(ev);
+    if (!simMode) {
+      if (mUpdated) lsSetJson('frc806_cache_scout_' + ev, matchEntries);
+      if (pUpdated) lsSetJson('frc806_cache_pit_' + ev, pitEntries);
+    }
+    rebuildTeamAutoHistory();
+    refreshDependentViews();
+
+    if (errors.length) {
+      const staleNote = hasNonNetworkErr ? ' (showing stale cached data due to server error)' : ' (showing cached offline data)';
+      showGlobalError(errors.join('; ') + staleNote);
     }
   }
 
@@ -4361,16 +4929,29 @@ setInterval(() =>{
         settings.locked_events.forEach(k =>{ if (k) lockedEventsSet.add(String(k)); });
       }
       if (Array.isArray(settings.events)) {
-        settings.events.forEach(evObj =>{
-          const k = typeof evObj === 'string' ? evObj : evObj.key;
-          const lbl = typeof evObj === 'string' ? evObj : (evObj.label || evObj.key);
-          if (k && ![...sel.options].some(o =>o.value === k)) {
+        const validKeys = new Set();
+        settings.events.forEach(evObj => {
+          const k = typeof evObj === 'string' ? evObj : evObj?.key;
+          if (k) validKeys.add(String(k));
+        });
+        [...sel.options].forEach(opt => {
+          if (opt.value && !validKeys.has(opt.value)) opt.remove();
+        });
+        settings.events.forEach(evObj => {
+          const k = typeof evObj === 'string' ? evObj : evObj?.key;
+          const lbl = typeof evObj === 'string' ? evObj : (evObj?.label || evObj?.key);
+          if (k && ![...sel.options].some(o => o.value === k)) {
             const opt = document.createElement('option');
             opt.value = k;
             opt.textContent = lbl;
             sel.appendChild(opt);
           }
         });
+      }
+      if (settings.active_event && !activeEv) {
+        let storedEv = '';
+        try { storedEv = (localStorage.getItem('frc806_active_event') || '').trim(); } catch (_) {}
+        if (settingsOk || !storedEv) activeEv = String(settings.active_event).trim();
       }
     };
     try {
@@ -4408,15 +4989,15 @@ setInterval(() =>{
       const data = await apiFetch('/api/users');
       const users = Array.isArray(data?.users) ? data.users : [];
       adminUsersSnapshot = users.map(u =>({ email: u.email, name: (u.name || '').trim(), role: u.role || 'scout' }));
-      if (msgEl) msgEl.textContent = users.length + ' user(s) in D1.';
+      if (msgEl) { msgEl.style.color = 'var(--muted)'; msgEl.textContent = users.length + ' user(s) in D1.'; }
       if (!users.length) {
         listEl.innerHTML = '<p class="muted" style="font-size:0.85rem;">No users yet. Add an email above or wait for team members to sign in.</p>';
         return;
       }
-      listEl.innerHTML = users.map((u, idx) =>`
+      listEl.innerHTML = users.map((u, idx) => `
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; background:var(--surface-2); padding:0.55rem 0.75rem; border-radius:8px; border:1px solid var(--border);">
           <strong style="min-width:200px; font-size:0.85rem;">${escHtml(u.email)}</strong>
-          <input type="text" id="usr-name-${idx}" value="${(u.name || '').replace(/"/g, '&quot;')}" style="width:150px; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;" />
+          <input type="text" id="usr-name-${idx}" value="${escHtml(u.name || '')}" style="width:150px; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;" />
           <select id="usr-role-${idx}" style="width:auto; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;">
             <option value="scout" ${u.role === 'scout' ? 'selected' : ''}>Scout</option>
             <option value="scouting_lead" ${u.role === 'scouting_lead' ? 'selected' : ''}>Scouting Lead</option>
@@ -4426,7 +5007,7 @@ setInterval(() =>{
         </div>
       `).join('');
     } catch (err) {
-      if (msgEl) msgEl.textContent = '' + (err && err.message ? err.message : 'Failed to load users.');
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '' + (err && err.message ? err.message : 'Failed to load users.'); }
     }
   }
 
@@ -4451,7 +5032,7 @@ setInterval(() =>{
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ users: changed })
       });
-      showFormMsg('admin-users-banner', '✓ Updated ' + updatedLabels.length + ' user(s): <strong>' + updatedLabels.map(escHtml).join(', ') + '</strong>', false);
+      showFormMsg('admin-users-banner', '✓ Updated ' + updatedLabels.length + ' user(s): <strong>' + updatedLabels.map(escHtml).join(', ') + '</strong>', false, true);
       loadAdminUsers();
     } catch (err) {
       showFormMsg('admin-users-banner', 'Failed while saving: ' + err.message, true);
@@ -4466,7 +5047,7 @@ setInterval(() =>{
     const name = (nameEl?.value || '').trim();
     const msgEl = document.getElementById('admin-users-msg');
     if (!email || !email.includes('@')) {
-      if (msgEl) msgEl.textContent = 'Enter a valid email address.';
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Enter a valid email address.'; }
       return;
     }
     try {
@@ -4477,10 +5058,10 @@ setInterval(() =>{
       });
       if (emailEl) emailEl.value = '';
       if (nameEl) nameEl.value = '';
-      if (msgEl) msgEl.textContent = '✓ Saved ' + email;
+      if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Saved ' + email; }
       loadAdminUsers();
     } catch (err) {
-      if (msgEl) msgEl.textContent = '' + err.message;
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '' + err.message; }
     }
   }
 
@@ -4490,32 +5071,40 @@ setInterval(() =>{
     if (!file) return;
     try {
       const text = await file.text();
-      const lines = text.split(/\r?\n/).map(l =>l.trim()).filter(Boolean);
+      const rows = parseCsvText(text);
       const batchUsers = [];
       let skipped = 0;
-      for (let i = 0; i < lines.length; i++) {
-        const parts = (lines[i].match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, idx) =>idx % 2 === 0).map(s =>s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
-        const email = (parts[0] || '').toLowerCase();
-        const name = (parts[1] || '').trim();
-        const rawRole = (parts[2] || '').trim().toLowerCase().replace(/\s+/g, '_');
+      const validRoles = ['scout', 'scouting_lead', 'admin'];
+      for (let i = 0; i < rows.length; i++) {
+        const parts = rows[i];
+        const email = String(parts[0] || '').trim().toLowerCase();
+        const name = String(parts[1] || '').trim();
+        const rawRole = String(parts[2] || '').trim().toLowerCase().replace(/\s+/g, '_');
         if (i === 0 && email === 'email') continue;
         if (!email || !email.includes('@')) { skipped++; continue; }
-        const existing = adminUsersSnapshot.find(u =>u.email.toLowerCase() === email);
-        const validRoles = ['scout', 'scouting_lead', 'admin'];
+        const existing = adminUsersSnapshot.find(u => u.email.toLowerCase() === email);
         const role = validRoles.includes(rawRole) ? rawRole : (existing ? existing.role : 'scout');
         batchUsers.push({ email, name, role });
       }
-      if (batchUsers.length) {
-        await apiFetch('/api/users', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ users: batchUsers })
-        });
+      if (!batchUsers.length) {
+        if (msgEl) {
+          msgEl.style.color = 'var(--yellow)';
+          msgEl.textContent = 'Imported 0 users' + (skipped ? ' (' + skipped + ' skipped).' : '.');
+        }
+        return;
       }
-      if (msgEl) msgEl.textContent = '✓ Imported ' + batchUsers.length + ' user(s)' + (skipped ? ' (' + skipped + ' skipped)' : '') + '.';
-      loadAdminUsers();
+      await apiFetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ users: batchUsers })
+      });
+      await loadAdminUsers();
+      if (msgEl) {
+        msgEl.style.color = skipped ? 'var(--yellow)' : 'var(--green)';
+        msgEl.textContent = '✓ Imported ' + batchUsers.length + ' user(s)' + (skipped ? ' (' + skipped + ' skipped)' : '') + '.';
+      }
     } catch (err) {
-      if (msgEl) msgEl.textContent = 'CSV import failed: ' + err.message;
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'CSV import failed: ' + (err?.message || 'Error'); }
     } finally {
       inputEl.value = '';
     }
@@ -4526,12 +5115,7 @@ setInterval(() =>{
       showGlobalError('No users loaded to export.');
       return;
     }
-    const escCsv = v =>`"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = ['Email,Name,Role'];
-    adminUsersSnapshot.forEach(u =>{
-      lines.push([u.email, u.name, u.role].map(escCsv).join(','));
-    });
-    downloadBlob(lines.join('\n'), 'frc806_users.csv', 'text/csv;charset=utf-8;');
+    downloadCsv(['Email', 'Name', 'Role'], adminUsersSnapshot.map(u => [u.email, u.name, u.role]), 'frc806_users.csv');
   }
 
   async function deleteAdminUser(email) {
@@ -4539,10 +5123,10 @@ setInterval(() =>{
     const msgEl = document.getElementById('admin-users-msg');
     try {
       await apiFetch('/api/users?email=' + encodeURIComponent(email), { method: 'DELETE' });
-      if (msgEl) msgEl.textContent = '✓ Removed ' + email;
-      loadAdminUsers();
+      await loadAdminUsers();
+      if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Removed ' + email; }
     } catch (err) {
-      if (msgEl) msgEl.textContent = '' + err.message;
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '' + err.message; }
     }
   }
 
@@ -4591,9 +5175,14 @@ setInterval(() =>{
         if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
         return;
       }
+      rawScheduleRows = rows.map(r => ({
+        time_slot: r.time_slot || '',
+        red1: r.red1 || '', red2: r.red2 || '', red3: r.red3 || '',
+        blue1: r.blue1 || '', blue2: r.blue2 || '', blue3: r.blue3 || ''
+      }));
       publishedAssignments = rows
         .filter(r => r.red1 !== '__LUNCH_BREAK__')
-        .map(r =>({
+        .map(r => ({
           time: r.time_slot,
           slots: [r.red1, r.red2, r.red3, r.blue1, r.blue2, r.blue3]
         }));
@@ -4635,9 +5224,14 @@ setInterval(() =>{
       if (rows.length) lsSetJson('frc806_cache_schedule', rows);
       else lsRemove('frc806_cache_schedule');
       renderRows(rows);
-    } catch (_) {
-      const cached = lsGetJson('frc806_cache_schedule', null);
-      if (Array.isArray(cached) && cached.length) renderRows(cached);
+    } catch (err) {
+      const cached = err?.isNetworkError ? lsGetJson('frc806_cache_schedule', null) : null;
+      if (Array.isArray(cached) && cached.length) {
+        renderRows(cached);
+        if (err?.isNetworkError) showBanner('Offline: showing cached scouting schedule.', false);
+      } else if (!err?.isNetworkError) {
+        container.innerHTML = `<p style="color:var(--red);">Failed to load scouting schedule: ${escHtml(err?.message || 'Error')}</p>`;
+      }
     }
   }
 
@@ -4692,18 +5286,35 @@ setInterval(() =>{
       }
       saveOfflineQueue(remaining);
       const totalSynced = syncedMatches + syncedPits;
-      if (totalSynced >0) {
+      if (totalSynced > 0) {
         const parts = [];
         if (syncedMatches) parts.push(`${syncedMatches} match report(s)`);
         if (syncedPits) parts.push(`${syncedPits} pit report(s)`);
         const teamSummary = syncedTeams.length ? ` (${[...new Set(syncedTeams)].join(', ')})` : '';
         const msg = `✓ Back online! Auto-synced ${parts.join(' & ')} to D1${teamSummary}.`;
         showSyncNotification(msg);
-        if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData();
       }
-      if (dropped >0 && typeof showGlobalError === 'function') {
+      let reloadErr = '';
+      if ((totalSynced > 0 || dropped > 0) && typeof loadD1ScoutingData === 'function') {
+        const banner = document.getElementById('global-error-banner');
+        const textEl = document.getElementById('global-error-text');
+        if (banner && dropped > 0 && banner.style.display !== 'none' && textEl?.style.color === 'var(--red)') {
+          banner.style.display = 'none';
+        }
+        await loadD1ScoutingData();
+        if (banner && banner.style.display !== 'none' && textEl?.style.color === 'var(--red)' && textEl.textContent) {
+          reloadErr = textEl.textContent;
+        }
+      }
+      if (dropped > 0 && typeof showGlobalError === 'function') {
         const lockNote = lockedDropped ? ` (${lockedDropped} because event is locked/read-only)` : '';
-        showGlobalError(`Dropped ${dropped} queued submission(s) rejected by the server${lockNote}.`);
+        const dropMsg = `Dropped ${dropped} queued submission(s) rejected by the server${lockNote}.`;
+        if (reloadErr) {
+          const cleanReload = reloadErr.replace(/^Error:\s*/i, '');
+          showGlobalError(`${dropMsg} Also: ${cleanReload}`);
+        } else {
+          showGlobalError(dropMsg);
+        }
       }
     } finally {
       isSyncingOfflineQueue = false;
@@ -4760,27 +5371,32 @@ setInterval(() =>{
       syncOfflineQueue();
     }
   }, 15000);
-  document.addEventListener('DOMContentLoaded', () =>{
+  document.addEventListener('DOMContentLoaded', () => {
     updateNetworkStatus(!navigator.onLine);
+    checkCloudflareAccess(false);
   });
 
 // --- Cached TBA OPR / DPR / CCWM / COPRs for Team Insights (5-minute cache) ---
 
-  function getMatchVideoUrl(m, ev) {
+  function getMatchVideoInfo(m, ev) {
     const vids = Array.isArray(m?.videos) ? m.videos : [];
-    const yt = vids.find(v =>v && v.type === 'youtube' && v.key);
-    if (yt) return `https://www.youtube.com/watch?v=${encodeURIComponent(yt.key)}`;
-    if (m?.key) return `https://www.thebluealliance.com/match/${encodeURIComponent(m.key)}`;
-    return ev ? `https://www.thebluealliance.com/event/${encodeURIComponent(ev)}#results` : '';
+    const yt = vids.find(v => v && v.type === 'youtube' && v.key);
+    if (yt) return { url: `https://www.youtube.com/watch?v=${encodeURIComponent(yt.key)}`, isVideo: true };
+    if (m?.key) return { url: `https://www.thebluealliance.com/match/${encodeURIComponent(m.key)}`, isVideo: false };
+    return ev ? { url: `https://www.thebluealliance.com/event/${encodeURIComponent(ev)}#results`, isVideo: false } : { url: '', isVideo: false };
+  }
+  function getMatchVideoUrl(m, ev) {
+    return getMatchVideoInfo(m, ev).url;
   }
 
   async function loadTBAInsightsForTeam(forceRefresh) {
+    const mySeq = ++tbaInsightsSeq;
     const box = document.getElementById('insights-tba-box');
     const team = (document.getElementById('insightsTeamSelect')?.value || '').trim();
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (!ev) {
       const msg = 'No active event configured. Select an event in Event Manager first.';
-      if (box) box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">${msg}</span>` : msg;
+      if (box) box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">${escHtml(msg)}</span>` : escHtml(msg);
       if (forceRefresh) showGlobalError(msg);
       return;
     }
@@ -4793,72 +5409,114 @@ setInterval(() =>{
       const fOpts = forceRefresh ? { credentials: 'same-origin', cache: 'no-store' } : { credentials: 'same-origin' };
       const meta = tbaCacheMeta[ev] || {};
       const needMatches = !tbaMatchesCache[ev] || !meta.hasVideos || !isTbaCacheFresh(meta.matchesAt) || forceRefresh;
-      try {
-        const [oprsRes, coprsRes, rankRes, sbRes, matchesRes] = await Promise.all([
-          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs' + qsFresh, fOpts).catch(() => null),
-          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs' + qsFresh, fOpts).catch(() => null),
-          fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=rankings' + qsFresh, fOpts).catch(() => null),
-          fetch('/api/statbotics?event=' + encodeURIComponent(ev) + qsFresh, fOpts).catch(() => null),
-          needMatches
-            ? fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches' + qsFresh, fOpts).catch(() => null)
-            : Promise.resolve(null)
-        ]);
-        if (matchesRes && matchesRes.ok) {
-          const mList = await matchesRes.json().catch(() => null);
-          if (Array.isArray(mList)) {
-            tbaMatchesCache[ev] = mList;
-            tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), matchesAt: Date.now(), hasVideos: true };
+      const fetchPart = async url => {
+        try {
+          const res = await fetch(url, fOpts);
+          const json = await res.json().catch(() => null);
+          if (!res.ok) {
+            return { ok: false, status: res.status, data: null, error: json?.error || json?.Error || ('HTTP ' + res.status) };
           }
+          return { ok: true, status: res.status, data: json, error: '' };
+        } catch (err) {
+          return { ok: false, status: 0, data: null, error: err?.message || 'Network error' };
         }
-        const oprs = (oprsRes && oprsRes.ok) ? await oprsRes.json().catch(() => null) : null;
-        const coprs = (coprsRes && coprsRes.ok) ? await coprsRes.json().catch(() => null) : null;
-        const rankRaw = (rankRes && rankRes.ok) ? await rankRes.json().catch(() => null) : null;
-        const rankings = {};
-        if (Array.isArray(rankRaw?.rankings)) {
-          rankRaw.rankings.forEach(r =>{
-            if (!r?.team_key) return;
-            const val = Number.isFinite(r.extra_stats?.[0]) ? r.extra_stats[0] : (Number.isFinite(r.sort_orders?.[0]) ? r.sort_orders[0] : null);
-            if (val !== null) rankings[r.team_key] = val;
-          });
-        }
-        const sbRaw = (sbRes && sbRes.ok) ? await sbRes.json().catch(() => null) : null;
-        const statbotics = {};
-        if (Array.isArray(sbRaw)) {
-          sbRaw.forEach(item =>{
-            const tn = String(item?.team || '');
-            const ep = item?.epa?.breakdown || {};
-            if (tn) {
-              statbotics[tn] = {
-                total: Number.isFinite(ep.total_points) ? ep.total_points : null,
-                auto: Number.isFinite(ep.auto_points) ? ep.auto_points : null,
-                teleop: Number.isFinite(ep.teleop_points) ? ep.teleop_points : null,
-                endgame: Number.isFinite(ep.endgame_points) ? ep.endgame_points : null,
-                unitless: Number.isFinite(item?.epa?.unitless) ? item.epa.unitless : null
-              };
-            }
-          });
-        }
-        const hasAnyData = Boolean(oprs || coprs || Object.keys(rankings).length || Object.keys(statbotics).length);
-        if (hasAnyData) {
-          tbaStatsCache[ev] = { oprs, coprs, rankings, statbotics, fetchedAt: Date.now() };
-        } else if (cached && !cached.retryAt) {
-          tbaStatsCache[ev] = { ...cached, retryAt: Date.now() + 30000 };
-        } else {
-          tbaStatsCache[ev] = { oprs: null, coprs: null, rankings: {}, statbotics: {}, fetchedAt: Date.now(), retryAt: Date.now() + 30000 };
-        }
-      } catch (err) {
-        if (!cached || cached.retryAt) {
-          tbaStatsCache[ev] = { oprs: null, coprs: null, rankings: {}, statbotics: {}, fetchedAt: Date.now(), retryAt: Date.now() + 30000 };
-        }
-        if (box) box.textContent = 'Unable to load TBA stats: ' + (err && err.message ? err.message : 'Network error');
-        return;
+      };
+      const [oprsP, coprsP, rankP, sbP, matchesP] = await Promise.all([
+        fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs' + qsFresh),
+        fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs' + qsFresh),
+        fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=rankings' + qsFresh),
+        fetchPart('/api/statbotics?event=' + encodeURIComponent(ev) + qsFresh),
+        needMatches
+          ? fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches' + qsFresh)
+          : Promise.resolve(null)
+      ]);
+      if (matchesP && matchesP.ok && Array.isArray(matchesP.data)) {
+        tbaMatchesCache[ev] = matchesP.data;
+        tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), matchesAt: Date.now(), hasVideos: true };
+      }
+      const oprs = oprsP.ok ? oprsP.data : null;
+      const coprs = coprsP.ok ? coprsP.data : null;
+      const rankRaw = rankP.ok ? rankP.data : null;
+      const rankings = {};
+      const rankIsAvg = {};
+      if (Array.isArray(rankRaw?.rankings)) {
+        rankRaw.rankings.forEach(r => {
+          if (!r?.team_key) return;
+          if (Number.isFinite(r.extra_stats?.[0])) {
+            rankings[r.team_key] = r.extra_stats[0];
+          } else if (Number.isFinite(r.sort_orders?.[0])) {
+            rankings[r.team_key] = r.sort_orders[0];
+            rankIsAvg[r.team_key] = true;
+          }
+        });
+      }
+      const sbRaw = sbP.ok ? sbP.data : null;
+      const statbotics = {};
+      if (Array.isArray(sbRaw)) {
+        sbRaw.forEach(item => {
+          const tn = String(item?.team || '');
+          const ep = item?.epa?.breakdown || {};
+          if (tn) {
+            statbotics[tn] = {
+              total: Number.isFinite(ep.total_points) ? ep.total_points : null,
+              auto: Number.isFinite(ep.auto_points) ? ep.auto_points : null,
+              teleop: Number.isFinite(ep.teleop_points) ? ep.teleop_points : null,
+              endgame: Number.isFinite(ep.endgame_points) ? ep.endgame_points : null,
+              unitless: Number.isFinite(item?.epa?.unitless) ? item.epa.unitless : null
+            };
+          }
+        });
+      }
+      const tbaErrs = [];
+      if (!oprsP.ok && oprsP.status !== 404) tbaErrs.push('OPR: ' + oprsP.error);
+      if (!coprsP.ok && coprsP.status !== 404) tbaErrs.push('COPR: ' + coprsP.error);
+      if (!rankP.ok && rankP.status !== 404) tbaErrs.push('Rankings: ' + rankP.error);
+      const tbaError = tbaErrs.join('; ');
+      const sbError = (!sbP.ok && sbP.status !== 404) ? sbP.error : '';
+      const hasAnyData = Boolean(oprs || coprs || Object.keys(rankings).length || Object.keys(statbotics).length);
+      const hasPartialErr = Boolean(tbaError || sbError);
+      if (hasAnyData) {
+        tbaStatsCache[ev] = {
+          oprs: oprs || (cached?.oprs ?? null),
+          coprs: coprs || (cached?.coprs ?? null),
+          rankings: Object.keys(rankings).length ? rankings : (cached?.rankings || {}),
+          rankIsAvg: Object.keys(rankings).length ? rankIsAvg : (cached?.rankIsAvg || {}),
+          statbotics: Object.keys(statbotics).length ? statbotics : (cached?.statbotics || {}),
+          tbaError,
+          sbError,
+          fetchedAt: Date.now(),
+          ...(hasPartialErr ? { retryAt: Date.now() + 30000 } : {})
+        };
+      } else {
+        tbaStatsCache[ev] = {
+          oprs: cached?.oprs ?? null,
+          coprs: cached?.coprs ?? null,
+          rankings: cached?.rankings || {},
+          rankIsAvg: cached?.rankIsAvg || {},
+          statbotics: cached?.statbotics || {},
+          tbaError,
+          sbError,
+          fetchedAt: Date.now(),
+          retryAt: Date.now() + 30000
+        };
+      }
+      if (forceRefresh && (tbaError || sbError)) {
+        const parts = [];
+        if (tbaError) parts.push('TBA (' + tbaError + ')');
+        if (sbError) parts.push('Statbotics (' + sbError + ')');
+        showGlobalError('Stats refresh issue: ' + parts.join(' | '));
       }
     }
 
-    if (!box) return;
+    // Race guard: discard stale async render if team/event/request changed
+    const curEv = (document.getElementById('eventChooser')?.value || '').trim();
+    const curTeam = (document.getElementById('insightsTeamSelect')?.value || '').trim();
+    const curBox = document.getElementById('insights-tba-box');
+    if (mySeq !== tbaInsightsSeq || !curBox || curEv !== ev || curTeam !== team) return;
+
     if (!team) {
       const msg = 'Select a team to view TBA official stats.';
-      box.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">${msg}</span>` : msg;
+      curBox.innerHTML = forceRefresh ? `<span style="color:var(--red); font-weight:600;">${escHtml(msg)}</span>` : escHtml(msg);
       return;
     }
 
@@ -4869,15 +5527,26 @@ setInterval(() =>{
     const ccwm = entry?.oprs?.ccwms?.[tKey];
     const sb = entry?.statbotics?.[String(team)] || null;
     const coprs = entry?.coprs || {};
-    const fmt = v =>(typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
+    const fmt = v => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
     const coprKeys = ['Hub Auto Fuel Count', 'Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'totalTowerPoints', 'rp'];
     const coprItems = coprKeys
-      .filter(k =>coprs[k] && Number.isFinite(coprs[k][tKey]))
-      .map(k =>`<span class="badge">${k}: ${fmt(coprs[k][tKey])}</span>`)
+      .filter(k => coprs[k] && Number.isFinite(coprs[k][tKey]))
+      .map(k => `<span class="badge">${escHtml(k)}: ${fmt(coprs[k][tKey])}</span>`)
       .join(' ');
 
+    const errNotes = [];
+    if (entry?.tbaError) errNotes.push('TBA error: ' + entry.tbaError);
+    if (entry?.sbError) errNotes.push('Statbotics error: ' + entry.sbError);
+    const errHtml = errNotes.length
+      ? `<div style="color:var(--red); font-size:0.8rem; margin-top:0.35rem;">${escHtml(errNotes.join(' · '))}</div>`
+      : '';
+
     if (opr === undefined && dpr === undefined && !coprItems && !sb) {
-      box.textContent = `No TBA OPR/COPR or Statbotics EPA data published yet for Team ${team} at ${ev}.`;
+      if (errNotes.length) {
+        curBox.innerHTML = `<span style="color:var(--red);">Unable to load official stats for Team ${escHtml(team)} at ${escHtml(ev)}.</span>${errHtml}`;
+      } else {
+        curBox.textContent = `No TBA OPR/COPR or Statbotics EPA data published yet for Team ${team} at ${ev}.`;
+      }
       return;
     }
     const syncedAt = new Date(entry.fetchedAt).toLocaleTimeString();
@@ -4891,7 +5560,7 @@ setInterval(() =>{
         </div>`
       : '';
     const defScore = getTeamDefenseScore(team, ev);
-    box.innerHTML = `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.45rem;">
+    curBox.innerHTML = `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.45rem;">
       <span><strong>OPR:</strong> ${fmt(opr)}</span>
       <span><strong>DPR:</strong> ${fmt(dpr)}</span>
       <span><strong>Def Score:</strong> ${fmt(defScore)}</span>
@@ -4899,34 +5568,28 @@ setInterval(() =>{
     </div>
     ${sbHtml}
     ${coprItems ? `<div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.35rem;">${coprItems}</div>` : ''}
-    <div class="muted" style="font-size:0.76rem;">Cached for 5 mins • Last synced: ${syncedAt}</div>`;
+    ${errHtml}
+    <div class="muted" style="font-size:0.76rem;">Cached for 5 mins • Last synced: ${escHtml(syncedAt)}</div>`;
   }
 
 // --- Register Service Worker for Offline App Shell ---
-  if ('serviceWorker' in navigator) {
+  if ('serviceWorker' in navigator && navigator.serviceWorker) {
     let swRefreshing = false;
     const hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker.addEventListener('controllerchange', () =>{
       if (hadController && !swRefreshing) {
         swRefreshing = true;
-        const banner = document.getElementById('global-error-banner');
-        const text = document.getElementById('global-error-text');
-        if (banner && text) {
-          banner.style.borderColor = 'var(--cyan)';
-          banner.style.background = 'rgba(56,189,248,0.14)';
-          text.style.color = 'var(--cyan)';
-          text.innerHTML = 'A new version of the app is ready. <button class="btn btn-sm" style="margin-left:0.5rem;" onclick="window.location.reload()">Refresh Now</button>';
-          banner.style.display = 'block';
-        }
+        const swBanner = document.getElementById('sw-update-banner');
+        if (swBanner) swBanner.style.display = 'block';
       }
     });
-    const registerSw = () =>{
-      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg =>{
-        if (reg && typeof reg.update === 'function') reg.update().catch(() =>{});
-        document.addEventListener('visibilitychange', () =>{
-          if (!document.hidden && reg && typeof reg.update === 'function') reg.update().catch(() =>{});
+    const registerSw = () => {
+      navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
+        if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden && reg && typeof reg.update === 'function') reg.update().catch(() => {});
         });
-      }).catch(() =>{});
+      }).catch(() => {});
     };
     if (document.readyState === 'complete') registerSw();
     else window.addEventListener('load', registerSw);
@@ -4941,20 +5604,18 @@ setInterval(() =>{
       showGlobalError('No ' + (isPit ? 'pit' : 'match') + ' entries to export.');
       return;
     }
-    const normRows = rows.map(r =>({ row: r, details: normalizeDetails(r.details) }));
-    const keys = Array.from(new Set(normRows.flatMap(x =>Object.keys(x.details).filter(k =>k !== '_autoStrokes'))));
+    const normRows = rows.map(r => ({ row: r, details: normalizeDetails(r.details) }));
+    const keys = Array.from(new Set(normRows.flatMap(x => Object.keys(x.details).filter(k => k !== '_autoStrokes' && k !== '_autoStrokesByField'))));
     const headers = isPit ? ['Team', 'Scout', 'Time', ...keys] : ['Match', 'Team', 'Position', 'Scout', 'Time', ...keys];
-    const escCsv = v =>`"${String(v ?? '').replace(/"/g, '""')}"`;
-    const lines = [headers.map(escCsv).join(',')];
-    normRows.forEach(({ row: r, details }) =>{
+    const csvRows = normRows.map(({ row: r, details }) => {
       const base = isPit ? [r.team, r.scout, r.time] : [r.match, r.team, r.pos, r.scout, r.time];
-      const vals = keys.map(k =>{
+      const vals = keys.map(k => {
         const v = details[k] ?? '';
         return Array.isArray(v) ? v.join('; ') : v;
       });
-      lines.push([...base, ...vals].map(escCsv).join(','));
+      return [...base, ...vals];
     });
-    downloadBlob(lines.join('\n'), `frc806_${ev}_${isPit ? 'pit' : 'match'}.csv`, 'text/csv;charset=utf-8;');
+    downloadCsv(headers, csvRows, `frc806_${ev}_${isPit ? 'pit' : 'match'}.csv`);
   }
 
 // --- Simulation Mode (Local-only synthetic scouting data) ---
@@ -4975,7 +5636,10 @@ setInterval(() =>{
 
     matchEntries.length = 0;
     pitEntries.length = 0;
-    Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
+    if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
+    if (typeof picklistNotes !== 'undefined') picklistNotes = {};
+    if (typeof picklistOverrides !== 'undefined') picklistOverrides = {};
+    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
 
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
     const dprMap = tbaStatsCache[ev]?.oprs?.dprs || {};
@@ -5048,37 +5712,39 @@ setInterval(() =>{
         const midY = Math.min(0.88, Math.max(0.12, laneY + ((tIdx % 2 === 0 ? 1 : -1) * 0.08)));
         const basePts = [[0.14, laneY], [0.28, midY], [0.42 + (tIdx % 3) * 0.04, laneY]];
         const isBluePos = /^blue/i.test(String(posLabel || ''));
-        matchObj['Autonomous Path Drawing'] = 'marked';
+        matchObj['Autonomous Path Drawing'] = 'Field marked ✓';
         matchObj['Balls in auton'] = autoBalls;
-        matchObj._autoStrokes = [isBluePos ? basePts.map(([x, y]) =>[1 - x, 1 - y]) : basePts];
+        matchObj._autoStrokes = [isBluePos ? basePts.map(([x, y]) => [1 - x, 1 - y]) : basePts];
       }
       if (hadProb) {
         matchObj['Problems'] = [problemOpts[(tIdx + mSeed) % problemOpts.length]];
       }
       matchEntries.push({
         id: null,
+        eventKey: ev,
         match: matchLabel,
         team: String(teamNum),
         pos: posLabel,
         scout: 'SimBot',
+        scoutEmail: '',
         time: 'Sim',
+        createdAtMs: Date.now(),
         details: normalizeDetails(matchObj)
       });
     };
 
     const tbaMatches = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev] : [];
     if (tbaMatches.length) {
-      const order = { qm: 1, ef: 2, qf: 3, sf: 4, f: 5 };
-      const sorted = [...tbaMatches].sort((a, b) =>(order[a.comp_level] || 9) - (order[b.comp_level] || 9) || ((a.set_number || 0) - (b.set_number || 0)) || ((a.match_number || 0) - (b.match_number || 0)));
-      sorted.forEach((m, mIdx) =>{
+      const sorted = [...tbaMatches].sort(compareTbaMatches);
+      sorted.forEach((m, mIdx) => {
         const lbl = formatTbaMatchLabel(m);
-        const rKeys = (m.alliances?.red?.team_keys || []).map(k =>k.replace(/^frc/, ''));
-        const bKeys = (m.alliances?.blue?.team_keys || []).map(k =>k.replace(/^frc/, ''));
-        rKeys.slice(0, 3).forEach((tn, i) =>{ if (tn) makeSimMatch(tn, lbl, `Red ${i + 1}`, mIdx); });
-        bKeys.slice(0, 3).forEach((tn, i) =>{ if (tn) makeSimMatch(tn, lbl, `Blue ${i + 1}`, mIdx); });
+        const rKeys = (m.alliances?.red?.team_keys || []).map(stripFrc);
+        const bKeys = (m.alliances?.blue?.team_keys || []).map(stripFrc);
+        rKeys.slice(0, 3).forEach((tn, i) => { if (tn) makeSimMatch(tn, lbl, `Red ${i + 1}`, mIdx); });
+        bKeys.slice(0, 3).forEach((tn, i) => { if (tn) makeSimMatch(tn, lbl, `Blue ${i + 1}`, mIdx); });
       });
     } else {
-      teams.forEach((t, tIdx) =>{
+      teams.forEach((t, tIdx) => {
         const matchCount = 4 + (tIdx % 3);
         for (let m = 1; m <= matchCount; m++) {
           makeSimMatch(t.num, 'Q' + (m * 3 + (tIdx % 3)), positions[(tIdx + m) % positions.length], m);
@@ -5086,12 +5752,12 @@ setInterval(() =>{
       });
     }
 
-    teams.forEach((t, tIdx) =>{
+    teams.forEach((t, tIdx) => {
       const tk = 'frc' + t.num;
       const opr = Number.isFinite(oprMap[tk]) ? oprMap[tk] : null;
       const dpr = Number.isFinite(dprMap[tk]) ? dprMap[tk] : null;
       const isDef = (opr !== null && dpr !== null)
-        ? (opr < 15 || (dpr >opr * 1.15 && opr < 25))
+        ? (opr < 15 || (dpr > opr * 1.15 && opr < 25))
         : (tIdx % 4 === 3);
       const maxClimb = teamClimbCap[String(t.num)] || 'None';
 
@@ -5109,9 +5775,12 @@ setInterval(() =>{
       }
       pitEntries.push({
         id: null,
+        eventKey: ev,
         team: String(t.num),
         scout: 'SimBot',
+        scoutEmail: '',
         time: 'Sim',
+        createdAtMs: Date.now(),
         details: normalizeDetails(pitObj)
       });
     });
@@ -5129,8 +5798,14 @@ setInterval(() =>{
     if (msgEl) { msgEl.style.color = ''; msgEl.textContent = ''; }
     matchEntries.length = 0;
     pitEntries.length = 0;
-    Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
+    if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
+    if (typeof picklistNotes !== 'undefined') picklistNotes = {};
+    if (typeof picklistOverrides !== 'undefined') picklistOverrides = {};
+    Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
     await loadD1ScoutingData();
+    if (typeof loadPicklist === 'function' && (document.getElementById('eventChooser')?.value || '').trim()) {
+      await loadPicklist();
+    }
   }
 
 // --- Event Lock & Archive Snapshot (#19) ---
@@ -5167,7 +5842,7 @@ setInterval(() =>{
     }
   }
 
-// --- Bulk CSV / JSON Scouting Import (#18) ---
+// --- Bulk CSV Scouting Import (CSV only) ---
   async function importScoutingFile(inputEl) {
     const file = inputEl?.files?.[0];
     if (!file) return;
@@ -5176,40 +5851,91 @@ setInterval(() =>{
     if (simMode) { showGlobalError('Exit Simulation Mode before importing into D1.'); inputEl.value = ''; return; }
     try {
       const text = await file.text();
-      let mOk = 0, pOk = 0, skipped = 0, lockedHit = false;
-      const lines = text.split(/\r?\n/).filter(l =>l.trim());
-      if (lines.length < 2) throw new Error('CSV file must have a header row and at least one data row.');
-      const splitCsv = line =>(line.match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, i) =>i % 2 === 0).map(s =>s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
-      const headers = splitCsv(lines[0]);
-      const idxMatch = headers.findIndex(h =>/^match/i.test(h));
-      const idxTeam = headers.findIndex(h =>/^team/i.test(h));
-      const idxPos = headers.findIndex(h =>/^pos/i.test(h));
+      const rows = parseCsvText(text);
+      if (rows.length < 2) throw new Error('CSV file must have a header row and at least one data row.');
+      const headers = rows[0].map(h => String(h ?? '').trim());
+      const headersLower = headers.map(h => h.toLowerCase());
+
+      const findCol = (canonList, fallbackRe) => {
+        for (const c of canonList) {
+          const i = headersLower.indexOf(c);
+          if (i >= 0) return i;
+        }
+        return headers.findIndex(h => fallbackRe.test(h));
+      };
+      const idxMatch = findCol(['match', 'match #', 'match num', 'match number', 'match_num'], /^match(\s*(num|number|#))?$/i);
+      const idxTeam = findCol(['team', 'team #', 'team num', 'team number', 'team_num'], /^team(\s*(num|number|#))?$/i);
+      const idxPos = findCol(['pos', 'position', 'alliance position'], /^pos(ition)?$/i);
       if (idxTeam === -1) throw new Error('CSV must include a Team column.');
-      const skipIdx = new Set([idxMatch, idxTeam, idxPos, headers.findIndex(h =>/^scout$/i.test(h)), headers.findIndex(h =>/^time$/i.test(h))].filter(i =>i >= 0));
-      for (let r = 1; r < lines.length; r++) {
-        const cols = splitCsv(lines[r]);
-        const teamNum = (cols[idxTeam] || '').replace(/^frc/i, '').trim();
-        if (!teamNum) { skipped++; continue; }
+
+      const metaNames = new Set([
+        'scout', 'scout name', 'scout_name', 'scout email', 'scout_email',
+        'time', 'timestamp', 'created at', 'created_at', '_autostrokes', '_autostrokesbyfield'
+      ]);
+      const skipIdx = new Set([idxMatch, idxTeam, idxPos].filter(i => i >= 0));
+      headersLower.forEach((h, i) => { if (!h || metaNames.has(h)) skipIdx.add(i); });
+
+      const multiMetricNames = new Set(
+        scoutingMetrics.filter(m => m && m.type === 'multi' && m.name).map(m => String(m.name).trim().toLowerCase())
+      );
+
+      let mOk = 0, pOk = 0, duplicates = 0, locked = 0, errors = 0, skippedEmpty = 0;
+      let firstError = '';
+      for (let r = 1; r < rows.length; r++) {
+        const cols = rows[r];
+        const teamNum = stripFrc(cols[idxTeam]);
+        if (!teamNum) { skippedEmpty++; continue; }
         const details = {};
-        headers.forEach((h, i) =>{
-          if (!skipIdx.has(i) && cols[i] !== undefined && cols[i] !== '') {
-            details[h] = cols[i].includes('; ') ? cols[i].split('; ').map(s =>s.trim()) : cols[i];
-          }
+        headers.forEach((h, i) => {
+          if (skipIdx.has(i) || cols[i] === undefined) return;
+          const rawVal = String(cols[i]).trim();
+          if (rawVal === '') return;
+          details[h] = multiMetricNames.has(h.toLowerCase())
+            ? rawVal.split('; ').map(s => s.trim()).filter(Boolean)
+            : rawVal;
         });
-        if (idxMatch >= 0 && cols[idxMatch]) {
-          const matchNumClean = cols[idxMatch].trim().toUpperCase();
-          const res = await fetch('/api/scout', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: matchNumClean, team_num: teamNum, position: idxPos >= 0 ? (cols[idxPos] || '').trim() : '', data_json: JSON.stringify(details) }) });
-          if (res.ok) mOk++;
-          else { skipped++; if (res.status === 423) lockedHit = true; }
-        } else {
-          const res = await fetch('/api/pit', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: teamNum, data_json: JSON.stringify(details) }) });
-          if (res.ok) pOk++;
-          else { skipped++; if (res.status === 423) lockedHit = true; }
+        const isMatchRow = idxMatch >= 0 && String(cols[idxMatch] || '').trim() !== '';
+        const url = isMatchRow ? '/api/scout' : '/api/pit';
+        const body = isMatchRow
+          ? {
+              event_key: ev,
+              match_num: String(cols[idxMatch]).trim().toUpperCase(),
+              team_num: teamNum,
+              position: idxPos >= 0 ? String(cols[idxPos] || '').trim() : '',
+              data_json: JSON.stringify(details)
+            }
+          : {
+              event_key: ev,
+              team_num: teamNum,
+              data_json: JSON.stringify(details)
+            };
+        try {
+          await apiFetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+            silent: true
+          });
+          if (isMatchRow) mOk++;
+          else pOk++;
+        } catch (err) {
+          if (err?.status === 409) duplicates++;
+          else if (err?.status === 423) locked++;
+          else {
+            errors++;
+            if (!firstError) firstError = err?.message || 'Unknown error';
+          }
         }
       }
       await loadD1ScoutingData(ev);
-      const skipNote = skipped ? ` (${skipped} skipped/duplicates${lockedHit ? '; event is locked/read-only' : ''})` : '';
-      showBanner(`✓ Imported ${mOk} match & ${pOk} pit entries${skipNote}.`, lockedHit && mOk === 0 && pOk === 0);
+      const notes = [];
+      if (duplicates) notes.push(`${duplicates} duplicate${duplicates === 1 ? '' : 's'}`);
+      if (locked) notes.push(`${locked} locked/read-only`);
+      if (skippedEmpty) notes.push(`${skippedEmpty} missing team`);
+      if (errors) notes.push(`${errors} error${errors === 1 ? '' : 's'}${firstError ? ': ' + firstError : ''}`);
+      const noteText = notes.length ? ` (${notes.join('; ')})` : '';
+      const isError = errors > 0 || locked > 0 || (mOk === 0 && pOk === 0);
+      showBanner(`${isError ? 'Import completed with issues:' : '✓'} Imported ${mOk} match & ${pOk} pit entries${noteText}.`, isError);
     } catch (err) {
       showGlobalError('Import failed: ' + (err?.message || 'Invalid file'));
     } finally {
@@ -5227,7 +5953,14 @@ setInterval(() =>{
       renderInsights();
     }
   }
-  document.addEventListener('keydown', e =>{
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape') {
+      const modal = document.getElementById('delete-all-modal');
+      if (modal && modal.style.display && modal.style.display !== 'none') {
+        modal.style.display = 'none';
+        return;
+      }
+    }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       if (isViewActive('match')) saveScoutEntry();

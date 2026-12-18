@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#000000" />
   <title>The Brooklyn Blacksmiths — Scouting Platform</title>
   <link rel="manifest" href="/manifest.json" />
   <link rel="icon" type="image/png" href="/assets/frc806_logo.png" />
@@ -11,16 +12,16 @@
 </head>
 <body>
 
-<header style="flex-direction:column; align-items:stretch; gap:0.6rem;">
-  <div style="display:flex; justify-content:space-between; align-items:center; width:100%;">
+<header>
+  <div class="header-top">
     <div class="brand">
       <span class="brand-badge">FRC 806</span>
       <span>The Brooklyn Blacksmiths</span>
     </div>
 
     <div class="edge-status">
-      <select id="roleSelect" class="auth-only" style="display:none; width:auto; margin:0; padding:0.25rem 0.5rem; font-size:0.8rem;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="scout">Scout</option></select>
-      <button class="btn btn-sm auth-only" id="confirmRoleBtn" style="display:none;" onclick="renderAdmin(); renderInsights();">Confirm Role</button>
+      <select id="roleSelect" class="auth-only inline-control" style="display:none;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="scout">Scout</option></select>
+      <button class="btn btn-sm auth-only" id="confirmRoleBtn" style="display:none;" onclick="renderAdmin(); if (typeof isViewActive === 'function' && isViewActive('insights')) renderInsights();">Confirm Role</button>
       <span id="header-queue-badge" class="badge badge-warn" style="display:none;" title="Offline submissions will auto-sync when back online"></span>
       <span id="userBadge" class="badge badge-ok" style="display:none;">Signed In</span>
       <button class="btn btn-secondary btn-sm" id="logoutBtn" style="display:none;" onclick="logout()">Logout</button>
@@ -79,10 +80,18 @@
 
 <main>
   <!-- Global Error Banner -->
-  <div id="global-error-banner" class="card" style="display:none; border-color:var(--red); background:rgba(239,68,68,0.12); margin-bottom:1rem; padding:0.75rem 1rem;">
+  <div id="global-error-banner" class="card" role="alert" aria-live="assertive" style="display:none; border-color:var(--red); background:rgba(239,68,68,0.12); margin-bottom:1rem; padding:0.75rem 1rem;">
     <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem;">
       <span id="global-error-text" style="color:var(--red); font-size:0.9rem; font-weight:500;"></span>
       <button class="btn btn-secondary btn-sm" onclick="clearGlobalError()">Dismiss</button>
+    </div>
+  </div>
+
+  <!-- Service Worker Update Banner -->
+  <div id="sw-update-banner" class="card" role="status" aria-live="polite" style="display:none; border-color:var(--cyan); background:rgba(56,189,248,0.14); margin-bottom:1rem; padding:0.75rem 1rem;">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:1rem; flex-wrap:wrap;">
+      <span style="color:var(--cyan); font-size:0.9rem; font-weight:500;">A new version of the app is ready.</span>
+      <button class="btn btn-sm" onclick="window.location.reload()">Refresh Now</button>
     </div>
   </div>
 
@@ -116,7 +125,7 @@
       </div>
       <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
         <span class="badge badge-ok" id="scout-assignment-badge" style="display:none;"></span>
-        <select id="matchPosSelect" style="width:auto; margin:0;">
+        <select id="matchPosSelect" class="inline-control">
           <option value="">Position...</option>
           <option value="Red 1">Red 1</option>
           <option value="Red 2">Red 2</option>
@@ -125,8 +134,8 @@
           <option value="Blue 2">Blue 2</option>
           <option value="Blue 3">Blue 3</option>
         </select>
-        <input type="text" id="matchNumSelect" placeholder="Match (ex. Q15, P7)" style="width:155px; margin:0;" />
-        <select id="matchTeamSelect" style="width:auto; margin:0;">
+        <input type="text" id="matchNumSelect" placeholder="Match (ex. PR3, Q15, P7)" style="width:170px; margin:0;" />
+        <select id="matchTeamSelect" class="inline-control">
           <option value="">-- No Teams Loaded --</option>
         </select>
         <span class="badge badge-ok" id="queue-badge">Online</span>
@@ -136,7 +145,7 @@
       </div>
     </div>
 
-    <div id="match-msg" style="display:none; padding:0.75rem 1rem; border-radius:8px; margin-bottom:1rem; font-size:0.9rem;"></div>
+    <div id="match-msg" role="status" aria-live="polite" style="display:none; padding:0.75rem 1rem; border-radius:8px; margin-bottom:1rem; font-size:0.9rem;"></div>
     <div class="card">
       <div id="custom-scouting-metrics"></div>
     </div>
@@ -150,7 +159,7 @@
         <p class="muted">Offline-first pit interview form.</p>
       </div>
       <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-        <select id="pitTeamSelect" style="width:auto; margin:0;"></select>
+        <select id="pitTeamSelect" class="inline-control"></select>
         <span class="badge badge-ok" id="pit-queue-badge">Online</span>
         <button class="btn btn-sm" onclick="savePitReport()">Save Pit Report</button>
       </div>
@@ -166,7 +175,7 @@
       </div>
       <div id="pit-progress-list" style="display:flex; flex-wrap:wrap; gap:0.4rem;"></div>
     </div>
-    <div id="pit-msg" style="display:none; padding:0.75rem 1rem; border-radius:8px; margin-bottom:1rem; font-size:0.9rem;"></div>
+    <div id="pit-msg" role="status" aria-live="polite" style="display:none; padding:0.75rem 1rem; border-radius:8px; margin-bottom:1rem; font-size:0.9rem;"></div>
     <div class="card" style="max-width:640px;">
       <div id="custom-pit-metrics"></div>
     </div>
@@ -181,9 +190,9 @@
       </div>
       <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap;">
         <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.85rem; cursor:pointer; margin:0;">
-          <input type="checkbox" id="pd-autorotate" onchange="togglePitDisplayAutoRotate(this.checked)" style="width:auto; margin:0;" />Auto-Rotate (10s)
+          <input type="checkbox" id="pd-autorotate" class="inline-control" onchange="togglePitDisplayAutoRotate(this.checked)" />Auto-Rotate (10s)
         </label>
-        <button class="btn btn-secondary" onclick="document.getElementById('view-pitdisplay').requestFullscreen?.()">Fullscreen Kiosk</button>
+        <button class="btn btn-secondary" onclick="togglePitDisplayFullscreen()">Fullscreen Kiosk</button>
       </div>
     </div>
     <div style="display:flex; gap:0.4rem; flex-wrap:wrap; margin-bottom:1rem;">
@@ -228,7 +237,7 @@
         </div>
         <div style="display:flex; gap:0.65rem; align-items:center;">
           <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.85rem; cursor:pointer; margin:0;">
-            <input type="checkbox" id="schedule-only-806" checked onchange="renderMatchSchedule(false)" style="width:auto; margin:0;" />Only 806
+            <input type="checkbox" id="schedule-only-806" class="inline-control" checked onchange="renderMatchSchedule(false)" />Only 806
           </label>
           <button class="btn btn-secondary btn-sm" onclick="renderMatchSchedule(true)">↻ Refresh</button>
         </div>
@@ -256,8 +265,8 @@
           <p class="muted" style="font-size:0.85rem;">Compare recorded autonomous paths for all 3 robots on an alliance to spot path collisions. Click any match row above or choose a match below.</p>
         </div>
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
-          <select id="match-overlay-select" onchange="renderMatchAutoOverlay()" style="width:auto; margin:0;"></select>
-          <select id="match-overlay-side" onchange="renderMatchAutoOverlay()" style="width:auto; margin:0;">
+          <select id="match-overlay-select" class="inline-control" onchange="renderMatchAutoOverlay()"></select>
+          <select id="match-overlay-side" class="inline-control" onchange="renderMatchAutoOverlay()">
             <option value="red">Red Alliance</option>
             <option value="blue">Blue Alliance</option>
             <option value="both">Both Alliances</option>
@@ -337,7 +346,7 @@
         <h2>Team Scouting Insights (Pit + Match)</h2>
         <p class="muted">Combined Match Scouting, Pit Scouting, and official TBA statistics.</p>
       </div>
-      <select id="insightsTeamSelect" onchange="renderInsights()" style="width:auto; margin:0;"><option value="">-- No Teams Loaded --</option></select>
+      <select id="insightsTeamSelect" class="inline-control" onchange="renderInsights()"><option value="">-- No Teams Loaded --</option></select>
     </div>
     <div id="insights-content"></div>
   </section>
@@ -433,7 +442,7 @@
       <h2>Event Manager</h2>
       <p class="muted" style="font-size:0.9rem;">Select or add a TBA event by its exact event key (e.g., <code>2026nytr</code>).</p>
       <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-top:0.75rem;">
-        <select id="eventChooser" onchange="onEventChange()" style="width:auto; margin:0; padding:0.4rem 0.6rem;" title="Active TBA Event"><option value="">-- No Event Selected --</option></select>
+        <select id="eventChooser" class="inline-control" onchange="onEventChange()" style="padding:0.4rem 0.6rem;" title="Active TBA Event"><option value="">-- No Event Selected --</option></select>
         <input id="newEventKeyInput" type="text" placeholder="Exact TBA key (e.g. 2026nytr)" style="width:220px; margin:0; padding:0.4rem 0.6rem;">
         <button class="btn btn-sm" onclick="addTBAEvent()">+ Add Event</button>
         <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteSelectedEvent()">Delete Event</button>
@@ -447,98 +456,97 @@
     </div>
   </section>
 
-    <section id="view-admin-builder" class="view"><div class="card">
-      <h3>Scouting Form Builder</h3>
-      <div style="display:flex; gap:0.4rem; margin-bottom:0.5rem; flex-wrap:wrap;">
-        <select id="new-metric-target" style="width:auto; margin:0;">
-          <option value="match">Match</option>
-          <option value="pit">Pit</option>
-        </select>
-        <select id="new-metric-type" onchange="toggleBuilderInputs()" style="width:auto; margin:0;">
-          <option value="slider">Slider (1-5)</option>
-          <option value="range">Range (Min-Max)</option>
-          <option value="multi">Multiple Choice</option>
-          <option value="single">Single Choice</option>
-          <option value="field">Field Map (Canvas)</option>
-          <option value="text">Text Input</option>
-          <option value="pos_int">Positive Integer</option>
-          <option value="pos_dec">Positive Decimal</option>
-        </select>
-      </div>
-      <input type="text" id="new-metric-name" placeholder="Question / Metric Name" style="margin-bottom:0.4rem; max-width:420px;" />
-      <input type="text" id="new-metric-subtitle" placeholder="Note / Subtitle (optional)" style="margin-bottom:0.4rem; max-width:420px;" />
-      <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.85rem; margin-bottom:0.4rem; cursor:pointer;"><input type="checkbox" id="new-metric-required" checked style="width:auto; margin:0;" />Required question</label>
-      <input type="text" id="new-metric-opts" placeholder="Options (comma-sep, e.g. Swerve,Tank)" style="display:none; margin-bottom:0.5rem; max-width:420px;" />
-      <input type="text" id="new-metric-showif" placeholder="Only show if previous answer is... (optional, e.g. Yes)" style="margin-bottom:0.5rem; max-width:420px;" />
-      <div id="new-metric-range" style="display:none; gap:0.5rem; max-width:260px; margin-bottom:0.5rem;">
-        <input type="number" id="new-metric-min" placeholder="Min (e.g. 1)" value="1" style="margin:0;" />
-        <input type="number" id="new-metric-max" placeholder="Max (e.g. 10)" value="10" style="margin:0;" />
-      </div>
-      <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap;">
-        <button class="btn btn-sm" onclick="addScoutingMetric()">+ Add Field</button>
-        <button class="btn btn-secondary btn-sm" id="builder-undo-btn" onclick="undoScoutingForm()" disabled>Undo</button>
-        <button class="btn btn-secondary btn-sm" onclick="saveScoutingForm()">Save Form</button>
-        <span id="builder-save-msg" class="muted" style="font-size:0.85rem;"></span>
-      </div>
-      <div class="grid-2" style="margin-top:0.5rem;">
-        <div>
-          <h4 style="margin-bottom:0.4rem; font-size:0.9rem;">Current Match Scouting Fields</h4>
-          <div id="admin-metrics-match" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
-        </div>
-        <div>
-          <h4 style="margin-bottom:0.4rem; font-size:0.9rem;">Current Pit Scouting Fields</h4>
-          <div id="admin-metrics-pit" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
-        </div>
-      </div>
-    </div></section>
-
-    <section id="view-admin-audit" class="view"><div class="card">
-      <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
-        <h3 style="margin:0;">Admin Audit Log</h3>
-        <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="clearAuditLog()">Delete All Logs</button>
-      </div>
-      <div id="audit-log-list" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
-    </div></section>
-
-    <section id="view-admin-scheduler" class="view"><div class="card">
-      <h3>Scout Shift Scheduler</h3>
-      <div class="grid-2" style="margin-bottom:1rem;">
-        <div>
-          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
-            <label class="muted" style="margin:0;">Scouts (comma-separated)</label>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="prefillSchedulerScouts(true)">Fill All Scouts</button>
-          </div>
-          <textarea id="sched-scouts" rows="2" placeholder="Enter scout names, comma-separated..."></textarea>
-          <label class="muted">Shift Length</label>
-          <select id="sched-len">
-            <option value="30">30 minutes</option>
-            <option value="60" selected>1 hour (Default)</option>
-            <option value="90">1.5 hours</option>
-            <option value="120">2 hours</option>
-          </select>
-        </div>
-        <div>
-          <label class="muted">Available Time Window (Start – End)</label>
-          <div style="display:flex; gap:0.5rem;">
-            <input type="time" id="sched-start" value="08:00" />
-            <input type="time" id="sched-end" value="17:00" />
-          </div>
-          <label class="muted">Lunch Break (Start – End)</label>
-          <div style="display:flex; gap:0.5rem;">
-            <input type="time" id="sched-lunch-start" value="12:00" />
-            <input type="time" id="sched-lunch-end" value="13:00" />
-          </div>
-        </div>
-      </div>
-      <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-        <button class="btn" onclick="generateSchedule()">Generate Schedule</button>
-        <button class="btn btn-secondary" id="saveSchedBtn" style="display:none;" onclick="saveSchedule()">Save &amp; Publish Schedule</button>
-        <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteCurrentSchedule()">Delete Current Schedule</button>
-        <span id="sched-save-msg" class="muted" style="font-size:0.85rem;"></span>
-      </div>
-      <div id="sched-output" style="margin-top:1.25rem; overflow-x:auto;"></div>
+  <section id="view-admin-builder" class="view"><div class="card">
+    <h3>Scouting Form Builder</h3>
+    <div style="display:flex; gap:0.4rem; margin-bottom:0.5rem; flex-wrap:wrap;">
+      <select id="new-metric-target" class="inline-control">
+        <option value="match">Match</option>
+        <option value="pit">Pit</option>
+      </select>
+      <select id="new-metric-type" class="inline-control" onchange="toggleBuilderInputs()">
+        <option value="slider">Slider (1-5)</option>
+        <option value="range">Range (Min-Max)</option>
+        <option value="multi">Multiple Choice</option>
+        <option value="single">Single Choice</option>
+        <option value="field">Field Map (Canvas)</option>
+        <option value="text">Text Input</option>
+        <option value="pos_int">Positive Integer</option>
+        <option value="pos_dec">Positive Decimal</option>
+      </select>
     </div>
-  </section>
+    <input type="text" id="new-metric-name" placeholder="Question / Metric Name" style="margin-bottom:0.4rem; max-width:420px;" />
+    <input type="text" id="new-metric-subtitle" placeholder="Note / Subtitle (optional)" style="margin-bottom:0.4rem; max-width:420px;" />
+    <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.85rem; margin-bottom:0.4rem; cursor:pointer;"><input type="checkbox" id="new-metric-required" class="inline-control" checked />Required question</label>
+    <input type="text" id="new-metric-opts" placeholder="Options (comma-sep, e.g. Swerve,Tank)" style="display:none; margin-bottom:0.5rem; max-width:420px;" />
+    <input type="text" id="new-metric-showif" placeholder="Only show if previous answer is... (optional, e.g. Yes)" style="margin-bottom:0.5rem; max-width:420px;" />
+    <div id="new-metric-range" style="display:none; gap:0.5rem; max-width:260px; margin-bottom:0.5rem;">
+      <input type="number" id="new-metric-min" placeholder="Min (e.g. 1)" value="1" style="margin:0;" />
+      <input type="number" id="new-metric-max" placeholder="Max (e.g. 10)" value="10" style="margin:0;" />
+    </div>
+    <div style="display:flex; align-items:center; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap;">
+      <button class="btn btn-sm" onclick="addScoutingMetric()">+ Add Field</button>
+      <button class="btn btn-secondary btn-sm" id="builder-undo-btn" onclick="undoScoutingForm()" disabled>Undo</button>
+      <button class="btn btn-secondary btn-sm" onclick="saveScoutingForm()">Save Form</button>
+      <span id="builder-save-msg" class="muted" style="font-size:0.85rem;"></span>
+    </div>
+    <div class="grid-2" style="margin-top:0.5rem;">
+      <div>
+        <h4 style="margin-bottom:0.4rem; font-size:0.9rem;">Current Match Scouting Fields</h4>
+        <div id="admin-metrics-match" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
+      </div>
+      <div>
+        <h4 style="margin-bottom:0.4rem; font-size:0.9rem;">Current Pit Scouting Fields</h4>
+        <div id="admin-metrics-pit" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
+      </div>
+    </div>
+  </div></section>
+
+  <section id="view-admin-audit" class="view"><div class="card">
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.75rem;">
+      <h3 style="margin:0;">Admin Audit Log</h3>
+      <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="clearAuditLog()">Delete All Logs</button>
+    </div>
+    <div id="audit-log-list" style="display:flex; flex-direction:column; gap:0.4rem;"></div>
+  </div></section>
+
+  <section id="view-admin-scheduler" class="view"><div class="card">
+    <h3>Scout Shift Scheduler</h3>
+    <div class="grid-2" style="margin-bottom:1rem;">
+      <div>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
+          <label class="muted" style="margin:0;">Scouts (comma-separated)</label>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="prefillSchedulerScouts(true)">Fill All Scouts</button>
+        </div>
+        <textarea id="sched-scouts" rows="2" placeholder="Enter scout names, comma-separated..."></textarea>
+        <label class="muted">Shift Length</label>
+        <select id="sched-len">
+          <option value="30">30 minutes</option>
+          <option value="60" selected>1 hour (Default)</option>
+          <option value="90">1.5 hours</option>
+          <option value="120">2 hours</option>
+        </select>
+      </div>
+      <div>
+        <label class="muted">Available Time Window (Start – End)</label>
+        <div style="display:flex; gap:0.5rem;">
+          <input type="time" id="sched-start" value="08:00" />
+          <input type="time" id="sched-end" value="17:00" />
+        </div>
+        <label class="muted">Lunch Break (Start – End)</label>
+        <div style="display:flex; gap:0.5rem;">
+          <input type="time" id="sched-lunch-start" value="12:00" />
+          <input type="time" id="sched-lunch-end" value="13:00" />
+        </div>
+      </div>
+    </div>
+    <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+      <button class="btn" onclick="generateSchedule()">Generate Schedule</button>
+      <button class="btn btn-secondary" id="saveSchedBtn" style="display:none;" onclick="saveSchedule()">Save &amp; Publish Schedule</button>
+      <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteCurrentSchedule()">Delete Current Schedule</button>
+      <span id="sched-save-msg" class="muted" style="font-size:0.85rem;"></span>
+    </div>
+    <div id="sched-output" style="margin-top:1.25rem; overflow-x:auto;"></div>
+  </div></section>
 
   <section id="view-admin-backup" class="view"><div class="card">
     <h3>JSON Backup &amp; Restore</h3>
@@ -554,7 +562,7 @@
     </div>
     <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
       <button class="btn btn-sm" onclick="downloadBackupJSON()">Download JSON Backup</button>
-      <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0;">Restore JSON <input type="file" accept=".json" onchange="restoreBackupJSON(this)" style="display:none;" /></label>
+      <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0;">Restore JSON <input type="file" accept=".json" onchange="restoreBackupJSON(this)" class="sr-only" /></label>
       <span id="backup-msg" class="muted" style="font-size:0.85rem;"></span>
     </div>
   </div></section>
@@ -578,7 +586,7 @@
       <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; margin-bottom:1rem;">
         <input type="email" id="new-user-email" placeholder="Email (e.g. scout@school.edu)" style="width:220px; margin:0;" />
         <input type="text" id="new-user-name" placeholder="Full Name" style="width:170px; margin:0;" />
-        <select id="new-user-role" style="width:auto; margin:0;">
+        <select id="new-user-role" class="inline-control">
           <option value="scout">Scout</option>
           <option value="scouting_lead">Scouting Lead</option>
           <option value="admin">Admin</option>
@@ -597,7 +605,7 @@
       <h2>Test Connections</h2>
       <p class="muted" style="margin-bottom:1rem;">Verify Cloudflare Access, The Blue Alliance, FRC Nexus, Statbotics, and D1 Database connectivity.</p>
       <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:1rem;">
-        <input type="text" id="api-test-event" placeholder="TBA / Nexus Event Key (e.g. 2026nyny)" value="2026nyny" style="max-width:280px; margin:0;" />
+        <input type="text" id="api-test-event" placeholder="TBA / Nexus Event Key (e.g. 2026nytr)" value="2026nytr" style="max-width:280px; margin:0;" />
         <button class="btn btn-sm" onclick="testAdminApi('auth')">Test Auth (/api/auth)</button>
         <button class="btn btn-sm" onclick="testAdminApi('tba')">Test TBA (/api/tba)</button>
         <button class="btn btn-sm" onclick="testAdminApi('nexus')">Test Nexus (/api/nexus)</button>
@@ -621,10 +629,10 @@
 </footer>
 
 <!-- Delete All Confirmation Modal -->
-<div id="delete-all-modal" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:110; align-items:center; justify-content:center;">
+<div id="delete-all-modal" role="dialog" aria-modal="true" aria-labelledby="delete-all-title" onclick="if (event.target === this) this.style.display='none'" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:110; align-items:center; justify-content:center;">
   <div class="card" style="width:100%; max-width:360px; border-color:var(--red);">
-    <h3>Are you sure?</h3>
-    <p class="muted" style="margin-bottom:1rem;">This will permanently delete all Match Scouting, Pit Scouting, and Scouting Schedule data from D1.</p>
+    <h3 id="delete-all-title">Are you sure?</h3>
+    <p class="muted" style="margin-bottom:1rem;">This will permanently delete all Match Scouting, Pit Scouting, Picklist, and Scouting Schedule data from D1.</p>
     <div style="display:flex; gap:0.5rem; justify-content:flex-end;">
       <button class="btn btn-secondary btn-sm" onclick="document.getElementById('delete-all-modal').style.display='none'">Cancel</button>
       <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="confirmDeleteAll()">Yes, Delete All</button>

@@ -1,12 +1,105 @@
+const VALID_ROLES = ['scout', 'scouting_lead', 'admin'];
+const MAX_DATA_JSON_BYTES = 256 * 1024;
+const MAX_AUDIT_ACTION_LEN = 500;
+const EVENT_KEY_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{3,63}$/;
+const HEX_COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const SECURITY_HEADERS = {
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'strict-origin-when-cross-origin'
+};
+const UTF8_ENCODER = new TextEncoder();
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+
+function truncateCodePoints(str, max) {
+  const chars = Array.from(str);
+  return chars.length > max ? chars.slice(0, max).join('') : str;
+}
+
+function isPlainObject(val) {
+  return Boolean(val) && typeof val === 'object' && !Array.isArray(val);
+}
+
+function jsonOk(data, status = 200, extraHeaders = {}) {
+  return Response.json(data, {
+    status,
+    headers: { ...SECURITY_HEADERS, 'Cache-Control': 'no-store', ...extraHeaders }
+  });
+}
+
+function jsonErr(message, status = 400, extra = {}) {
+  return Response.json(
+    { ok: false, error: message, Error: message, ...extra },
+    { status, headers: { ...SECURITY_HEADERS, 'Cache-Control': 'no-store' } }
+  );
+}
+
+function withResponseHeaders(res, extraHeaders = {}) {
+  if (res.status < 200) return res;
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) headers.set(k, v);
+  for (const [k, v] of Object.entries(extraHeaders)) headers.set(k, v);
+  const body = (res.status === 204 || res.status === 205 || res.status === 304) ? null : res.body;
+  return new Response(body, { status: res.status, statusText: res.statusText, headers });
+}
+
+function validateEventKey(ev) {
+  return typeof ev === 'string' && EVENT_KEY_RE.test(ev);
+}
+
+function parsePositiveIntId(raw) {
+  if (typeof raw !== 'number' && typeof raw !== 'string') return null;
+  const s = String(raw);
+  if (!/^\d+$/.test(s)) return null;
+  const n = Number(s);
+  if (n <= 0 || !Number.isSafeInteger(n)) return null;
+  return n;
+}
+
+function parseJsonColumn(raw, label, expectedType = 'any') {
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (err) {
+    throw new Error(`Corrupted JSON in ${label}: ${err?.message || 'parse error'}`);
+  }
+  if (expectedType === 'array' && !Array.isArray(parsed)) {
+    throw new Error(`Corrupted data in ${label}: expected JSON array.`);
+  }
+  if (expectedType === 'object' && !isPlainObject(parsed)) {
+    throw new Error(`Corrupted data in ${label}: expected JSON object.`);
+  }
+  if (expectedType === 'object-or-array' && !Array.isArray(parsed) && !isPlainObject(parsed)) {
+    throw new Error(`Corrupted data in ${label}: expected JSON object or array.`);
+  }
+  return parsed;
+}
+
+function canonicalize(val) {
+  if (val === null || typeof val !== 'object') return JSON.stringify(val);
+  if (Array.isArray(val)) return '[' + val.map(v => v === undefined ? 'null' : canonicalize(v)).join(',') + ']';
+  const keys = Object.keys(val).filter(k => val[k] !== undefined).sort();
+  return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalize(val[k])).join(',') + '}';
+}
+
 function decodeJwtEmail(jwt) {
   if (!jwt || typeof jwt !== 'string') return '';
   const parts = jwt.split('.');
-  if (parts.length < 2) return '';
+  if (parts.length !== 3) return '';
   try {
     const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
     const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-    const payload = JSON.parse(atob(padded));
-    return (payload && payload.email ? String(payload.email) : '').toLowerCase().trim();
+    const bin = atob(padded);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const payload = JSON.parse(UTF8_DECODER.decode(bytes));
+    if (!isPlainObject(payload)) return '';
+    if (payload.exp !== undefined && (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp * 1000 < Date.now())) {
+      return '';
+    }
+    if (typeof payload.email !== 'string') return '';
+    return payload.email.toLowerCase().trim();
   } catch (_) {
     return '';
   }
@@ -31,26 +124,45 @@ function extractAccessEmail(request) {
   return '';
 }
 
-function jsonErr(message, status = 500) {
-  return Response.json({ ok: false, error: message, Error: message }, { status, headers: { 'Cache-Control': 'no-store' } });
-}
-
-let schemaInitialized = false;
+const schemaPromises = new WeakMap();
 async function ensureSchema(db) {
-  if (!db || schemaInitialized) return;
-  await db.batch([
-    db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`),
-    db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
-    db.prepare(`CREATE INDEX IF NOT EXISTS idx_scouting_matches_event ON scouting_matches(event_key)`),
-    db.prepare(`CREATE INDEX IF NOT EXISTS idx_pit_reports_event ON pit_reports(event_key)`)
-  ]);
-  try { await db.prepare(`ALTER TABLE scouting_matches ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
-  try { await db.prepare(`ALTER TABLE pit_reports ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
-  schemaInitialized = true;
+  if (!db) return;
+  let promise = schemaPromises.get(db);
+  if (!promise) {
+    promise = (async () => {
+      await db.batch([
+        db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
+      ]);
+
+      for (const table of ['scouting_matches', 'pit_reports']) {
+        const info = await db.prepare(`PRAGMA table_info(${table})`).all();
+        const cols = Array.isArray(info?.results) ? info.results : [];
+        const hasEventKey = cols.some(c => String(c?.name || '').toLowerCase() === 'event_key');
+        if (!hasEventKey) {
+          try {
+            await db.prepare(`ALTER TABLE ${table} ADD COLUMN event_key TEXT DEFAULT ''`).run();
+          } catch (err) {
+            if (!/duplicate column name/i.test(String(err?.message || ''))) throw err;
+          }
+        }
+      }
+
+      await db.batch([
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_scouting_matches_event ON scouting_matches(event_key)`),
+        db.prepare(`CREATE INDEX IF NOT EXISTS idx_pit_reports_event ON pit_reports(event_key)`)
+      ]);
+    })();
+    schemaPromises.set(db, promise);
+    promise.catch(() => {
+      if (schemaPromises.get(db) === promise) schemaPromises.delete(db);
+    });
+  }
+  await promise;
 }
 
 function parseEmailList(raw) {
@@ -58,38 +170,100 @@ function parseEmailList(raw) {
 }
 
 async function parseJsonBody(request) {
-  try { return { body: await request.json(), error: null }; }
-  catch (_) { return { body: null, error: jsonErr('Invalid JSON request body.', 400) }; }
+  let body;
+  try {
+    body = await request.json();
+  } catch (_) {
+    return { body: null, error: jsonErr('Invalid JSON request body.', 400) };
+  }
+  if (!isPlainObject(body)) {
+    return { body: null, error: jsonErr('JSON object body is required.', 400) };
+  }
+  return { body, error: null };
+}
+
+async function requireDbAndAuth(request, env, { ensure = true } = {}) {
+  if (!env.DB) return { email: null, error: jsonErr('Database binding (DB) is not configured.', 503) };
+  const email = extractAccessEmail(request);
+  if (!email) return { email: null, error: jsonErr('Authentication required via Cloudflare Access.', 401) };
+  if (ensure) await ensureSchema(env.DB);
+  return { email, error: null };
+}
+
+function resolveDataJson(body, { required = false, fallbackObj = null } = {}) {
+  let dataJson;
+  if (body.data_json !== undefined) {
+    if (typeof body.data_json !== 'string') {
+      return { dataJson: null, error: jsonErr('data_json must be a JSON string representing an object.', 400) };
+    }
+    if (UTF8_ENCODER.encode(body.data_json).byteLength > MAX_DATA_JSON_BYTES) {
+      return { dataJson: null, error: jsonErr('data_json exceeds maximum allowed size of 256 KB.', 413) };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(body.data_json);
+    } catch (_) {
+      return { dataJson: null, error: jsonErr('data_json must contain valid JSON.', 400) };
+    }
+    if (!isPlainObject(parsed)) {
+      return { dataJson: null, error: jsonErr('data_json must parse to a JSON object.', 400) };
+    }
+    dataJson = body.data_json;
+  } else if (body.data !== undefined) {
+    if (!isPlainObject(body.data)) {
+      return { dataJson: null, error: jsonErr('data must be a JSON object.', 400) };
+    }
+    dataJson = JSON.stringify(body.data);
+    if (UTF8_ENCODER.encode(dataJson).byteLength > MAX_DATA_JSON_BYTES) {
+      return { dataJson: null, error: jsonErr('data exceeds maximum allowed size of 256 KB.', 413) };
+    }
+  } else if (required) {
+    return { dataJson: null, error: jsonErr('data_json or data object is required.', 400) };
+  } else {
+    dataJson = JSON.stringify(fallbackObj || {});
+    if (UTF8_ENCODER.encode(dataJson).byteLength > MAX_DATA_JSON_BYTES) {
+      return { dataJson: null, error: jsonErr('Request data exceeds maximum allowed size of 256 KB.', 413) };
+    }
+  }
+  return { dataJson, error: null };
 }
 
 async function deleteOwnedRow(table, url, email, env, label) {
-  const id = url.searchParams.get('id');
-  if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
-  const existing = await env.DB.prepare(`SELECT event_key FROM ${table} WHERE id = ?`).bind(Number(id)).first();
+  const id = parsePositiveIntId(url.searchParams.get('id'));
+  if (id === null) return jsonErr('Valid positive numeric ?id= parameter is required.', 400);
+  const existing = await env.DB.prepare(`SELECT event_key FROM ${table} WHERE id = ?`).bind(id).first();
   if (!existing) return jsonErr('Entry not found.', 404);
-  if (await isEventLocked(env.DB, existing.event_key)) return jsonErr(`Event "${existing.event_key}" is archived/locked (read-only).`, 423);
+  if (await isEventLocked(env.DB, existing.event_key)) {
+    return jsonErr(`Event "${existing.event_key}" is archived/locked (read-only).`, 423);
+  }
   if (await isLeadOrAdminEmail(email, env)) {
-    await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(Number(id)).run();
+    const info = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run();
+    if (!info.meta?.changes) return jsonErr('Entry not found.', 404);
   } else {
-    const info = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ? AND LOWER(scout_email) = ?`).bind(Number(id), email).run();
+    const info = await env.DB.prepare(`DELETE FROM ${table} WHERE id = ? AND LOWER(scout_email) = ?`).bind(id, email).run();
     if (!info.meta?.changes) return jsonErr(`You can only delete your own ${label} submissions.`, 403);
   }
-  return Response.json({ ok: true });
+  return jsonOk({ ok: true });
 }
 
 async function updateEntryData(table, request, email, env) {
-  if (!(await isLeadOrAdminEmail(email, env))) return jsonErr('Scouting Lead or Admin access required to edit entries.', 403);
+  if (!(await isLeadOrAdminEmail(email, env))) {
+    return jsonErr('Scouting Lead or Admin access required to edit entries.', 403);
+  }
   const { body, error } = await parseJsonBody(request);
   if (error) return error;
-  const id = body.id;
-  if (!id || !/^\d+$/.test(String(id))) return jsonErr('Valid numeric id is required.', 400);
-  const existing = await env.DB.prepare(`SELECT event_key FROM ${table} WHERE id = ?`).bind(Number(id)).first();
+  const id = parsePositiveIntId(body.id);
+  if (id === null) return jsonErr('Valid positive numeric id is required.', 400);
+  const { dataJson, error: dataErr } = resolveDataJson(body, { required: true });
+  if (dataErr) return dataErr;
+  const existing = await env.DB.prepare(`SELECT event_key FROM ${table} WHERE id = ?`).bind(id).first();
   if (!existing) return jsonErr('Entry not found.', 404);
-  if (await isEventLocked(env.DB, existing.event_key)) return jsonErr(`Event "${existing.event_key}" is archived/locked (read-only).`, 423);
-  const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || {});
-  const info = await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ?`).bind(dataJson, Number(id)).run();
+  if (await isEventLocked(env.DB, existing.event_key)) {
+    return jsonErr(`Event "${existing.event_key}" is archived/locked (read-only).`, 423);
+  }
+  const info = await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ?`).bind(dataJson, id).run();
   if (!info.meta?.changes) return jsonErr('Entry not found.', 404);
-  return Response.json({ ok: true });
+  return jsonOk({ ok: true });
 }
 
 async function insertAuditRow(db, actor, action) {
@@ -106,13 +280,9 @@ async function getUserRole(email, env) {
   if (parseEmailList(env.ADMIN_EMAILS).includes(email)) return 'admin';
   const isLeadEnv = parseEmailList(env.LEAD_EMAILS).includes(email);
   if (env.DB) {
-    try {
-      const row = await env.DB.prepare('SELECT role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
-      if (row && row.role === 'admin') return 'admin';
-      if (isLeadEnv || (row && row.role === 'scouting_lead')) return 'scouting_lead';
-    } catch (_) {
-      if (isLeadEnv) return 'scouting_lead';
-    }
+    const row = await env.DB.prepare('SELECT role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+    if (row && row.role === 'admin') return 'admin';
+    if (isLeadEnv || (row && row.role === 'scouting_lead')) return 'scouting_lead';
   } else if (isLeadEnv) {
     return 'scouting_lead';
   }
@@ -128,9 +298,10 @@ async function isLeadOrAdminEmail(email, env) {
 }
 
 async function handleAuth(request, env) {
+  if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
   const email = extractAccessEmail(request);
   if (!email) {
-    return Response.json({ ok: true, authenticated: false, email: null, name: null, role: 'guest' }, { headers: { 'Cache-Control': 'no-store' } });
+    return jsonOk({ ok: true, authenticated: false, email: null, name: null, role: 'guest' });
   }
   const admins = parseEmailList(env.ADMIN_EMAILS);
   const leads = parseEmailList(env.LEAD_EMAILS);
@@ -138,22 +309,20 @@ async function handleAuth(request, env) {
   let name = email.split('@')[0];
 
   if (env.DB) {
-    try {
-      await ensureSchema(env.DB);
-      const row = await env.DB.prepare('SELECT name, role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
-      if (row) {
-        if (row.name) name = row.name;
-        if (['scout', 'scouting_lead', 'admin'].includes(row.role)) role = row.role;
-        if (admins.includes(email) && row.role !== 'admin') {
-          await env.DB.prepare('UPDATE team_users SET role = ? WHERE LOWER(email) = ?').bind('admin', email).run();
-        } else if (leads.includes(email) && row.role === 'scout') {
-          await env.DB.prepare('UPDATE team_users SET role = ? WHERE LOWER(email) = ?').bind('scouting_lead', email).run();
-        }
-      } else {
-        const initRole = admins.includes(email) ? 'admin' : (leads.includes(email) ? 'scouting_lead' : 'scout');
-        await env.DB.prepare('INSERT OR IGNORE INTO team_users (email, name, role) VALUES (?, ?, ?)').bind(email, name, initRole).run();
+    await ensureSchema(env.DB);
+    const row = await env.DB.prepare('SELECT name, role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+    if (row) {
+      if (row.name) name = row.name;
+      if (VALID_ROLES.includes(row.role)) role = row.role;
+      if (admins.includes(email) && row.role !== 'admin') {
+        await env.DB.prepare('UPDATE team_users SET role = ? WHERE LOWER(email) = ?').bind('admin', email).run();
+      } else if (leads.includes(email) && row.role === 'scout') {
+        await env.DB.prepare('UPDATE team_users SET role = ? WHERE LOWER(email) = ?').bind('scouting_lead', email).run();
       }
-    } catch (_) {}
+    } else {
+      const initRole = admins.includes(email) ? 'admin' : (leads.includes(email) ? 'scouting_lead' : 'scout');
+      await env.DB.prepare('INSERT OR IGNORE INTO team_users (email, name, role) VALUES (?, ?, ?)').bind(email, name, initRole).run();
+    }
   }
   if (admins.includes(email)) {
     role = 'admin';
@@ -161,74 +330,114 @@ async function handleAuth(request, env) {
     role = 'scouting_lead';
   }
 
-  return Response.json({ ok: true, authenticated: true, email, name, role }, { headers: { 'Cache-Control': 'no-store' } });
+  return jsonOk({ ok: true, authenticated: true, email, name, role });
+}
+
+function extractUpstreamError(parsed, label, status) {
+  const fallback = `${label} API error (HTTP ${status})`;
+  if (!parsed || typeof parsed !== 'object') return fallback;
+  const candidates = [parsed.error, parsed.Error, parsed.message, parsed.detail];
+  for (const c of candidates) {
+    if (c === null || c === undefined) continue;
+    if (typeof c === 'string') {
+      const trimmed = c.trim();
+      if (trimmed) return trimmed;
+    } else {
+      if (Array.isArray(c) && c.length === 0) continue;
+      if (isPlainObject(c) && Object.keys(c).length === 0) continue;
+      const serialized = JSON.stringify(c);
+      if (serialized && serialized.trim()) return serialized;
+    }
+  }
+  return fallback;
 }
 
 async function proxyJsonApi({ apiKey, requireKey = true, missingMsg, url, headers = {}, label, cacheControl }) {
-  if (requireKey && !apiKey) return jsonErr(missingMsg, 500);
+  const trimmedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (requireKey && !trimmedKey) return jsonErr(missingMsg, 503, { code: 'MISSING_API_KEY' });
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 10000);
   let res;
+  let text;
   try {
-    res = await fetch(url, { headers: { ...headers, Accept: 'application/json', 'User-Agent': 'FRC806-Scouting-Platform/1.0' }, signal: ctrl.signal });
+    res = await fetch(url, {
+      headers: { ...headers, Accept: 'application/json', 'User-Agent': 'FRC806-Scouting-Platform/1.0' },
+      signal: ctrl.signal
+    });
+    text = await res.text();
   } catch (err) {
-    clearTimeout(timer);
     const reason = err && err.name === 'AbortError' ? 'timed out after 10s' : (err?.message || 'network error');
     return jsonErr(`${label} upstream request failed (${reason}).`, 502);
+  } finally {
+    clearTimeout(timer);
   }
-  clearTimeout(timer);
-  const text = await res.text();
+  const safeErrStatus = s => (s < 200 || s === 204 || s === 205 || s === 304 || s > 599 ? 502 : s);
   let parsed = null;
-  try { parsed = JSON.parse(text); } catch (_) {
-    return jsonErr(`${label} returned a non-JSON response (HTTP ${res.status}).`, res.ok ? 502 : res.status);
+  try {
+    parsed = JSON.parse(text);
+  } catch (_) {
+    return jsonErr(`${label} returned a non-JSON response (HTTP ${res.status}).`, res.ok ? 502 : safeErrStatus(res.status));
   }
   if (!res.ok) {
-    return jsonErr((parsed && (parsed.Error || parsed.error || parsed.detail || parsed.message)) || `${label} API error (HTTP ${res.status})`, res.status);
+    const errMsg = extractUpstreamError(parsed, label, res.status);
+    return jsonErr(errMsg, safeErrStatus(res.status));
   }
-  return Response.json(parsed, { status: 200, headers: { 'Cache-Control': cacheControl } });
+  return jsonOk(parsed, 200, { 'Cache-Control': cacheControl });
 }
 
 async function handleTba(url, env) {
-  const event = (url.searchParams.get('event') || '').trim();
-  const endpoint = (url.searchParams.get('endpoint') || '').trim().replace(/^\/+/, '');
+  const event = url.searchParams.get('event');
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
-  if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid TBA event key format.', 400);
-  if (endpoint && (!/^[a-zA-Z0-9_/-]+$/.test(endpoint) || endpoint.includes('//'))) return jsonErr('Invalid TBA endpoint parameter.', 400);
+  if (!validateEventKey(event)) return jsonErr('Invalid TBA event key format.', 400);
+  const rawEndpoint = url.searchParams.get('endpoint');
+  let endpoint = '';
+  if (rawEndpoint !== null && rawEndpoint !== '') {
+    if (/[\x00-\x1f\x7f]/.test(rawEndpoint) || rawEndpoint !== rawEndpoint.trim() || rawEndpoint.includes('//')) {
+      return jsonErr('Invalid TBA endpoint parameter.', 400);
+    }
+    endpoint = rawEndpoint.startsWith('/') ? rawEndpoint.slice(1) : rawEndpoint;
+    if (!endpoint || endpoint.endsWith('/') || !/^[a-zA-Z0-9_/-]+$/.test(endpoint)) {
+      return jsonErr('Invalid TBA endpoint parameter.', 400);
+    }
+  }
   const path = endpoint ? `/event/${encodeURIComponent(event)}/${endpoint}` : `/event/${encodeURIComponent(event)}`;
   const fresh = url.searchParams.has('test') || url.searchParams.has('fresh');
+  const apiKey = typeof env.TBA_API_KEY === 'string' ? env.TBA_API_KEY.trim() : '';
   return proxyJsonApi({
-    apiKey: env.TBA_API_KEY,
+    apiKey,
     missingMsg: 'TBA_API_KEY environment variable is not configured in Cloudflare Pages.',
     url: `https://www.thebluealliance.com/api/v3${path}`,
-    headers: { 'X-TBA-Auth-Key': env.TBA_API_KEY },
+    headers: { 'X-TBA-Auth-Key': apiKey },
     label: 'TBA',
     cacheControl: fresh ? 'no-store' : 'private, max-age=30'
   });
 }
 
 async function handleNexus(url, env) {
-  const event = (url.searchParams.get('event') || '').trim();
+  const event = url.searchParams.get('event');
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
-  if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid Nexus event key format.', 400);
+  if (!validateEventKey(event)) return jsonErr('Invalid Nexus event key format.', 400);
+  const apiKey = typeof env.NEXUS_API_KEY === 'string' ? env.NEXUS_API_KEY.trim() : '';
   return proxyJsonApi({
-    apiKey: env.NEXUS_API_KEY,
+    apiKey,
     missingMsg: 'NEXUS_API_KEY environment variable is not configured in Cloudflare Pages.',
     url: `https://frc.nexus/api/v1/event/${encodeURIComponent(event)}`,
-    headers: { 'Nexus-Api-Key': env.NEXUS_API_KEY },
+    headers: { 'Nexus-Api-Key': apiKey },
     label: 'FRC Nexus',
     cacheControl: 'no-store'
   });
 }
 
 async function handleStatbotics(url) {
-  const event = (url.searchParams.get('event') || '').trim();
-  const endpoint = (url.searchParams.get('endpoint') || 'team_events').trim();
+  const event = url.searchParams.get('event');
+  const rawEndpoint = url.searchParams.get('endpoint');
+  const endpoint = rawEndpoint === null || rawEndpoint === '' ? 'team_events' : rawEndpoint;
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
-  if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid Statbotics event key format.', 400);
+  if (!validateEventKey(event)) return jsonErr('Invalid Statbotics event key format.', 400);
   if (!['team_events', 'matches'].includes(endpoint)) return jsonErr('Invalid Statbotics endpoint.', 400);
   const sbUrl = endpoint === 'matches'
-    ? `https://api.statbotics.io/v3/matches?event=${encodeURIComponent(event)}&limit=200`
-    : `https://api.statbotics.io/v3/team_events?event=${encodeURIComponent(event)}&limit=100`;
+    ? `https://api.statbotics.io/v3/matches?event=${encodeURIComponent(event)}&limit=1000`
+    : `https://api.statbotics.io/v3/team_events?event=${encodeURIComponent(event)}&limit=200`;
   const fresh = url.searchParams.has('test') || url.searchParams.has('fresh');
   return proxyJsonApi({
     requireKey: false,
@@ -238,401 +447,686 @@ async function handleStatbotics(url) {
   });
 }
 
+async function getLockedEventsList(db) {
+  const row = await db.prepare("SELECT value FROM app_settings WHERE key = 'locked_events'").first();
+  if (!row || row.value === null || row.value === undefined || row.value === '') return [];
+  const list = parseJsonColumn(row.value, 'app_settings.locked_events', 'array');
+  for (let i = 0; i < list.length; i++) {
+    if (typeof list[i] !== 'string' || !list[i].trim()) {
+      throw new Error(`Corrupted data in app_settings.locked_events[${i}]: expected non-empty string.`);
+    }
+  }
+  return list;
+}
+
 async function isEventLocked(db, eventKey) {
   if (!db || !eventKey) return false;
-  try {
-    const row = await db.prepare("SELECT value FROM app_settings WHERE key = 'locked_events'").first();
-    const list = row && row.value ? JSON.parse(row.value) : [];
-    return Array.isArray(list) && list.includes(eventKey);
-  } catch (_) {
-    return false;
-  }
+  const list = await getLockedEventsList(db);
+  const target = String(eventKey).toLowerCase();
+  return list.some(k => k.toLowerCase() === target);
 }
 
-async function handleScout(request, url, env) {
-  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-  const email = extractAccessEmail(request);
-  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
+async function handleEntryCollection(request, url, env, config) {
+  if (!['GET', 'POST', 'PUT', 'DELETE'].includes(request.method)) {
+    return jsonErr('Method not allowed.', 405);
+  }
+  const { email, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
+
   if (request.method === 'GET') {
     const ev = (url.searchParams.get('event') || '').trim();
-    const baseSql = 'SELECT s.id, s.event_key, s.match_num, s.team_num, s.position, s.scout_email, COALESCE(NULLIF(u.name, \'\'), s.scout_email) AS scout_name, s.data_json, s.created_at FROM scouting_matches s LEFT JOIN team_users u ON LOWER(s.scout_email) = LOWER(u.email)';
     const stmt = ev
-      ? env.DB.prepare(baseSql + ' WHERE s.event_key = ? ORDER BY s.id DESC').bind(ev)
-      : env.DB.prepare(baseSql + ' ORDER BY s.id DESC');
+      ? env.DB.prepare(config.selectSql + ' WHERE LOWER(t.event_key) = LOWER(?) ORDER BY t.id DESC').bind(ev)
+      : env.DB.prepare(config.selectSql + ' ORDER BY t.id DESC');
     const { results } = await stmt.all();
-    return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
+    return jsonOk({ ok: true, results: results || [] });
   }
   if (request.method === 'POST') {
     const { body, error } = await parseJsonBody(request);
     if (error) return error;
-    const eventKey = String(body.event_key || body.event || '').trim();
-    const matchNum = String(body.match_num || body.match || '').trim();
-    const teamNum = String(body.team_num || body.team || '').trim();
-    const position = String(body.position || '').trim();
-    if (!eventKey) return jsonErr('event_key is required.', 400);
-    if (await isEventLocked(env.DB, eventKey)) return jsonErr(`Event "${eventKey}" is archived/locked (read-only).`, 423);
-    if (!matchNum || !teamNum) return jsonErr('match_num and team_num are required.', 400);
-    if (position) {
-      const dup = await env.DB.prepare('SELECT id FROM scouting_matches WHERE event_key = ? AND UPPER(match_num) = UPPER(?) AND position = ?').bind(eventKey, matchNum, position).first();
-      if (dup) return jsonErr(`Duplicate blocked: ${matchNum} (${position}) has already been scouted for ${eventKey}.`, 409);
+    const rawEvent = body.event_key !== undefined && body.event_key !== '' ? body.event_key : body.event;
+    if (rawEvent !== undefined && rawEvent !== null && typeof rawEvent !== 'string') {
+      return jsonErr('event_key must be a string.', 400);
     }
-    const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || body);
-    const info = await env.DB.prepare('INSERT INTO scouting_matches (event_key, match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?, ?)')
-      .bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
-    return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
+    const eventKey = rawEvent === undefined || rawEvent === null ? '' : rawEvent.trim();
+    if (!eventKey) return jsonErr('event_key is required.', 400);
+
+    const rawTeam = body.team_num !== undefined && body.team_num !== '' ? body.team_num : body.team;
+    if (rawTeam !== undefined && rawTeam !== null && typeof rawTeam !== 'string' && (typeof rawTeam !== 'number' || !Number.isFinite(rawTeam))) {
+      return jsonErr('team_num must be a string or finite number.', 400);
+    }
+    const teamNum = rawTeam === undefined || rawTeam === null ? '' : String(rawTeam).trim();
+
+    if (await isEventLocked(env.DB, eventKey)) {
+      return jsonErr(`Event "${eventKey}" is archived/locked (read-only).`, 423);
+    }
+    const { dataJson, error: dataErr } = resolveDataJson(body, { fallbackObj: body });
+    if (dataErr) return dataErr;
+
+    if (config.table === 'scouting_matches') {
+      const rawMatch = body.match_num !== undefined && body.match_num !== '' ? body.match_num : body.match;
+      if (rawMatch !== undefined && rawMatch !== null && typeof rawMatch !== 'string' && (typeof rawMatch !== 'number' || !Number.isFinite(rawMatch))) {
+        return jsonErr('match_num must be a string or finite number.', 400);
+      }
+      const matchNum = rawMatch === undefined || rawMatch === null ? '' : String(rawMatch).trim();
+      if (body.position !== undefined && body.position !== null && typeof body.position !== 'string') {
+        return jsonErr('position must be a string.', 400);
+      }
+      const position = body.position === undefined || body.position === null ? '' : body.position.trim();
+      if (!matchNum || !teamNum) return jsonErr('match_num and team_num are required.', 400);
+      if (position) {
+        const dup = await env.DB.prepare(
+          'SELECT id FROM scouting_matches WHERE LOWER(event_key) = LOWER(?) AND UPPER(match_num) = UPPER(?) AND UPPER(position) = UPPER(?)'
+        ).bind(eventKey, matchNum, position).first();
+        if (dup) return jsonErr(`Duplicate blocked: ${matchNum} (${position}) has already been scouted for ${eventKey}.`, 409);
+      }
+      const info = await env.DB.prepare(
+        'INSERT INTO scouting_matches (event_key, match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?, ?)'
+      ).bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
+      return jsonOk({ ok: true, id: info.meta?.last_row_id || null }, 201);
+    }
+
+    if (!teamNum) return jsonErr('team_num is required.', 400);
+    const dup = await env.DB.prepare(
+      'SELECT id FROM pit_reports WHERE LOWER(event_key) = LOWER(?) AND UPPER(team_num) = UPPER(?)'
+    ).bind(eventKey, teamNum).first();
+    if (dup) return jsonErr(`Duplicate blocked: Team ${teamNum} already has a pit report for ${eventKey}.`, 409);
+    const info = await env.DB.prepare(
+      'INSERT INTO pit_reports (event_key, team_num, scout_email, data_json) VALUES (?, ?, ?, ?)'
+    ).bind(eventKey, teamNum, email, dataJson).run();
+    return jsonOk({ ok: true, id: info.meta?.last_row_id || null }, 201);
   }
-  if (request.method === 'PUT') return updateEntryData('scouting_matches', request, email, env);
-  if (request.method === 'DELETE') return deleteOwnedRow('scouting_matches', url, email, env, 'scouting');
+  if (request.method === 'PUT') return updateEntryData(config.table, request, email, env);
+  if (request.method === 'DELETE') return deleteOwnedRow(config.table, url, email, env, config.label);
   return jsonErr('Method not allowed.', 405);
 }
 
-async function handlePit(request, url, env) {
-  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-  const email = extractAccessEmail(request);
-  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
-  if (request.method === 'GET') {
-    const ev = (url.searchParams.get('event') || '').trim();
-    const baseSql = 'SELECT p.id, p.event_key, p.team_num, p.scout_email, COALESCE(NULLIF(u.name, \'\'), p.scout_email) AS scout_name, p.data_json, p.created_at FROM pit_reports p LEFT JOIN team_users u ON LOWER(p.scout_email) = LOWER(u.email)';
-    const stmt = ev
-      ? env.DB.prepare(baseSql + ' WHERE p.event_key = ? ORDER BY p.id DESC').bind(ev)
-      : env.DB.prepare(baseSql + ' ORDER BY p.id DESC');
-    const { results } = await stmt.all();
-    return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
-  }
-  if (request.method === 'POST') {
-    const { body, error } = await parseJsonBody(request);
-    if (error) return error;
-    const eventKey = String(body.event_key || body.event || '').trim();
-    const teamNum = String(body.team_num || body.team || '').trim();
-    if (!eventKey) return jsonErr('event_key is required.', 400);
-    if (await isEventLocked(env.DB, eventKey)) return jsonErr(`Event "${eventKey}" is archived/locked (read-only).`, 423);
-    if (!teamNum) return jsonErr('team_num is required.', 400);
-    const dup = await env.DB.prepare('SELECT id FROM pit_reports WHERE event_key = ? AND team_num = ?').bind(eventKey, teamNum).first();
-    if (dup) return jsonErr(`Duplicate blocked: Team ${teamNum} already has a pit report for ${eventKey}.`, 409);
-    const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || body);
-    const info = await env.DB.prepare('INSERT INTO pit_reports (event_key, team_num, scout_email, data_json) VALUES (?, ?, ?, ?)')
-      .bind(eventKey, teamNum, email, dataJson).run();
-    return Response.json({ ok: true, id: info.meta?.last_row_id || null }, { status: 201 });
-  }
-  if (request.method === 'PUT') return updateEntryData('pit_reports', request, email, env);
-  if (request.method === 'DELETE') return deleteOwnedRow('pit_reports', url, email, env, 'pit');
-  return jsonErr('Method not allowed.', 405);
-}
+const SCOUT_COLLECTION_CFG = {
+  table: 'scouting_matches',
+  label: 'scouting',
+  selectSql: "SELECT t.id, t.event_key, t.match_num, t.team_num, t.position, t.scout_email, COALESCE(NULLIF(u.name, ''), t.scout_email) AS scout_name, t.data_json, t.created_at FROM scouting_matches t LEFT JOIN team_users u ON LOWER(t.scout_email) = LOWER(u.email)"
+};
+
+const PIT_COLLECTION_CFG = {
+  table: 'pit_reports',
+  label: 'pit',
+  selectSql: "SELECT t.id, t.event_key, t.team_num, t.scout_email, COALESCE(NULLIF(u.name, ''), t.scout_email) AS scout_name, t.data_json, t.created_at FROM pit_reports t LEFT JOIN team_users u ON LOWER(t.scout_email) = LOWER(u.email)"
+};
 
 async function handleSchedule(request, env) {
-  if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-  const email = extractAccessEmail(request);
-  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
+  if (!['GET', 'POST'].includes(request.method)) {
+    return jsonErr('Method not allowed.', 405);
+  }
+  const { email, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
   if (request.method === 'GET') {
     const { results } = await env.DB.prepare('SELECT id, time_slot, red1, red2, red3, blue1, blue2, blue3 FROM scout_schedule ORDER BY id ASC').all();
-    return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
+    return jsonOk({ ok: true, results: results || [] });
   }
   if (request.method === 'POST') {
-    if (!(await isLeadOrAdminEmail(email, env))) return jsonErr('Scouting Lead or Admin access required to publish schedules.', 403);
+    if (!(await isLeadOrAdminEmail(email, env))) {
+      return jsonErr('Scouting Lead or Admin access required to publish schedules.', 403);
+    }
     const { body, error } = await parseJsonBody(request);
     if (error) return error;
-    const rows = Array.isArray(body.rows) ? body.rows : [];
+    if (!Array.isArray(body.rows)) return jsonErr('rows must be an array.', 400);
+    for (let i = 0; i < body.rows.length; i++) {
+      if (!isPlainObject(body.rows[i])) {
+        return jsonErr(`rows[${i}] must be a plain object.`, 400);
+      }
+    }
     const stmts = [env.DB.prepare('DELETE FROM scout_schedule')];
-    for (const r of rows) {
-      stmts.push(env.DB.prepare('INSERT INTO scout_schedule (time_slot, red1, red2, red3, blue1, blue2, blue3) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .bind(String(r.time_slot || ''), String(r.red1 || ''), String(r.red2 || ''), String(r.red3 || ''), String(r.blue1 || ''), String(r.blue2 || ''), String(r.blue3 || '')));
+    for (const r of body.rows) {
+      stmts.push(
+        env.DB.prepare('INSERT INTO scout_schedule (time_slot, red1, red2, red3, blue1, blue2, blue3) VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .bind(
+            String(r.time_slot || ''),
+            String(r.red1 || ''),
+            String(r.red2 || ''),
+            String(r.red3 || ''),
+            String(r.blue1 || ''),
+            String(r.blue2 || ''),
+            String(r.blue3 || '')
+          )
+      );
     }
     await env.DB.batch(stmts);
-    return Response.json({ ok: true, count: rows.length });
+    return jsonOk({ ok: true, count: body.rows.length });
   }
   return jsonErr('Method not allowed.', 405);
+}
+
+async function handleUsers(request, url, env) {
+  if (!['GET', 'POST', 'DELETE'].includes(request.method)) {
+    return jsonErr('Method not allowed.', 405);
+  }
+  const { email: caller, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
+
+  if (request.method === 'GET') {
+    if (!(await isLeadOrAdminEmail(caller, env))) return jsonErr('Scouting Lead or Admin access required.', 403);
+    const { results } = await env.DB.prepare('SELECT email, name, role FROM team_users ORDER BY email ASC').all();
+    return jsonOk({ ok: true, users: results || [] });
+  }
+  if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+  if (request.method === 'POST') {
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
+    if (body.users !== undefined) {
+      if (!Array.isArray(body.users)) return jsonErr('users must be an array.', 400);
+      const upserts = new Map();
+      let skipped = 0;
+      for (const u of body.users) {
+        if (!isPlainObject(u)) { skipped++; continue; }
+        const email = typeof u.email === 'string' ? u.email.toLowerCase().trim() : '';
+        if (!EMAIL_RE.test(email)) { skipped++; continue; }
+        if (u.role !== undefined && !VALID_ROLES.includes(u.role)) { skipped++; continue; }
+        const role = u.role === undefined ? 'scout' : u.role;
+        const name = String(u.name || '').trim() || email.split('@')[0];
+        if (email === caller && role !== 'admin') {
+          return jsonErr('You cannot demote yourself from Admin.', 400);
+        }
+        upserts.set(email, { email, name, role });
+      }
+      const stmts = [];
+      for (const u of upserts.values()) {
+        stmts.push(env.DB.prepare('DELETE FROM team_users WHERE LOWER(email) = ?').bind(u.email));
+        stmts.push(env.DB.prepare('INSERT INTO team_users (email, name, role) VALUES (?, ?, ?)').bind(u.email, u.name, u.role));
+      }
+      if (stmts.length) await env.DB.batch(stmts);
+      return jsonOk({ ok: true, count: upserts.size, skipped });
+    }
+    const email = typeof body.email === 'string' ? body.email.toLowerCase().trim() : '';
+    if (!EMAIL_RE.test(email)) return jsonErr('Valid email is required.', 400);
+    if (body.role !== undefined && !VALID_ROLES.includes(body.role)) {
+      return jsonErr(`Invalid role "${String(body.role)}". Expected one of: ${VALID_ROLES.join(', ')}.`, 400);
+    }
+    const role = body.role === undefined ? 'scout' : body.role;
+    const name = String(body.name || '').trim() || email.split('@')[0];
+    if (email === caller && role !== 'admin') {
+      return jsonErr('You cannot demote yourself from Admin.', 400);
+    }
+    await env.DB.batch([
+      env.DB.prepare('DELETE FROM team_users WHERE LOWER(email) = ?').bind(email),
+      env.DB.prepare('INSERT INTO team_users (email, name, role) VALUES (?, ?, ?)').bind(email, name, role)
+    ]);
+    return jsonOk({ ok: true, user: { email, name, role } });
+  }
+  if (request.method === 'DELETE') {
+    const target = (url.searchParams.get('email') || '').toLowerCase().trim();
+    if (!target) return jsonErr('Missing ?email= parameter.', 400);
+    if (target === caller) return jsonErr('You cannot delete your own Admin account.', 400);
+    const info = await env.DB.prepare('DELETE FROM team_users WHERE LOWER(email) = ?').bind(target).run();
+    if (!info.meta?.changes) return jsonErr('User not found.', 404);
+    return jsonOk({ ok: true });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+async function handleAudit(request, env) {
+  if (!['GET', 'POST', 'DELETE'].includes(request.method)) {
+    return jsonErr('Method not allowed.', 405);
+  }
+  const { email: caller, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
+  if (request.method === 'GET') {
+    if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+    await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
+    const { results } = await env.DB.prepare('SELECT id, actor, action, created_at FROM audit_log ORDER BY id DESC LIMIT 50').all();
+    return jsonOk({ ok: true, results: results || [] });
+  }
+  if (request.method === 'POST') {
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
+    if (typeof body.action !== 'string') return jsonErr('action must be a non-empty string.', 400);
+    const action = truncateCodePoints(body.action.trim(), MAX_AUDIT_ACTION_LEN);
+    if (!action) return jsonErr('action is required.', 400);
+    await insertAuditRow(env.DB, caller, action);
+    return jsonOk({ ok: true }, 201);
+  }
+  if (request.method === 'DELETE') {
+    if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+    await env.DB.prepare('DELETE FROM audit_log').run();
+    return jsonOk({ ok: true });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+async function handleSettings(request, env) {
+  if (!['GET', 'POST'].includes(request.method)) {
+    return jsonErr('Method not allowed.', 405);
+  }
+  const { email, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
+  if (request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT key, value FROM app_settings').all();
+    const map = {};
+    (results || []).forEach(r => { map[r.key] = r.value; });
+    const events = map.events ? parseJsonColumn(map.events, 'app_settings.events', 'array') : [];
+    const scoutingMetrics = map.scouting_metrics
+      ? parseJsonColumn(map.scouting_metrics, 'app_settings.scouting_metrics', 'array')
+      : null;
+    const leaderboardCols = map.leaderboard_cols
+      ? parseJsonColumn(map.leaderboard_cols, 'app_settings.leaderboard_cols', 'array')
+      : null;
+    const lockedEvents = map.locked_events
+      ? parseJsonColumn(map.locked_events, 'app_settings.locked_events', 'array')
+      : [];
+    return jsonOk({
+      ok: true,
+      active_event: map.active_event || '',
+      events,
+      theme_color: map.theme_color || '',
+      theme_mode: map.theme_mode || '',
+      scouting_metrics: scoutingMetrics,
+      scouting_metrics_updated_at: map.scouting_metrics_updated_at || '',
+      leaderboard_cols: leaderboardCols,
+      locked_events: lockedEvents
+    });
+  }
+  if (request.method === 'POST') {
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
+    const hasLeadFields = body.leaderboard_cols !== undefined || body.scouting_metrics !== undefined;
+    const hasAdminFields = body.active_event !== undefined || body.events !== undefined || body.theme_color !== undefined || body.theme_mode !== undefined || body.locked_events !== undefined;
+    if (hasLeadFields && !hasAdminFields) {
+      if (!(await isLeadOrAdminEmail(email, env))) {
+        return jsonErr('Scouting Lead or Admin access required to update form or leaderboard settings.', 403);
+      }
+    } else if (!(await isAdminEmail(email, env))) {
+      return jsonErr('Admin access required to update settings.', 403);
+    }
+
+    const stmts = [];
+    if (body.active_event !== undefined) {
+      if (typeof body.active_event !== 'string') return jsonErr('active_event must be a string.', 400);
+      const activeEvent = body.active_event.trim();
+      if (activeEvent && !validateEventKey(activeEvent)) {
+        return jsonErr('Invalid active_event key format.', 400);
+      }
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('active_event', activeEvent));
+    }
+    if (body.events !== undefined) {
+      if (!Array.isArray(body.events)) return jsonErr('events must be an array.', 400);
+      const cleanEvents = [];
+      for (let i = 0; i < body.events.length; i++) {
+        const item = body.events[i];
+        if (typeof item === 'string') {
+          const k = item.trim();
+          if (!validateEventKey(k)) return jsonErr(`events[${i}] is not a valid event key.`, 400);
+          cleanEvents.push(k);
+        } else if (isPlainObject(item)) {
+          if (!validateEventKey(item.key)) return jsonErr(`events[${i}].key is not a valid event key.`, 400);
+          if (item.label !== undefined && typeof item.label !== 'string') {
+            return jsonErr(`events[${i}].label must be a string.`, 400);
+          }
+          cleanEvents.push({ key: item.key.trim(), label: item.label !== undefined ? item.label : item.key.trim() });
+        } else {
+          return jsonErr(`events[${i}] must be a valid event key string or object.`, 400);
+        }
+      }
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('events', JSON.stringify(cleanEvents)));
+    }
+    if (body.theme_color !== undefined) {
+      if (typeof body.theme_color !== 'string' || !HEX_COLOR_RE.test(body.theme_color.trim())) {
+        return jsonErr('theme_color must be a valid hex color (#rgb or #rrggbb).', 400);
+      }
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_color', body.theme_color.trim()));
+    }
+    if (body.theme_mode !== undefined) {
+      if (body.theme_mode !== 'dark' && body.theme_mode !== 'light') {
+        return jsonErr('theme_mode must be "dark" or "light".', 400);
+      }
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_mode', body.theme_mode));
+    }
+    if (body.scouting_metrics !== undefined) {
+      if (!Array.isArray(body.scouting_metrics)) return jsonErr('scouting_metrics must be an array.', 400);
+      for (let i = 0; i < body.scouting_metrics.length; i++) {
+        const m = body.scouting_metrics[i];
+        if (!isPlainObject(m) || typeof m.name !== 'string' || !m.name.trim() || !['match', 'pit'].includes(m.target) || typeof m.type !== 'string' || !m.type.trim()) {
+          return jsonErr(`scouting_metrics[${i}] must be an object with non-empty name, target ("match"|"pit"), and type.`, 400);
+        }
+      }
+      const serverUpdatedAt = new Date().toISOString();
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics', JSON.stringify(body.scouting_metrics)));
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics_updated_at', serverUpdatedAt));
+    }
+    if (body.leaderboard_cols !== undefined) {
+      if (!Array.isArray(body.leaderboard_cols)) return jsonErr('leaderboard_cols must be an array.', 400);
+      const cleanCols = [];
+      for (let i = 0; i < body.leaderboard_cols.length; i++) {
+        const col = body.leaderboard_cols[i];
+        if (typeof col !== 'string' || !col.trim()) {
+          return jsonErr(`leaderboard_cols[${i}] must be a non-empty string.`, 400);
+        }
+        cleanCols.push(col.trim());
+      }
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('leaderboard_cols', JSON.stringify(cleanCols)));
+    }
+    if (body.locked_events !== undefined) {
+      if (!Array.isArray(body.locked_events)) return jsonErr('locked_events must be an array.', 400);
+      const cleanLocked = [];
+      for (let i = 0; i < body.locked_events.length; i++) {
+        const evKey = body.locked_events[i];
+        if (!validateEventKey(evKey)) {
+          return jsonErr(`locked_events[${i}] must be a valid event key string.`, 400);
+        }
+        cleanLocked.push(evKey.trim());
+      }
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('locked_events', JSON.stringify(cleanLocked)));
+    }
+    if (!stmts.length) return jsonErr('No valid settings fields provided.', 400);
+    await env.DB.batch(stmts);
+    return jsonOk({ ok: true });
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+function parsePicklistVal(rawVal) {
+  if (rawVal === null || rawVal === undefined || rawVal === '') {
+    return { picked: [], notes: {}, overrides: {} };
+  }
+  const parsed = parseJsonColumn(rawVal, 'app_settings.picklist', 'object-or-array');
+  if (Array.isArray(parsed)) {
+    return { picked: parsed, notes: {}, overrides: {} };
+  }
+  if (parsed.picked !== undefined && !Array.isArray(parsed.picked)) {
+    throw new Error('Corrupted data in app_settings.picklist: picked must be an array.');
+  }
+  if (parsed.notes !== undefined && !isPlainObject(parsed.notes)) {
+    throw new Error('Corrupted data in app_settings.picklist: notes must be an object.');
+  }
+  if (parsed.overrides !== undefined && !isPlainObject(parsed.overrides)) {
+    throw new Error('Corrupted data in app_settings.picklist: overrides must be an object.');
+  }
+  return {
+    picked: parsed.picked || [],
+    notes: parsed.notes || {},
+    overrides: parsed.overrides || {}
+  };
+}
+
+async function loadPicklistRow(db, eventKey) {
+  const res = await db.prepare('SELECT key, value FROM app_settings WHERE LOWER(key) = LOWER(?)').bind('picklist_picked_' + eventKey).all();
+  const rows = Array.isArray(res?.results) ? res.results : [];
+  if (rows.length > 1) {
+    throw new Error(`Duplicate case-variant picklist rows detected for event "${eventKey}" in app_settings.`);
+  }
+  return rows.length === 1 ? rows[0] : null;
+}
+
+function validateMapKeys(obj, label) {
+  const seen = new Set();
+  const entries = [];
+  for (const rawKey of Object.keys(obj)) {
+    if (!Object.prototype.hasOwnProperty.call(obj, rawKey)) continue;
+    if (FORBIDDEN_KEYS.has(rawKey)) {
+      return { entries: null, error: jsonErr(`Forbidden key "${rawKey}" in ${label}.`, 400) };
+    }
+    const k = rawKey.trim();
+    if (!k) return { entries: null, error: jsonErr(`${label} keys must be non-empty strings.`, 400) };
+    if (FORBIDDEN_KEYS.has(k)) {
+      return { entries: null, error: jsonErr(`Forbidden key "${k}" in ${label}.`, 400) };
+    }
+    if (seen.has(k)) {
+      return { entries: null, error: jsonErr(`Duplicate key "${k}" in ${label} after trimming.`, 400) };
+    }
+    seen.add(k);
+    entries.push([k, obj[rawKey]]);
+  }
+  return { entries, error: null };
+}
+
+async function handlePicklist(request, url, env) {
+  if (!['GET', 'POST'].includes(request.method)) {
+    return jsonErr('Method not allowed.', 405);
+  }
+  const { email: caller, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
+  const rawEv = url.searchParams.get('event');
+  const ev = (rawEv || '').trim();
+
+  if (request.method === 'GET') {
+    if (!ev) return jsonOk({ ok: true, picked: [], notes: {}, overrides: {} });
+    const row = await loadPicklistRow(env.DB, ev);
+    const { picked, notes, overrides } = parsePicklistVal(row?.value);
+    return jsonOk({ ok: true, picked, notes, overrides });
+  }
+  if (request.method === 'POST') {
+    const { body, error } = await parseJsonBody(request);
+    if (error) return error;
+    const rawEventKey = (body.event_key !== undefined && body.event_key !== '') ? body.event_key : (rawEv || '');
+    if (typeof rawEventKey !== 'string' || !rawEventKey) return jsonErr('event_key is required.', 400);
+    if (!validateEventKey(rawEventKey)) return jsonErr('Invalid event_key format.', 400);
+    const eventKey = rawEventKey;
+    if (await isEventLocked(env.DB, eventKey)) {
+      return jsonErr(`Event "${eventKey}" is archived/locked (read-only).`, 423);
+    }
+
+    let validatedPicked = null;
+    if (body.picked !== undefined) {
+      if (!Array.isArray(body.picked)) return jsonErr('picked must be an array.', 400);
+      const cleanPicked = [];
+      for (let i = 0; i < body.picked.length; i++) {
+        const el = body.picked[i];
+        if (typeof el === 'number') {
+          if (!Number.isSafeInteger(el) || el <= 0) {
+            return jsonErr(`picked[${i}] must be a positive integer or non-empty string.`, 400);
+          }
+          cleanPicked.push(String(el));
+        } else if (typeof el === 'string') {
+          const trimmed = el.trim();
+          if (!trimmed || /[\x00-\x1f\x7f]/.test(el)) {
+            return jsonErr(`picked[${i}] must be a non-empty string without control characters.`, 400);
+          }
+          cleanPicked.push(trimmed);
+        } else {
+          return jsonErr(`picked[${i}] must be a positive integer or non-empty string.`, 400);
+        }
+      }
+      validatedPicked = cleanPicked;
+    }
+
+    let validatedNoteEntries = null;
+    if (body.notes !== undefined) {
+      if (!isPlainObject(body.notes)) return jsonErr('notes must be a plain object.', 400);
+      const { entries, error: keyErr } = validateMapKeys(body.notes, 'notes');
+      if (keyErr) return keyErr;
+      validatedNoteEntries = entries;
+    }
+
+    let validatedOverrideEntries = null;
+    if (body.overrides !== undefined) {
+      if (!isPlainObject(body.overrides)) return jsonErr('overrides must be a plain object.', 400);
+      const { entries, error: keyErr } = validateMapKeys(body.overrides, 'overrides');
+      if (keyErr) return keyErr;
+      validatedOverrideEntries = entries;
+    }
+
+    const isLead = await isLeadOrAdminEmail(caller, env);
+    let authoritativeBy = null;
+    if (isLead && validatedOverrideEntries !== null) {
+      const callerRow = await env.DB.prepare('SELECT name FROM team_users WHERE LOWER(email) = ?').bind(caller).first();
+      authoritativeBy = truncateCodePoints(String(callerRow?.name || caller).trim(), 120) || truncateCodePoints(caller, 120);
+    }
+
+    const MAX_CAS_ATTEMPTS = 3;
+    for (let attempt = 0; attempt < MAX_CAS_ATTEMPTS; attempt++) {
+      const existingRow = await loadPicklistRow(env.DB, eventKey);
+      const prev = parsePicklistVal(existingRow?.value);
+
+      const picked = validatedPicked !== null ? validatedPicked : prev.picked;
+
+      let notes = prev.notes;
+      if (body.notes !== undefined) {
+        const notesChanged = canonicalize(body.notes) !== canonicalize(prev.notes);
+        if (!isLead && notesChanged) {
+          return jsonErr('Scouting Lead or Admin access required to modify picklist notes.', 403);
+        }
+        if (isLead) {
+          const cleanNotes = Object.create(null);
+          for (const [k, v] of validatedNoteEntries) {
+            if (typeof v !== 'string') return jsonErr(`notes["${k}"] must be a string.`, 400);
+            cleanNotes[k] = v;
+          }
+          notes = cleanNotes;
+        }
+      }
+
+      let overrides = prev.overrides;
+      if (body.overrides !== undefined) {
+        const overridesChanged = canonicalize(body.overrides) !== canonicalize(prev.overrides);
+        if (!isLead && overridesChanged) {
+          return jsonErr('Scouting Lead or Admin access required to modify picklist DNP overrides.', 403);
+        }
+        if (isLead) {
+          const cleanOverrides = Object.create(null);
+          for (const [k, v] of validatedOverrideEntries) {
+            if (!isPlainObject(v)) return jsonErr(`overrides["${k}"] must be a plain object.`, 400);
+            if (v.mode !== 'un-dnp' && v.mode !== 'force-dnp') {
+              return jsonErr(`overrides["${k}"].mode must be "un-dnp" or "force-dnp".`, 400);
+            }
+            if (typeof v.reason !== 'string' || !v.reason.trim()) {
+              return jsonErr(`overrides["${k}"].reason must be a non-empty string.`, 400);
+            }
+            const reason = truncateCodePoints(v.reason.trim(), 200);
+            const prevOv = Object.prototype.hasOwnProperty.call(prev.overrides, k) ? prev.overrides[k] : undefined;
+            const sameExisting = isPlainObject(prevOv) && prevOv.mode === v.mode && prevOv.reason === reason && typeof prevOv.by === 'string' && prevOv.by.trim();
+            cleanOverrides[k] = {
+              mode: v.mode,
+              reason,
+              by: sameExisting ? prevOv.by : authoritativeBy
+            };
+          }
+          overrides = cleanOverrides;
+        }
+      }
+
+      const storageKey = existingRow?.key || ('picklist_picked_' + eventKey);
+      const nextVal = JSON.stringify({ picked, notes, overrides });
+      let info;
+      if (existingRow && existingRow.value !== undefined && existingRow.value !== null) {
+        info = await env.DB.prepare('UPDATE app_settings SET value = ? WHERE key = ? AND value = ?')
+          .bind(nextVal, storageKey, existingRow.value).run();
+      } else if (existingRow) {
+        info = await env.DB.prepare('UPDATE app_settings SET value = ? WHERE key = ? AND value IS NULL')
+          .bind(nextVal, storageKey).run();
+      } else {
+        info = await env.DB.prepare('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)')
+          .bind(storageKey, nextVal).run();
+      }
+      if (info.meta?.changes) {
+        return jsonOk({ ok: true, picked, notes, overrides });
+      }
+    }
+    return jsonErr('Concurrent picklist update detected. Please retry.', 409);
+  }
+  return jsonErr('Method not allowed.', 405);
+}
+
+async function handleD1Stats(request, env) {
+  if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
+  const { email: caller, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
+  if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+  const tables = ['team_users', 'app_settings', 'scouting_matches', 'pit_reports', 'scout_schedule', 'audit_log'];
+  const batchRes = await env.DB.batch(tables.map(t => env.DB.prepare(`SELECT COUNT(*) AS count FROM ${t}`)));
+  const counts = {};
+  tables.forEach((t, idx) => {
+    const row = batchRes[idx]?.results?.[0];
+    counts[t] = row ? Number(row.count || 0) : 0;
+  });
+  return jsonOk({ ok: true, counts });
+}
+
+async function handleReset(request, url, env) {
+  if (request.method !== 'DELETE') return jsonErr('Method not allowed.', 405);
+  const { email, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
+  if (!(await isAdminEmail(email, env))) return jsonErr('Admin access required to delete all D1 data.', 403);
+  const ev = (url.searchParams.get('event') || '').trim();
+  if (ev) {
+    const lockedEvents = await getLockedEventsList(env.DB);
+    const evLower = ev.toLowerCase();
+    const filteredLocked = lockedEvents.filter(k => String(k).toLowerCase() !== evLower);
+    const stmts = [
+      env.DB.prepare('DELETE FROM scouting_matches WHERE LOWER(event_key) = LOWER(?)').bind(ev),
+      env.DB.prepare('DELETE FROM pit_reports WHERE LOWER(event_key) = LOWER(?)').bind(ev),
+      env.DB.prepare('DELETE FROM app_settings WHERE LOWER(key) = LOWER(?)').bind('picklist_picked_' + ev)
+    ];
+    if (filteredLocked.length !== lockedEvents.length) {
+      stmts.push(
+        env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)')
+          .bind('locked_events', JSON.stringify(filteredLocked))
+      );
+    }
+    await env.DB.batch(stmts);
+    return jsonOk({ ok: true, deletedEvent: ev });
+  }
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM scouting_matches'),
+    env.DB.prepare('DELETE FROM pit_reports'),
+    env.DB.prepare('DELETE FROM scout_schedule'),
+    env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'picklist_picked_%'")
+  ]);
+  return jsonOk({ ok: true, message: 'All D1 scouting data deleted.' });
 }
 
 export default {
-  async fetch(request, env, ctx) {
+  async fetch(request, env) {
     const url = new URL(request.url);
+    const isApiPath = url.pathname === '/api' || url.pathname.startsWith('/api/');
     const isDisabled = String(env.SITE_ENABLED || '').trim().toLowerCase() === 'false';
 
     if (isDisabled) {
-      if (url.pathname.startsWith('/api/')) return jsonErr('Site is currently unavailable.', 503);
+      if (isApiPath) return jsonErr('Site is currently unavailable.', 503);
       return new Response(
         `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /><title>Site Unavailable</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#94a3b8;font-family:system-ui,sans-serif}.box{text-align:center;padding:2rem}h1{color:#e2e8f0;font-size:1.25rem;margin:0 0 .5rem}</style></head><body><div class="box"><h1>Site Unavailable</h1><p>This service is currently offline.</p></div></body></html>`,
-        { status: 503, headers: { 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store' } }
+        { status: 503, headers: { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store' } }
       );
     }
 
     try {
       if (url.pathname === '/api/auth') return await handleAuth(request, env);
-      if (url.pathname === '/api/users') {
-        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-        const caller = extractAccessEmail(request);
-        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        await ensureSchema(env.DB);
-
-        if (request.method === 'GET') {
-          if (!(await isLeadOrAdminEmail(caller, env))) return jsonErr('Scouting Lead or Admin access required.', 403);
-          const { results } = await env.DB.prepare('SELECT email, name, role FROM team_users ORDER BY email ASC').all();
-          return Response.json({ ok: true, users: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
-        }
-        if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
-        if (request.method === 'POST') {
-          const { body, error } = await parseJsonBody(request);
-          if (error) return error;
-          if (Array.isArray(body.users)) {
-            const stmts = [];
-            for (const u of body.users) {
-              const email = String(u?.email || '').toLowerCase().trim();
-              if (!email || !email.includes('@')) continue;
-              const name = String(u?.name || '').trim() || email.split('@')[0];
-              const role = ['scout', 'scouting_lead', 'admin'].includes(u?.role) ? u.role : 'scout';
-              if (email === caller && role !== 'admin') {
-                return jsonErr('You cannot demote yourself from Admin.', 400);
-              }
-              stmts.push(env.DB.prepare('INSERT OR REPLACE INTO team_users (email, name, role) VALUES (?, ?, ?)').bind(email, name, role));
-            }
-            if (stmts.length) await env.DB.batch(stmts);
-            return Response.json({ ok: true, count: stmts.length });
-          }
-          const email = String(body.email || '').toLowerCase().trim();
-          const name = String(body.name || '').trim() || (email ? email.split('@')[0] : '');
-          const role = ['scout', 'scouting_lead', 'admin'].includes(body.role) ? body.role : 'scout';
-          if (!email || !email.includes('@')) return jsonErr('Valid email is required.', 400);
-          if (email === caller && role !== 'admin') {
-            return jsonErr('You cannot demote yourself from Admin.', 400);
-          }
-          await env.DB.prepare('INSERT OR REPLACE INTO team_users (email, name, role) VALUES (?, ?, ?)')
-            .bind(email, name, role).run();
-          return Response.json({ ok: true, user: { email, name, role } });
-        }
-        if (request.method === 'DELETE') {
-          const target = (url.searchParams.get('email') || '').toLowerCase().trim();
-          if (!target) return jsonErr('Missing ?email= parameter.', 400);
-          if (target === caller) return jsonErr('You cannot delete your own Admin account.', 400);
-          await env.DB.prepare('DELETE FROM team_users WHERE LOWER(email) = ?').bind(target).run();
-          return Response.json({ ok: true });
-        }
-        return jsonErr('Method not allowed.', 405);
-      }
-      if (url.pathname === '/api/audit') {
-        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-        const caller = extractAccessEmail(request);
-        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        await ensureSchema(env.DB);
-        if (request.method === 'GET') {
-          if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
-          await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
-          const { results } = await env.DB.prepare('SELECT id, actor, action, created_at FROM audit_log ORDER BY id DESC LIMIT 50').all();
-          return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
-        }
-        if (request.method === 'POST') {
-          const { body, error } = await parseJsonBody(request);
-          if (error) return error;
-          const action = String(body.action || '').trim();
-          if (!action) return jsonErr('action is required.', 400);
-          await insertAuditRow(env.DB, caller, action);
-          return Response.json({ ok: true }, { status: 201 });
-        }
-        if (request.method === 'DELETE') {
-          if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
-          await env.DB.prepare('DELETE FROM audit_log').run();
-          return Response.json({ ok: true });
-        }
-        return jsonErr('Method not allowed.', 405);
-      }
-      if (url.pathname === '/api/settings') {
-        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-        const email = extractAccessEmail(request);
-        if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        await ensureSchema(env.DB);
-        if (request.method === 'GET') {
-          const { results } = await env.DB.prepare('SELECT key, value FROM app_settings').all();
-          const map = {};
-          (results || []).forEach(r => { map[r.key] = r.value; });
-          let events = [];
-          let scoutingMetrics = null;
-          let leaderboardCols = null;
-          let lockedEvents = [];
-          try { events = JSON.parse(map.events || '[]'); } catch (_) {}
-          try { if (map.scouting_metrics) scoutingMetrics = JSON.parse(map.scouting_metrics); } catch (_) {}
-          try { if (map.leaderboard_cols) leaderboardCols = JSON.parse(map.leaderboard_cols); } catch (_) {}
-          try { if (map.locked_events) lockedEvents = JSON.parse(map.locked_events); } catch (_) {}
-          return Response.json({
-            ok: true,
-            active_event: map.active_event || '',
-            events,
-            theme_color: map.theme_color || '',
-            theme_mode: map.theme_mode || '',
-            scouting_metrics: scoutingMetrics,
-            scouting_metrics_updated_at: map.scouting_metrics_updated_at || '',
-            leaderboard_cols: leaderboardCols,
-            locked_events: Array.isArray(lockedEvents) ? lockedEvents : []
-          }, { headers: { 'Cache-Control': 'no-store' } });
-        }
-        if (request.method === 'POST') {
-          const { body, error } = await parseJsonBody(request);
-          if (error) return error;
-          const onlyLeadSettings = (Array.isArray(body.leaderboard_cols) || Array.isArray(body.scouting_metrics)) && body.active_event === undefined && !Array.isArray(body.events) && body.theme_color === undefined && body.theme_mode === undefined && !Array.isArray(body.locked_events);
-          if (onlyLeadSettings) {
-            if (!(await isLeadOrAdminEmail(email, env))) return jsonErr('Scouting Lead or Admin access required to update form or leaderboard settings.', 403);
-          } else if (!(await isAdminEmail(email, env))) {
-            return jsonErr('Admin access required to update settings.', 403);
-          }
-          const stmts = [];
-          if (body.active_event !== undefined) {
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('active_event', String(body.active_event || '').trim()));
-          }
-          if (Array.isArray(body.events)) {
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('events', JSON.stringify(body.events)));
-          }
-          if (typeof body.theme_color === 'string' && body.theme_color.trim()) {
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_color', body.theme_color.trim()));
-          }
-          if (body.theme_mode === 'dark' || body.theme_mode === 'light') {
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_mode', body.theme_mode));
-          }
-          if (Array.isArray(body.scouting_metrics)) {
-            const rawUpdatedAt = String(body.scouting_metrics_updated_at || '').trim();
-            const parsedMs = rawUpdatedAt ? Date.parse(rawUpdatedAt) : NaN;
-            const safeUpdatedAt = Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : new Date().toISOString();
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics', JSON.stringify(body.scouting_metrics)));
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics_updated_at', safeUpdatedAt));
-          }
-          if (Array.isArray(body.leaderboard_cols)) {
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('leaderboard_cols', JSON.stringify(body.leaderboard_cols.map(String))));
-          }
-          if (Array.isArray(body.locked_events)) {
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('locked_events', JSON.stringify(body.locked_events.map(String))));
-          }
-          if (stmts.length) await env.DB.batch(stmts);
-          return Response.json({ ok: true });
-        }
-        return jsonErr('Method not allowed.', 405);
-      }
+      if (url.pathname === '/api/users') return await handleUsers(request, url, env);
+      if (url.pathname === '/api/audit') return await handleAudit(request, env);
+      if (url.pathname === '/api/settings') return await handleSettings(request, env);
       if (url.pathname === '/api/tba') {
+        if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
         if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        await ensureSchema(env.DB);
         return await handleTba(url, env);
       }
       if (url.pathname === '/api/nexus') {
+        if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
         if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        await ensureSchema(env.DB);
         return await handleNexus(url, env);
       }
       if (url.pathname === '/api/statbotics') {
+        if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
         if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
         return await handleStatbotics(url);
       }
-      if (url.pathname === '/api/scout') { await ensureSchema(env.DB); return await handleScout(request, url, env); }
-      if (url.pathname === '/api/pit') { await ensureSchema(env.DB); return await handlePit(request, url, env); }
-      if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
-      if (url.pathname === '/api/picklist') {
-        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-        const caller = extractAccessEmail(request);
-        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        await ensureSchema(env.DB);
-        const ev = (url.searchParams.get('event') || '').trim();
-        const parsePicklistVal = rawVal =>{
-          let picked = [], notes = {}, overrides = {};
-          try {
-            if (rawVal) {
-              const parsed = JSON.parse(rawVal);
-              if (Array.isArray(parsed)) picked = parsed;
-              else if (parsed && typeof parsed === 'object') {
-                if (Array.isArray(parsed.picked)) picked = parsed.picked;
-                if (parsed.notes && typeof parsed.notes === 'object' && !Array.isArray(parsed.notes)) notes = parsed.notes;
-                if (parsed.overrides && typeof parsed.overrides === 'object' && !Array.isArray(parsed.overrides)) overrides = parsed.overrides;
-              }
-            }
-          } catch (_) {}
-          return { picked, notes, overrides };
-        };
-        if (request.method === 'GET') {
-          if (!ev) return Response.json({ ok: true, picked: [], notes: {}, overrides: {} }, { headers: { 'Cache-Control': 'no-store' } });
-          const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('picklist_picked_' + ev).first();
-          const { picked, notes, overrides } = parsePicklistVal(row?.value);
-          return Response.json({ ok: true, picked, notes, overrides }, { headers: { 'Cache-Control': 'no-store' } });
-        }
-        if (request.method === 'POST') {
-          const { body, error } = await parseJsonBody(request);
-          if (error) return error;
-          const eventKey = String(body.event_key || ev || '').trim();
-          if (!eventKey) return jsonErr('event_key is required.', 400);
-          if (await isEventLocked(env.DB, eventKey)) return jsonErr(`Event "${eventKey}" is archived/locked (read-only).`, 423);
-          const existingRow = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('picklist_picked_' + eventKey).first();
-          const prev = parsePicklistVal(existingRow?.value);
-          const isLead = await isLeadOrAdminEmail(caller, env);
-          const picked = Array.isArray(body.picked) ? body.picked.map(String) : [];
-          const notes = (isLead && body.notes !== undefined && body.notes && typeof body.notes === 'object' && !Array.isArray(body.notes))
-            ? body.notes
-            : prev.notes;
-          let overrides = prev.overrides;
-          if (isLead && body.overrides !== undefined && body.overrides && typeof body.overrides === 'object' && !Array.isArray(body.overrides)) {
-            const cleanOverrides = {};
-            for (const [k, v] of Object.entries(body.overrides)) {
-              if (!v || typeof v !== 'object') continue;
-              if (v.mode !== 'un-dnp' && v.mode !== 'force-dnp') continue;
-              const reason = String(v.reason || '').trim().slice(0, 200);
-              if (!reason) continue;
-              cleanOverrides[String(k)] = {
-                mode: v.mode,
-                reason,
-                by: String(v.by || caller).slice(0, 120)
-              };
-            }
-            overrides = cleanOverrides;
-          }
-          await env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)')
-            .bind('picklist_picked_' + eventKey, JSON.stringify({ picked, notes, overrides })).run();
-          return Response.json({ ok: true, picked, notes, overrides });
-        }
-        return jsonErr('Method not allowed.', 405);
-      }
-      if (url.pathname === '/api/d1-stats' && request.method === 'GET') {
-        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-        const caller = extractAccessEmail(request);
-        if (!caller) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        await ensureSchema(env.DB);
-        if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
-        const tables = ['team_users', 'app_settings', 'scouting_matches', 'pit_reports', 'scout_schedule', 'audit_log'];
-        const batchRes = await env.DB.batch(tables.map(t => env.DB.prepare(`SELECT COUNT(*) AS count FROM ${t}`)));
-        const counts = {};
-        tables.forEach((t, idx) => {
-          const row = batchRes[idx]?.results?.[0];
-          counts[t] = row ? Number(row.count || 0) : 0;
-        });
-        return Response.json({ ok: true, counts }, { headers: { 'Cache-Control': 'no-store' } });
-      }
-      if (url.pathname === '/api/reset' && request.method === 'DELETE') {
-        if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
-        const email = extractAccessEmail(request);
-        if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
-        await ensureSchema(env.DB);
-        if (!(await isAdminEmail(email, env))) return jsonErr('Admin access required to delete all D1 data.', 403);
-        const ev = (url.searchParams.get('event') || '').trim();
-        if (ev) {
-          await env.DB.batch([
-            env.DB.prepare('DELETE FROM scouting_matches WHERE event_key = ?').bind(ev),
-            env.DB.prepare('DELETE FROM pit_reports WHERE event_key = ?').bind(ev),
-            env.DB.prepare('DELETE FROM app_settings WHERE key = ?').bind('picklist_picked_' + ev)
-          ]);
-          return Response.json({ ok: true, deletedEvent: ev });
-        }
-        await env.DB.batch([
-          env.DB.prepare('DELETE FROM scouting_matches'),
-          env.DB.prepare('DELETE FROM pit_reports'),
-          env.DB.prepare('DELETE FROM scout_schedule'),
-          env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'picklist_picked_%'")
-        ]);
-        return Response.json({ ok: true, message: 'All D1 scouting data deleted.' });
-      }
+      if (url.pathname === '/api/scout') return await handleEntryCollection(request, url, env, SCOUT_COLLECTION_CFG);
+      if (url.pathname === '/api/pit') return await handleEntryCollection(request, url, env, PIT_COLLECTION_CFG);
+      if (url.pathname === '/api/schedule') return await handleSchedule(request, env);
+      if (url.pathname === '/api/picklist') return await handlePicklist(request, url, env);
+      if (url.pathname === '/api/d1-stats') return await handleD1Stats(request, env);
+      if (url.pathname === '/api/reset') return await handleReset(request, url, env);
+      if (isApiPath) return jsonErr('API endpoint not found.', 404);
 
       const assetRes = await env.ASSETS.fetch(request);
-      const isNoCacheAsset = url.pathname === '/' || /\.(html|js|css|json)$/i.test(url.pathname) || url.pathname === '/sw.js';
+      const isNoCacheAsset = url.pathname === '/' || /\.(html|js|css|json)$/i.test(url.pathname) || /^\/assets\/.+\.(png|svg|webp|ico)$/i.test(url.pathname);
       if (isNoCacheAsset && assetRes.status === 200) {
-        const headers = new Headers(assetRes.headers);
-        headers.set('Cache-Control', 'no-cache');
-        return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
+        return withResponseHeaders(assetRes, { 'Cache-Control': 'no-cache' });
       }
-      return assetRes;
+      return withResponseHeaders(assetRes);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unexpected server error';
-      if (url.pathname.startsWith('/api/')) return jsonErr(`Server error: ${msg}`, 500);
-      return new Response(`Unexpected server error: ${msg}`, { status: 500, headers: { 'Content-Type': 'text/plain; charset=UTF-8' } });
+      if (isApiPath) return jsonErr(`Server error: ${msg}`, 500);
+      return new Response(`Unexpected server error: ${msg}`, {
+        status: 500,
+        headers: { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=UTF-8', 'Cache-Control': 'no-store' }
+      });
     }
   }
 };
