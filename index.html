@@ -33,7 +33,7 @@
       <div class="nav-menu">
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match', this)">Match</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pit', this)">Pit</button>
-        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('schedule', this)">Schedule</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('schedule', this)">My Shifts</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('scoutdata', this)">Data</button>
       </div>
     </div>
@@ -44,13 +44,13 @@
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('leaderboard', this)">Leaderboard</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('picklist', this)">Picklist</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('comparison', this)">Compare</button>
-        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('set-alliances', this)">Alliances</button>
       </div>
     </div>
     <div class="nav-group">
       <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Strategy ▾</button>
       <div class="nav-menu">
-        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match-schedule', this)">Matches</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match-schedule', this)">Match Schedule</button>
+        <button class="nav-btn auth-only" style="display:none;" onclick="switchView('set-alliances', this)">Alliances</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pitdisplay', this)">Pit Display</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('whiteboard', this)">Whiteboard</button>
       </div>
@@ -58,7 +58,7 @@
     <div class="nav-group">
       <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Lead ▾</button>
       <div class="nav-menu">
-        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('customize-leaderboard', this)">LB Columns</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('customize-leaderboard', this)">Leaderboard Columns</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-scheduler', this)">Scheduler</button>
       </div>
@@ -67,10 +67,10 @@
       <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Admin ▾</button>
       <div class="nav-menu">
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('event-manager', this)">Events</button>
-        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
-        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
-        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-users', this)">Users</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-audit', this)">Audit Log</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-apis', this)">APIs</button>
       </div>
     </div>
