@@ -46,9 +46,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS idx_scouting_matches_event ON scouting_matches(event_key)`),
-    db.prepare(`CREATE INDEX IF NOT EXISTS idx_pit_reports_event ON pit_reports(event_key)`),
-    db.prepare(`DROP TABLE IF EXISTS resources`),
-    db.prepare(`DROP TABLE IF EXISTS inventory_items`)
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_pit_reports_event ON pit_reports(event_key)`)
   ]);
   try { await db.prepare(`ALTER TABLE scouting_matches ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
   try { await db.prepare(`ALTER TABLE pit_reports ADD COLUMN event_key TEXT DEFAULT ''`).run(); } catch (_) {}
@@ -253,6 +251,8 @@ async function isEventLocked(db, eventKey) {
 
 async function handleScout(request, url, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+  const email = extractAccessEmail(request);
+  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'GET') {
     const ev = (url.searchParams.get('event') || '').trim();
     const baseSql = 'SELECT s.id, s.event_key, s.match_num, s.team_num, s.position, s.scout_email, COALESCE(NULLIF(u.name, \'\'), s.scout_email) AS scout_name, s.data_json, s.created_at FROM scouting_matches s LEFT JOIN team_users u ON LOWER(s.scout_email) = LOWER(u.email)';
@@ -262,8 +262,6 @@ async function handleScout(request, url, env) {
     const { results } = await stmt.all();
     return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
   }
-  const email = extractAccessEmail(request);
-  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'POST') {
     const { body, error } = await parseJsonBody(request);
     if (error) return error;
@@ -290,6 +288,8 @@ async function handleScout(request, url, env) {
 
 async function handlePit(request, url, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+  const email = extractAccessEmail(request);
+  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'GET') {
     const ev = (url.searchParams.get('event') || '').trim();
     const baseSql = 'SELECT p.id, p.event_key, p.team_num, p.scout_email, COALESCE(NULLIF(u.name, \'\'), p.scout_email) AS scout_name, p.data_json, p.created_at FROM pit_reports p LEFT JOIN team_users u ON LOWER(p.scout_email) = LOWER(u.email)';
@@ -299,8 +299,6 @@ async function handlePit(request, url, env) {
     const { results } = await stmt.all();
     return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
   }
-  const email = extractAccessEmail(request);
-  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'POST') {
     const { body, error } = await parseJsonBody(request);
     if (error) return error;
@@ -323,12 +321,12 @@ async function handlePit(request, url, env) {
 
 async function handleSchedule(request, env) {
   if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+  const email = extractAccessEmail(request);
+  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'GET') {
     const { results } = await env.DB.prepare('SELECT id, time_slot, red1, red2, red3, blue1, blue2, blue3 FROM scout_schedule ORDER BY id ASC').all();
     return Response.json({ ok: true, results: results || [] }, { headers: { 'Cache-Control': 'no-store' } });
   }
-  const email = extractAccessEmail(request);
-  if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
   if (request.method === 'POST') {
     if (!(await isLeadOrAdminEmail(email, env))) return jsonErr('Scouting Lead or Admin access required to publish schedules.', 403);
     const { body, error } = await parseJsonBody(request);
@@ -382,6 +380,9 @@ export default {
               if (!email || !email.includes('@')) continue;
               const name = String(u?.name || '').trim() || email.split('@')[0];
               const role = ['scout', 'scouting_lead', 'admin'].includes(u?.role) ? u.role : 'scout';
+              if (email === caller && role !== 'admin') {
+                return jsonErr('You cannot demote yourself from Admin.', 400);
+              }
               stmts.push(env.DB.prepare('INSERT OR REPLACE INTO team_users (email, name, role) VALUES (?, ?, ?)').bind(email, name, role));
             }
             if (stmts.length) await env.DB.batch(stmts);
@@ -391,6 +392,9 @@ export default {
           const name = String(body.name || '').trim() || (email ? email.split('@')[0] : '');
           const role = ['scout', 'scouting_lead', 'admin'].includes(body.role) ? body.role : 'scout';
           if (!email || !email.includes('@')) return jsonErr('Valid email is required.', 400);
+          if (email === caller && role !== 'admin') {
+            return jsonErr('You cannot demote yourself from Admin.', 400);
+          }
           await env.DB.prepare('INSERT OR REPLACE INTO team_users (email, name, role) VALUES (?, ?, ?)')
             .bind(email, name, role).run();
           return Response.json({ ok: true, user: { email, name, role } });
@@ -398,6 +402,7 @@ export default {
         if (request.method === 'DELETE') {
           const target = (url.searchParams.get('email') || '').toLowerCase().trim();
           if (!target) return jsonErr('Missing ?email= parameter.', 400);
+          if (target === caller) return jsonErr('You cannot delete your own Admin account.', 400);
           await env.DB.prepare('DELETE FROM team_users WHERE LOWER(email) = ?').bind(target).run();
           return Response.json({ ok: true });
         }
@@ -419,8 +424,7 @@ export default {
           if (error) return error;
           const action = String(body.action || '').trim();
           if (!action) return jsonErr('action is required.', 400);
-          const actor = body.is_system ? 'System' : (String(body.actor || '').trim() || caller);
-          await insertAuditRow(env.DB, actor, action);
+          await insertAuditRow(env.DB, caller, action);
           return Response.json({ ok: true }, { status: 201 });
         }
         if (request.method === 'DELETE') {
@@ -432,6 +436,8 @@ export default {
       }
       if (url.pathname === '/api/settings') {
         if (!env.DB) return jsonErr('Database binding (DB) is not configured.', 503);
+        const email = extractAccessEmail(request);
+        if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
         await ensureSchema(env.DB);
         if (request.method === 'GET') {
           const { results } = await env.DB.prepare('SELECT key, value FROM app_settings').all();
@@ -458,8 +464,6 @@ export default {
           }, { headers: { 'Cache-Control': 'no-store' } });
         }
         if (request.method === 'POST') {
-          const email = extractAccessEmail(request);
-          if (!email) return jsonErr('Authentication required via Cloudflare Access.', 401);
           const { body, error } = await parseJsonBody(request);
           if (error) return error;
           const onlyLeadSettings = (Array.isArray(body.leaderboard_cols) || Array.isArray(body.scouting_metrics)) && body.active_event === undefined && !Array.isArray(body.events) && body.theme_color === undefined && body.theme_mode === undefined && !Array.isArray(body.locked_events);
@@ -499,9 +503,20 @@ export default {
         }
         return jsonErr('Method not allowed.', 405);
       }
-      if (url.pathname === '/api/tba') { await ensureSchema(env.DB); return await handleTba(url, env); }
-      if (url.pathname === '/api/nexus') { await ensureSchema(env.DB); return await handleNexus(url, env); }
-      if (url.pathname === '/api/statbotics') return await handleStatbotics(url);
+      if (url.pathname === '/api/tba') {
+        if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        await ensureSchema(env.DB);
+        return await handleTba(url, env);
+      }
+      if (url.pathname === '/api/nexus') {
+        if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        await ensureSchema(env.DB);
+        return await handleNexus(url, env);
+      }
+      if (url.pathname === '/api/statbotics') {
+        if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        return await handleStatbotics(url);
+      }
       if (url.pathname === '/api/scout') { await ensureSchema(env.DB); return await handleScout(request, url, env); }
       if (url.pathname === '/api/pit') { await ensureSchema(env.DB); return await handlePit(request, url, env); }
       if (url.pathname === '/api/schedule') { await ensureSchema(env.DB); return await handleSchedule(request, env); }
@@ -600,7 +615,8 @@ export default {
         await env.DB.batch([
           env.DB.prepare('DELETE FROM scouting_matches'),
           env.DB.prepare('DELETE FROM pit_reports'),
-          env.DB.prepare('DELETE FROM scout_schedule')
+          env.DB.prepare('DELETE FROM scout_schedule'),
+          env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'picklist_picked_%'")
         ]);
         return Response.json({ ok: true, message: 'All D1 scouting data deleted.' });
       }
