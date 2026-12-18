@@ -2360,7 +2360,7 @@ async function saveScoutingForm() {
             const mNorm = normalizeMatchLabel(m.match);
             const tbaM = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev].find(tmObj => normalizeMatchLabel(tmObj) === mNorm) : null;
             const vInfo = (isPracticeMatch(m.match) && !tbaM) ? { url: '', isVideo: false } : getMatchVideoInfo(tbaM, ev);
-            const linkLabel = vInfo.isVideo ? 'Video' : 'TBA';
+            const linkLabel = vInfo.isVideo ? '▶' : 'TBA';
             const matchCell = vInfo.url
               ? `<a href="${escHtml(vInfo.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${vInfo.isVideo ? 'Open match video on YouTube' : 'Open match / event on TBA'}">${escHtml(m.match)} ${linkLabel}</a>`
               : `<strong>${escHtml(m.match)}</strong>`;
@@ -3776,7 +3776,7 @@ setInterval(() =>{
           : ` <span class="badge badge-ok" title="All 6 robots scouted">✓ 6/6</span>`)
         : '';
       const vInfo = getMatchVideoInfo(m, ev);
-      const linkLbl = vInfo.isVideo ? 'Video' : 'TBA';
+      const linkLbl = vInfo.isVideo ? '▶' : 'TBA';
       const matchLink = vInfo.url
         ? `<a href="${escHtml(vInfo.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${vInfo.isVideo ? 'Open match video on YouTube' : 'Open match page on TBA'}">${escHtml(lbl)} ${linkLbl}</a>`
         : `<strong>${escHtml(lbl)}</strong>`;
@@ -3881,7 +3881,7 @@ setInterval(() =>{
       const rNums = (m.alliances?.red?.team_keys || []).map(stripFrc).filter(Boolean);
       const bNums = (m.alliances?.blue?.team_keys || []).map(stripFrc).filter(Boolean);
       const has806 = rNums.includes('806') || bNums.includes('806');
-      return `<option value="${escHtml(k)}">${escHtml(formatTbaMatchLabel(m))}${has806 ? ' ★ 806' : ''} — ${escHtml(rNums.join('/'))} vs ${escHtml(bNums.join('/'))}</option>`;
+      return `<option value="${escHtml(k)}">${escHtml(formatTbaMatchLabel(m))}${has806 ? ' (806)' : ''} — ${escHtml(rNums.join('/'))} vs ${escHtml(bNums.join('/'))}</option>`;
     }).join('');
     let chosenKey = prevVal && sorted.some(m =>(m.key || formatTbaMatchLabel(m)) === prevVal) ? prevVal : '';
     if (!chosenKey) {
