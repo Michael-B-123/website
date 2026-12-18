@@ -2796,6 +2796,30 @@ async function saveScoutingForm() {
   }
 
   let publishedAssignments = [];
+  function parseShiftRangeMins(timeStr) {
+    const parseOne = str =>{
+      const m = String(str || '').trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/i);
+      if (!m) return null;
+      let h = Number(m[1]);
+      const min = Number(m[2]);
+      const ap = (m[3] || '').toUpperCase();
+      if (min < 0 || min >= 60) return null;
+      if (ap) {
+        if (h < 1 || h > 12) return null;
+        if (ap === 'PM' && h < 12) h += 12;
+        if (ap === 'AM' && h === 12) h = 0;
+      } else if (h < 0 || h > 23) {
+        return null;
+      }
+      return h * 60 + min;
+    };
+    const parts = String(timeStr || '').split(/[-–—]/).map(s =>s.trim());
+    if (parts.length < 2) return null;
+    const start = parseOne(parts[0]);
+    const end = parseOne(parts[1]);
+    if (start === null || end === null) return null;
+    return { start, end };
+  }
   function updateScoutAssignment() {
     const badge = document.getElementById('scout-assignment-badge');
     if (!badge) return;
@@ -2804,20 +2828,27 @@ async function saveScoutingForm() {
       return;
     }
     const posNames = ['Red 1', 'Red 2', 'Red 3', 'Blue 1', 'Blue 2', 'Blue 3'];
+    const now = new Date();
+    const nowMins = now.getHours() * 60 + now.getMinutes();
     const found = [];
     publishedAssignments.forEach(row =>{
-      row.slots.forEach((name, idx) =>{
-        if (name.toLowerCase() === currentUserName.toLowerCase()) {
-          found.push(`${posNames[idx]} (${row.time})`);
+      const range = parseShiftRangeMins(row.time);
+      (row.slots || []).forEach((name, idx) =>{
+        if (String(name || '').trim().toLowerCase() === currentUserName.toLowerCase()) {
+          found.push({ pos: posNames[idx], time: row.time, range });
         }
       });
     });
-    if (found.length >0) {
+    if (found.length > 0) {
+      const current = found.find(f => f.range && nowMins >= f.range.start && nowMins < f.range.end);
+      const upcoming = found
+        .filter(f => f.range && f.range.start > nowMins)
+        .sort((a, b) => a.range.start - b.range.start)[0];
+      const chosen = current || upcoming || found[0];
       badge.style.display = 'inline-block';
-      badge.textContent = `Assigned: ${found[0]}`;
-      const posOnly = found[0].split(' (')[0];
+      badge.textContent = `Assigned: ${chosen.pos} (${chosen.time})`;
       const posSel = document.getElementById('matchPosSelect');
-      if (posSel) posSel.value = posOnly;
+      if (posSel) posSel.value = chosen.pos;
     } else {
       badge.style.display = 'none';
     }
@@ -3502,10 +3533,12 @@ setInterval(() =>{
     ctx.lineJoin = 'round';
     strokes.forEach(item =>{
       const rawPts = Array.isArray(item) ? item : item?.pts;
+      const side = Array.isArray(item) ? null : item?.side;
       if (!Array.isArray(rawPts) || !rawPts.length) return;
+      const flip180 = side === 'blue';
       const pts = rawPts
         .filter(pt => Array.isArray(pt) && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1])))
-        .map(pt => [Number(pt[0]), Number(pt[1])]);
+        .map(pt => flip180 ? [1 - Number(pt[0]), 1 - Number(pt[1])] : [Number(pt[0]), Number(pt[1])]);
       if (!pts.length) return;
       if (pts.length === 1) {
         ctx.beginPath();
