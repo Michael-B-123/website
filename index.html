@@ -566,6 +566,7 @@
         </div>
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
           <button class="btn btn-sm" onclick="saveAllAdminUsers()">Save All Changes</button>
+          <button class="btn btn-secondary btn-sm" onclick="exportUsersCSV()">Export CSV</button>
           <input type="file" id="import-users-csv" accept=".csv,text/csv" onchange="importUsersCSV(this)" style="display:none;" />
           <button class="btn btn-secondary btn-sm" onclick="document.getElementById('import-users-csv').click()">Import CSV</button>
           <button class="btn btn-secondary btn-sm" onclick="loadAdminUsers()">↻ Refresh</button>

@@ -84,8 +84,14 @@
       }
     });
   }
+  function isPracticeMatch(matchStr) {
+    return String(matchStr || '').trim().toUpperCase().startsWith('PR');
+  }
+  function getTeamOfficialMatches(teamNum) {
+    return matchEntries.filter(e => String(e.team) === String(teamNum) && !isPracticeMatch(e.match));
+  }
   function getTeamScoutStats(teamNum) {
-    const rows = matchEntries.filter(e =>String(e.team) === String(teamNum));
+    const rows = getTeamOfficialMatches(teamNum);
     if (!rows.length) return { count: 0, avg: null, stdDev: null, autoAvg: null, teleAvg: null, trend: null, trendDelta: 0, series: [] };
     const sorted = [...rows].sort((a, b) => matchSortKey(a.match) - matchSortKey(b.match));
     const climbPts = { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 };
@@ -123,7 +129,7 @@
     return { count: st.count, avg: st.avg };
   }
   function getTeamMaxClimb(teamNum) {
-    const rows = matchEntries.filter(e =>String(e.team) === String(teamNum));
+    const rows = getTeamOfficialMatches(teamNum);
     const ranks = { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 };
     const labels = ['None', 'Level 1', 'Level 2', 'Level 3'];
     let best = -1;
@@ -153,7 +159,7 @@
     return tier * 100000 + num;
   }
   function getTeamReliability(teamNum) {
-    const rows = matchEntries.filter(e =>String(e.team) === String(teamNum));
+    const rows = getTeamOfficialMatches(teamNum);
     if (!rows.length) return null;
     const sorted = [...rows].sort((a, b) => matchSortKey(a.match) - matchSortKey(b.match));
     let okW = 0, totW = 0;
@@ -165,8 +171,7 @@
     return totW ? (okW / totW) * 100 : null;
   }
   function getTeamDriverSkill(teamNum) {
-    const vals = matchEntries
-      .filter(e =>String(e.team) === String(teamNum))
+    const vals = getTeamOfficialMatches(teamNum)
       .map(m =>Number(normalizeDetails(m.details)['Driver effectiveness']))
       .filter(v =>Number.isFinite(v) && v >0);
     if (!vals.length) return null;
@@ -174,8 +179,7 @@
   }
   function getTeamSpeedAvg(teamNum) {
     const legacy = { 'Very fast': 5, 'Fast': 4, 'Average': 3, 'Slow': 2, 'Very Slow': 1 };
-    const vals = matchEntries
-      .filter(e =>String(e.team) === String(teamNum))
+    const vals = getTeamOfficialMatches(teamNum)
       .map(m =>{
         const raw = normalizeDetails(m.details)['Speed'];
         if (typeof raw === 'string' && legacy[raw] !== undefined) return legacy[raw];
@@ -245,7 +249,7 @@
   }
   function getPitMatchMismatches(teamNum) {
     const pits = pitEntries.filter(e =>String(e.team) === String(teamNum));
-    const matches = matchEntries.filter(e =>String(e.team) === String(teamNum));
+    const matches = getTeamOfficialMatches(teamNum);
     if (!matches.length) return [];
     const flags = [];
 
@@ -2520,7 +2524,7 @@ async function saveScoutingForm() {
 
     const off = [], def = [], dnp = [];
     teams.forEach(t =>{
-      const tm = matchEntries.filter(e =>String(e.team) === String(t.num));
+      const tm = getTeamOfficialMatches(t.num);
       let offCount = 0, defCount = 0, probCount = 0;
       tm.forEach(m =>{
         const d = normalizeDetails(m.details);
@@ -4493,10 +4497,12 @@ setInterval(() =>{
         const parts = (lines[i].match(/("([^"]|"")*"|[^,]*)/g) || []).filter((_, idx) =>idx % 2 === 0).map(s =>s.trim().replace(/^["']|["']$/g, '').replace(/""/g, '"'));
         const email = (parts[0] || '').toLowerCase();
         const name = (parts[1] || '').trim();
+        const rawRole = (parts[2] || '').trim().toLowerCase().replace(/\s+/g, '_');
         if (i === 0 && email === 'email') continue;
         if (!email || !email.includes('@')) { skipped++; continue; }
         const existing = adminUsersSnapshot.find(u =>u.email.toLowerCase() === email);
-        const role = existing ? existing.role : 'scout';
+        const validRoles = ['scout', 'scouting_lead', 'admin'];
+        const role = validRoles.includes(rawRole) ? rawRole : (existing ? existing.role : 'scout');
         batchUsers.push({ email, name, role });
       }
       if (batchUsers.length) {
@@ -4513,6 +4519,19 @@ setInterval(() =>{
     } finally {
       inputEl.value = '';
     }
+  }
+
+  function exportUsersCSV() {
+    if (!adminUsersSnapshot.length) {
+      showGlobalError('No users loaded to export.');
+      return;
+    }
+    const escCsv = v =>`"${String(v ?? '').replace(/"/g, '""')}"`;
+    const lines = ['Email,Name,Role'];
+    adminUsersSnapshot.forEach(u =>{
+      lines.push([u.email, u.name, u.role].map(escCsv).join(','));
+    });
+    downloadBlob(lines.join('\n'), 'frc806_users.csv', 'text/csv;charset=utf-8;');
   }
 
   async function deleteAdminUser(email) {
