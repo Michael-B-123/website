@@ -4546,16 +4546,25 @@ setInterval(() =>{
     }
   }
 
-  async function prefillSchedulerScouts() {
+  async function prefillSchedulerScouts(force = false) {
     const el = document.getElementById('sched-scouts');
-    if (!el || el.value.trim()) return;
+    const msg = document.getElementById('sched-save-msg');
+    if (!el || (!force && el.value.trim())) return;
     try {
       const data = await apiFetch('/api/users');
-      const names = (Array.isArray(data?.users) ? data.users : [])
-        .filter(u =>u.role === 'scout')
-        .map(u =>(u.name || (u.email ? u.email.split('@')[0] : '')).trim())
-        .filter(Boolean);
-      if (names.length) el.value = names.join(', ');
+      const names = Array.from(new Set(
+        (Array.isArray(data?.users) ? data.users : [])
+          .filter(u => u.role === 'scout')
+          .map(u => (u.name || (u.email ? u.email.split('@')[0] : '')).trim())
+          .filter(Boolean)
+      ));
+      if (names.length) {
+        el.value = names.join(', ');
+        if (force && msg) { msg.style.color = 'var(--green)'; msg.textContent = `Filled ${names.length} scout(s).`; }
+      } else if (force && msg) {
+        msg.style.color = 'var(--yellow)';
+        msg.textContent = 'No users with role "scout" found in D1.';
+      }
     } catch (_) {}
   }
 

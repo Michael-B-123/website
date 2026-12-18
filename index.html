@@ -504,7 +504,10 @@
       <h3>Scout Shift Scheduler</h3>
       <div class="grid-2" style="margin-bottom:1rem;">
         <div>
-          <label class="muted">Scouts (comma-separated)</label>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.25rem;">
+            <label class="muted" style="margin:0;">Scouts (comma-separated)</label>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="prefillSchedulerScouts(true)">Fill All Scouts</button>
+          </div>
           <textarea id="sched-scouts" rows="2" placeholder="Enter scout names, comma-separated..."></textarea>
           <label class="muted">Shift Length</label>
           <select id="sched-len">
