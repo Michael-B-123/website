@@ -223,7 +223,7 @@
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
         <div>
           <h2>Match Schedule &amp; Projections</h2>
-          <p class="muted" style="font-size:0.88rem;">Official TBA schedule with Team 806 highlighted, OPR + opponent negative-DPR projections, and actual scores.</p>
+          <p class="muted" style="font-size:0.88rem;">Official TBA schedule with Team 806 highlighted, TBA OPR + opponent negative Defense Score projections, and actual scores.</p>
         </div>
         <div style="display:flex; gap:0.65rem; align-items:center;">
           <label style="display:flex; align-items:center; gap:0.35rem; font-size:0.85rem; cursor:pointer; margin:0;">
@@ -546,11 +546,11 @@
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-forms" checked style="width:auto; margin:0;" />Scouting Forms (Questions)</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-lb" checked style="width:auto; margin:0;" />Leaderboard Column Order</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-sched" checked style="width:auto; margin:0;" />Scouting Shift Schedule</label>
-      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-picklist" checked style="width:auto; margin:0;" />Picklist (Picked &amp; Notes)</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-picklist" checked style="width:auto; margin:0;" />Picklist (Picked, Notes &amp; Overrides)</label>
     </div>
     <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
       <button class="btn btn-sm" onclick="downloadBackupJSON()">Download JSON Backup</button>
-      <label class="btn btn-secondary btn-sm" style="cursor:pointer;">Restore JSON <input type="file" accept=".json" onchange="restoreBackupJSON(this)" style="display:none;" /></label>
+      <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0;">Restore JSON <input type="file" accept=".json" onchange="restoreBackupJSON(this)" style="display:none;" /></label>
       <span id="backup-msg" class="muted" style="font-size:0.85rem;"></span>
     </div>
   </div></section>

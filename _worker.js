@@ -67,6 +67,9 @@ async function parseJsonBody(request) {
 async function deleteOwnedRow(table, url, email, env, label) {
   const id = url.searchParams.get('id');
   if (!id || !/^\d+$/.test(id)) return jsonErr('Valid numeric ?id= parameter is required.', 400);
+  const existing = await env.DB.prepare(`SELECT event_key FROM ${table} WHERE id = ?`).bind(Number(id)).first();
+  if (!existing) return jsonErr('Entry not found.', 404);
+  if (await isEventLocked(env.DB, existing.event_key)) return jsonErr(`Event "${existing.event_key}" is archived/locked (read-only).`, 423);
   if (await isLeadOrAdminEmail(email, env)) {
     await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(Number(id)).run();
   } else {
@@ -82,6 +85,9 @@ async function updateEntryData(table, request, email, env) {
   if (error) return error;
   const id = body.id;
   if (!id || !/^\d+$/.test(String(id))) return jsonErr('Valid numeric id is required.', 400);
+  const existing = await env.DB.prepare(`SELECT event_key FROM ${table} WHERE id = ?`).bind(Number(id)).first();
+  if (!existing) return jsonErr('Entry not found.', 404);
+  if (await isEventLocked(env.DB, existing.event_key)) return jsonErr(`Event "${existing.event_key}" is archived/locked (read-only).`, 423);
   const dataJson = typeof body.data_json === 'string' ? body.data_json : JSON.stringify(body.data || {});
   const info = await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ?`).bind(dataJson, Number(id)).run();
   if (!info.meta?.changes) return jsonErr('Entry not found.', 404);
@@ -189,15 +195,16 @@ async function handleTba(url, env) {
   const endpoint = (url.searchParams.get('endpoint') || '').trim().replace(/^\/+/, '');
   if (!event) return jsonErr('Missing ?event= parameter.', 400);
   if (!/^[a-zA-Z0-9_-]{4,24}$/.test(event)) return jsonErr('Invalid TBA event key format.', 400);
-  if (endpoint && !/^[a-zA-Z0-9_/-]+$/.test(endpoint)) return jsonErr('Invalid TBA endpoint parameter.', 400);
+  if (endpoint && (!/^[a-zA-Z0-9_/-]+$/.test(endpoint) || endpoint.includes('//'))) return jsonErr('Invalid TBA endpoint parameter.', 400);
   const path = endpoint ? `/event/${encodeURIComponent(event)}/${endpoint}` : `/event/${encodeURIComponent(event)}`;
+  const fresh = url.searchParams.has('test') || url.searchParams.has('fresh');
   return proxyJsonApi({
     apiKey: env.TBA_API_KEY,
     missingMsg: 'TBA_API_KEY environment variable is not configured in Cloudflare Pages.',
     url: `https://www.thebluealliance.com/api/v3${path}`,
     headers: { 'X-TBA-Auth-Key': env.TBA_API_KEY },
     label: 'TBA',
-    cacheControl: 'public, max-age=60'
+    cacheControl: fresh ? 'no-store' : 'private, max-age=30'
   });
 }
 
@@ -224,11 +231,12 @@ async function handleStatbotics(url) {
   const sbUrl = endpoint === 'matches'
     ? `https://api.statbotics.io/v3/matches?event=${encodeURIComponent(event)}&limit=200`
     : `https://api.statbotics.io/v3/team_events?event=${encodeURIComponent(event)}&limit=100`;
+  const fresh = url.searchParams.has('test') || url.searchParams.has('fresh');
   return proxyJsonApi({
     requireKey: false,
     url: sbUrl,
     label: 'Statbotics',
-    cacheControl: 'public, max-age=120'
+    cacheControl: fresh ? 'no-store' : 'private, max-age=60'
   });
 }
 
@@ -474,8 +482,11 @@ export default {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_mode', body.theme_mode));
           }
           if (Array.isArray(body.scouting_metrics)) {
+            const rawUpdatedAt = String(body.scouting_metrics_updated_at || '').trim();
+            const parsedMs = rawUpdatedAt ? Date.parse(rawUpdatedAt) : NaN;
+            const safeUpdatedAt = Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : new Date().toISOString();
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics', JSON.stringify(body.scouting_metrics)));
-            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics_updated_at', String(body.scouting_metrics_updated_at || new Date().toISOString())));
+            stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics_updated_at', safeUpdatedAt));
           }
           if (Array.isArray(body.leaderboard_cols)) {
             stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('leaderboard_cols', JSON.stringify(body.leaderboard_cols.map(String))));
@@ -526,6 +537,7 @@ export default {
           if (error) return error;
           const eventKey = String(body.event_key || ev || '').trim();
           if (!eventKey) return jsonErr('event_key is required.', 400);
+          if (await isEventLocked(env.DB, eventKey)) return jsonErr(`Event "${eventKey}" is archived/locked (read-only).`, 423);
           const existingRow = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('picklist_picked_' + eventKey).first();
           const prev = parsePicklistVal(existingRow?.value);
           const isLead = await isLeadOrAdminEmail(caller, env);
@@ -593,7 +605,14 @@ export default {
         return Response.json({ ok: true, message: 'All D1 scouting data deleted.' });
       }
 
-      return await env.ASSETS.fetch(request);
+      const assetRes = await env.ASSETS.fetch(request);
+      const isNoCacheAsset = url.pathname === '/' || /\.(html|js|css|json)$/i.test(url.pathname) || url.pathname === '/sw.js';
+      if (isNoCacheAsset && assetRes.status === 200) {
+        const headers = new Headers(assetRes.headers);
+        headers.set('Cache-Control', 'no-cache');
+        return new Response(assetRes.body, { status: assetRes.status, statusText: assetRes.statusText, headers });
+      }
+      return assetRes;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unexpected server error';
       if (url.pathname.startsWith('/api/')) return jsonErr(`Server error: ${msg}`, 500);
