@@ -3973,8 +3973,11 @@ setInterval(() =>{
     const rTeams = (match?.alliances?.red?.team_keys || []).map(stripFrc).filter(Boolean).slice(0, 3);
     const bTeams = (match?.alliances?.blue?.team_keys || []).map(stripFrc).filter(Boolean).slice(0, 3);
     let side = sideSel ? sideSel.value : 'red';
-    if (!forceMatchKey && !sel.dataset.sideAutoPicked) {
-      if (bTeams.includes('806') && sideSel) { side = 'blue'; sideSel.value = 'blue'; }
+    const matchChanged = Boolean(forceMatchKey) || sel.dataset.lastAutoMatchKey !== sel.value;
+    if (matchChanged && sideSel) {
+      if (bTeams.includes('806')) { side = 'blue'; sideSel.value = 'blue'; }
+      else if (rTeams.includes('806')) { side = 'red'; sideSel.value = 'red'; }
+      sel.dataset.lastAutoMatchKey = sel.value;
       sel.dataset.sideAutoPicked = '1';
     }
 
@@ -4119,7 +4122,7 @@ setInterval(() =>{
 
     if (typeof matchOverlayHiddenTeams !== 'undefined') matchOverlayHiddenTeams.clear();
     const overlaySel = document.getElementById('match-overlay-select');
-    if (overlaySel) { delete overlaySel.dataset.sideAutoPicked; overlaySel.value = ''; }
+    if (overlaySel) { delete overlaySel.dataset.sideAutoPicked; delete overlaySel.dataset.lastAutoMatchKey; overlaySel.value = ''; }
     renderLeaderboard._lastRows = [];
     renderPicklist._last = null;
     resetTbaStatsAttempt(ev);
