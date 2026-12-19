@@ -3954,8 +3954,7 @@ setInterval(() =>{
       const k = m.key || formatTbaMatchLabel(m);
       const rNums = (m.alliances?.red?.team_keys || []).map(stripFrc).filter(Boolean);
       const bNums = (m.alliances?.blue?.team_keys || []).map(stripFrc).filter(Boolean);
-      const has806 = rNums.includes('806') || bNums.includes('806');
-      return `<option value="${escHtml(k)}">${escHtml(formatTbaMatchLabel(m))}${has806 ? ' (806)' : ''} — ${escHtml(rNums.join('/'))} vs ${escHtml(bNums.join('/'))}</option>`;
+      return `<option value="${escHtml(k)}">${escHtml(formatTbaMatchLabel(m))} — ${escHtml(rNums.join('/'))} vs ${escHtml(bNums.join('/'))}</option>`;
     }).join('');
     let chosenKey = prevVal && sorted.some(m =>(m.key || formatTbaMatchLabel(m)) === prevVal) ? prevVal : '';
     if (!chosenKey) {
