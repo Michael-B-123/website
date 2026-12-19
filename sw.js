@@ -1,6 +1,13 @@
-const CACHE = 'frc806-v10';
+const CACHE = 'frc806-v11';
 const CORE_ASSETS = ['/index.html', '/styles.css', '/js/app.js'];
-const NON_CORE_ASSETS = ['/manifest.json', '/assets/frc806_logo.png', '/assets/rebuilt_field.png'];
+const NON_CORE_ASSETS = [
+  '/manifest.json',
+  '/assets/frc806_logo.png',
+  '/assets/icon-192.png',
+  '/assets/icon-512.png',
+  '/assets/icon-maskable-512.png',
+  '/assets/rebuilt_field.png'
+];
 const IMAGE_RE = /\.(png|svg|ico|webp)$/i;
 const CODE_RE = /\.(html|js|css|json)$/i;
 const NON_HTML_EXT_RE = /\.(js|css|json|png|svg|ico|webp|woff2)$/i;
@@ -32,6 +39,12 @@ async function fetchAndCacheAsset(cache, asset) {
   await cache.put(asset, res);
 }
 
+self.addEventListener('message', e => {
+  if (e.data && e.data.type === 'SKIP_WAITING' && typeof self.skipWaiting === 'function') {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener('install', e => {
   e.waitUntil(
     (async () => {
@@ -43,7 +56,6 @@ self.addEventListener('install', e => {
         throw coreFailure.reason;
       }
       await Promise.allSettled(NON_CORE_ASSETS.map(asset => fetchAndCacheAsset(cache, asset)));
-      if (typeof self.skipWaiting === 'function') await self.skipWaiting();
     })()
   );
 });

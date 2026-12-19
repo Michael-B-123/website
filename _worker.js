@@ -156,6 +156,20 @@ async function ensureSchema(db) {
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_scouting_matches_event ON scouting_matches(event_key)`),
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_pit_reports_event ON pit_reports(event_key)`)
       ]);
+
+      // Enforce DB-level uniqueness to prevent concurrent duplicate submissions (W-19).
+      // Wrapped so legacy databases that already contain duplicate rows still boot cleanly.
+      const uniqueIndexes = [
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_scouting_matches_unique_pos ON scouting_matches(LOWER(event_key), UPPER(match_num), UPPER(position)) WHERE position IS NOT NULL AND position != ''`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_pit_reports_unique_team ON pit_reports(LOWER(event_key), UPPER(team_num))`
+      ];
+      for (const sql of uniqueIndexes) {
+        try {
+          await db.prepare(sql).run();
+        } catch (err) {
+          if (!/UNIQUE constraint failed/i.test(String(err?.message || ''))) throw err;
+        }
+      }
     })();
     schemaPromises.set(db, promise);
     promise.catch(() => {
@@ -520,9 +534,17 @@ async function handleEntryCollection(request, url, env, config) {
         ).bind(eventKey, matchNum, position).first();
         if (dup) return jsonErr(`Duplicate blocked: ${matchNum} (${position}) has already been scouted for ${eventKey}.`, 409);
       }
-      const info = await env.DB.prepare(
-        'INSERT INTO scouting_matches (event_key, match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?, ?)'
-      ).bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
+      let info;
+      try {
+        info = await env.DB.prepare(
+          'INSERT INTO scouting_matches (event_key, match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?, ?)'
+        ).bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
+      } catch (err) {
+        if (/UNIQUE constraint failed/i.test(String(err?.message || ''))) {
+          return jsonErr(`Duplicate blocked: ${matchNum} (${position}) has already been scouted for ${eventKey}.`, 409);
+        }
+        throw err;
+      }
       return jsonOk({ ok: true, id: info.meta?.last_row_id || null }, 201);
     }
 
@@ -531,9 +553,17 @@ async function handleEntryCollection(request, url, env, config) {
       'SELECT id FROM pit_reports WHERE LOWER(event_key) = LOWER(?) AND UPPER(team_num) = UPPER(?)'
     ).bind(eventKey, teamNum).first();
     if (dup) return jsonErr(`Duplicate blocked: Team ${teamNum} already has a pit report for ${eventKey}.`, 409);
-    const info = await env.DB.prepare(
-      'INSERT INTO pit_reports (event_key, team_num, scout_email, data_json) VALUES (?, ?, ?, ?)'
-    ).bind(eventKey, teamNum, email, dataJson).run();
+    let info;
+    try {
+      info = await env.DB.prepare(
+        'INSERT INTO pit_reports (event_key, team_num, scout_email, data_json) VALUES (?, ?, ?, ?)'
+      ).bind(eventKey, teamNum, email, dataJson).run();
+    } catch (err) {
+      if (/UNIQUE constraint failed/i.test(String(err?.message || ''))) {
+        return jsonErr(`Duplicate blocked: Team ${teamNum} already has a pit report for ${eventKey}.`, 409);
+      }
+      throw err;
+    }
     return jsonOk({ ok: true, id: info.meta?.last_row_id || null }, 201);
   }
   if (request.method === 'PUT') return updateEntryData(config.table, request, email, env);
@@ -676,6 +706,7 @@ async function handleAudit(request, env) {
     return jsonOk({ ok: true, results: results || [] });
   }
   if (request.method === 'POST') {
+    if (!(await isLeadOrAdminEmail(caller, env))) return jsonErr('Scouting Lead or Admin access required.', 403);
     const { body, error } = await parseJsonBody(request);
     if (error) return error;
     if (typeof body.action !== 'string') return jsonErr('action must be a non-empty string.', 400);
@@ -893,6 +924,10 @@ async function handlePicklist(request, url, env) {
     return jsonOk({ ok: true, picked, notes, overrides });
   }
   if (request.method === 'POST') {
+    const isLead = await isLeadOrAdminEmail(caller, env);
+    if (!isLead) {
+      return jsonErr('Scouting Lead or Admin access required to modify the picklist.', 403);
+    }
     const { body, error } = await parseJsonBody(request);
     if (error) return error;
     const rawEventKey = (body.event_key !== undefined && body.event_key !== '') ? body.event_key : (rawEv || '');
@@ -943,7 +978,6 @@ async function handlePicklist(request, url, env) {
       validatedOverrideEntries = entries;
     }
 
-    const isLead = await isLeadOrAdminEmail(caller, env);
     let authoritativeBy = null;
     if (isLead && validatedOverrideEntries !== null) {
       const callerRow = await env.DB.prepare('SELECT name FROM team_users WHERE LOWER(email) = ?').bind(caller).first();

@@ -48,7 +48,10 @@
     setTimeout(() =>URL.revokeObjectURL(url), 1000);
   }
   function escCsv(v) {
-    const s = String(v ?? '');
+    let s = String(v ?? '');
+    if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s) && !/^-?\d+(?:\.\d+)?$/.test(s)) {
+      s = "'" + s;
+    }
     return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
   }
   function downloadCsv(headers, rows, filename) {
@@ -254,6 +257,7 @@
   function rebuildTeamAutoHistory() {
     Object.keys(teamAutoHistory).forEach(k =>delete teamAutoHistory[k]);
     matchEntries.forEach(e =>{
+      if (isPracticeMatch(e.match)) return;
       const d = normalizeDetails(e.details);
       if (Array.isArray(d._autoStrokes) && d._autoStrokes.length) {
         const key = String(e.team);
@@ -1630,10 +1634,18 @@ renderScoutingData();
     const accentText = lum > 0.55 ? '#000000' : '#ffffff';
     const shift = lum > 0.55 ? -28 : 28;
     const toHex = v => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0');
-    const accentHover = `#${toHex(r + shift)}${toHex(g + shift)}${toHex(b + shift)}`;
-    document.documentElement.style.setProperty('--accent', trimmed);
-    document.documentElement.style.setProperty('--accent-hover', accentHover);
-    document.documentElement.style.setProperty('--accent-text', accentText);
+    let effAccent = trimmed;
+    let effHover = `#${toHex(r + shift)}${toHex(g + shift)}${toHex(b + shift)}`;
+    let effText = accentText;
+    const curMode = (function () { try { return localStorage.getItem('frc806_theme_mode') || 'dark'; } catch (_) { return 'dark'; } })();
+    if (curMode === 'light' && lum > 0.72) {
+      effAccent = '#0f172a';
+      effHover = '#334155';
+      effText = '#ffffff';
+    }
+    document.documentElement.style.setProperty('--accent', effAccent);
+    document.documentElement.style.setProperty('--accent-hover', effHover);
+    document.documentElement.style.setProperty('--accent-text', effText);
     const inp = document.getElementById('themeColor');
     if (inp) inp.value = trimmed;
     if (!skipSave && !simMode && currentUserRole === 'admin') {
@@ -1656,6 +1668,10 @@ renderScoutingData();
       r.setProperty('--border', '#cbd5e1');
       r.setProperty('--text', '#0f172a');
       r.setProperty('--muted', '#475569');
+      r.setProperty('--cyan', '#0284c7');
+      r.setProperty('--green', '#059669');
+      r.setProperty('--yellow', '#b45309');
+      r.setProperty('--red', '#dc2626');
     } else {
       r.setProperty('--bg', '#000000');
       r.setProperty('--surface', '#0a0a0a');
@@ -1663,7 +1679,13 @@ renderScoutingData();
       r.setProperty('--border', '#2a2a2a');
       r.setProperty('--text', '#ffffff');
       r.setProperty('--muted', '#a1a1aa');
+      r.setProperty('--cyan', '#38bdf8');
+      r.setProperty('--green', '#10b981');
+      r.setProperty('--yellow', '#f59e0b');
+      r.setProperty('--red', '#ef4444');
     }
+    const savedAccent = (function () { try { return localStorage.getItem('frc806_theme_color') || '#ffffff'; } catch (_) { return '#ffffff'; } })();
+    updateTheme(savedAccent, true);
     const sel = document.getElementById('themeMode');
     if (sel) sel.value = m;
     if (!skipSave && !simMode && currentUserRole === 'admin') {
@@ -2127,14 +2149,14 @@ function logAudit(action, isSystem) {
   const actor = (isSystem || !currentUserName) ? 'System' : currentUserName;
   auditLog.unshift({ time: new Date().toLocaleTimeString(), user: actor, action });
   renderAuditLog();
-  if (isLoggedIn && !simMode) {
+  if (isLoggedIn && !simMode && (currentUserRole === 'admin' || currentUserRole === 'scouting_lead')) {
     apiFetch('/api/audit', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ actor, action, is_system: Boolean(isSystem || !currentUserName) }),
       silent: true
     }).catch(err => {
-      if (err && !err.isNetworkError && err.status !== 401) {
+      if (err && !err.isNetworkError && err.status !== 401 && err.status !== 403) {
         showGlobalError('Failed to save audit log: ' + (err.message || 'Unknown error'));
       }
     });
@@ -2787,9 +2809,15 @@ async function saveScoutingForm() {
     if (!ev) return false;
     const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
     const canEditMeta = effRole === 'admin' || effRole === 'scouting_lead';
-    const payload = canEditMeta
-      ? { event_key: ev, picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides }
-      : { event_key: ev, picked: Array.from(pickedTeamsSet) };
+    if (!canEditMeta) {
+      if (prevSnap) {
+        restorePicklistState(prevSnap);
+        renderPicklist();
+      }
+      showGlobalError('Scouting Lead or Admin access required to modify the picklist.');
+      return false;
+    }
+    const payload = { event_key: ev, picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides };
     try {
       await apiFetch('/api/picklist', {
         method: 'POST',
@@ -2834,6 +2862,8 @@ async function saveScoutingForm() {
     renderPicklist();
   }
   async function togglePicklistTeam(teamNum) {
+    const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+    if (!simMode && effRole !== 'admin' && effRole !== 'scouting_lead') return;
     const snap = snapshotPicklistState();
     const key = String(teamNum);
     if (pickedTeamsSet.has(key)) pickedTeamsSet.delete(key);
@@ -2842,6 +2872,8 @@ async function saveScoutingForm() {
     await savePicklistState(snap);
   }
   async function clearPicklist() {
+    const effRole = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
+    if (!simMode && effRole !== 'admin' && effRole !== 'scouting_lead') return;
     if (pickedTeamsSet.size === 0) return;
     if (!confirm(`Clear all ${pickedTeamsSet.size} picked team(s) from the picklist?`)) return;
     const snap = snapshotPicklistState();
@@ -3032,7 +3064,7 @@ async function saveScoutingForm() {
       const overrideBtn = canNote
         ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem; ${item.manualOverride ? 'border-color:var(--yellow); color:var(--yellow);' : ''}" onclick="togglePicklistDnpOverride('${escHtml(item.num)}', ${isInDnp}, event)" title="${item.manualOverride ? 'Clear manual DNP override' : (isInDnp ? 'Restore team from DNP' : 'Force team into DNP')}">${item.manualOverride ? 'Clear Override' : (isInDnp ? 'Un-DNP' : 'DNP')}</button>`
         : '';
-      return `<div onclick="togglePicklistTeam('${escHtml(item.num)}')" style="cursor:pointer; background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
+      return `<div${canNote ? ` onclick="togglePicklistTeam('${escHtml(item.num)}')"` : ''} style="${canNote ? 'cursor:pointer; ' : ''}background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
           <strong>#${idx + 1} Team ${escHtml(item.num)} — ${escHtml(item.name)}</strong>
           <div style="display:flex; gap:0.25rem; align-items:center; flex-wrap:wrap;">
@@ -5573,18 +5605,54 @@ setInterval(() =>{
   }
 
 // --- Register Service Worker for Offline App Shell ---
+  let pendingSwWorker = null;
+  let swUserRequestedReload = false;
+  function showSwUpdateBanner(worker) {
+    if (worker) pendingSwWorker = worker;
+    const swBanner = document.getElementById('sw-update-banner');
+    if (swBanner) swBanner.style.display = 'block';
+  }
+  function applySwUpdate() {
+    swUserRequestedReload = true;
+    if (pendingSwWorker && typeof pendingSwWorker.postMessage === 'function') {
+      pendingSwWorker.postMessage({ type: 'SKIP_WAITING' });
+      // Fallback reload if controllerchange does not fire within 2s
+      setTimeout(() => { window.location.reload(); }, 2000);
+      return;
+    }
+    window.location.reload();
+  }
   if ('serviceWorker' in navigator && navigator.serviceWorker) {
     let swRefreshing = false;
     const hadController = Boolean(navigator.serviceWorker.controller);
-    navigator.serviceWorker.addEventListener('controllerchange', () =>{
-      if (hadController && !swRefreshing) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (swUserRequestedReload && !swRefreshing) {
         swRefreshing = true;
-        const swBanner = document.getElementById('sw-update-banner');
-        if (swBanner) swBanner.style.display = 'block';
+        window.location.reload();
+      } else if (hadController && !swRefreshing) {
+        showSwUpdateBanner(null);
       }
     });
+    const watchReg = reg => {
+      if (!reg) return;
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        showSwUpdateBanner(reg.waiting);
+      }
+      if (typeof reg.addEventListener === 'function') {
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => {
+            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+              showSwUpdateBanner(nw);
+            }
+          });
+        });
+      }
+    };
     const registerSw = () => {
       navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
+        watchReg(reg);
         if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
         document.addEventListener('visibilitychange', () => {
           if (!document.hidden && reg && typeof reg.update === 'function') reg.update().catch(() => {});
