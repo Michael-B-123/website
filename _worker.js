@@ -527,13 +527,11 @@ async function handleEntryCollection(request, url, env, config) {
         return jsonErr('position must be a string.', 400);
       }
       const position = body.position === undefined || body.position === null ? '' : body.position.trim();
-      if (!matchNum || !teamNum) return jsonErr('match_num and team_num are required.', 400);
-      if (position) {
-        const dup = await env.DB.prepare(
-          'SELECT id FROM scouting_matches WHERE LOWER(event_key) = LOWER(?) AND UPPER(match_num) = UPPER(?) AND UPPER(position) = UPPER(?)'
-        ).bind(eventKey, matchNum, position).first();
-        if (dup) return jsonErr(`Duplicate blocked: ${matchNum} (${position}) has already been scouted for ${eventKey}.`, 409);
-      }
+      if (!matchNum || !teamNum || !position) return jsonErr('match_num, team_num, and position are required.', 400);
+      const dup = await env.DB.prepare(
+        'SELECT id FROM scouting_matches WHERE LOWER(event_key) = LOWER(?) AND UPPER(match_num) = UPPER(?) AND UPPER(position) = UPPER(?)'
+      ).bind(eventKey, matchNum, position).first();
+      if (dup) return jsonErr(`Duplicate blocked: ${matchNum} (${position}) has already been scouted for ${eventKey}.`, 409);
       let info;
       try {
         info = await env.DB.prepare(

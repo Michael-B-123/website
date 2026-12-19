@@ -1084,8 +1084,9 @@
       if (!validateScoutingForm('custom-scouting-metrics', 'match-msg')) return;
       const matchVal = document.getElementById('matchNumSelect').value.trim().toUpperCase();
       const posVal = document.getElementById('matchPosSelect').value;
-      const team = document.getElementById('matchTeamSelect').value;
-      if (!matchVal || !posVal || !team) { showFormMsg('match-msg', 'Please fill out Match Number, Position, and Team before submitting.', true); return; }
+      const teamSel = document.getElementById('matchTeamSelect');
+      let team = teamSel.value;
+      if (!matchVal || !posVal) { showFormMsg('match-msg', 'Please fill out Match Number, Position, and Team before submitting.', true); return; }
       if (!matchVal.startsWith('PR') && !isOffline) {
         if (!Object.keys(tbaMatchLookup).length) {
           const tbaRes = await fetchTbaMatchesCached(activeEvent);
@@ -1098,6 +1099,14 @@
           return;
         }
       }
+      if (!matchVal.startsWith('PR') && tbaMatchLookup[matchVal]?.[posVal]) {
+        const tbaTeam = tbaMatchLookup[matchVal][posVal];
+        if ([...teamSel.options].some(o => o.value === tbaTeam)) {
+          team = tbaTeam;
+          teamSel.value = tbaTeam;
+        }
+      }
+      if (!team) { showFormMsg('match-msg', 'Please fill out Match Number, Position, and Team before submitting.', true); return; }
       const isDup = matchEntries.some(e => String(e.match || '').toUpperCase() === matchVal && e.pos === posVal);
       if (isDup) {
         showFormMsg('match-msg', 'Duplicate blocked: ' + matchVal + ' (' + posVal + ') has already been scouted!', true);
@@ -1125,9 +1134,12 @@
         const nextMatch = mMatch[1] + (parseInt(mMatch[2], 10) + 1);
         const mInput = document.getElementById('matchNumSelect');
         if (mInput) mInput.value = nextMatch;
-        const nextTeam = tbaMatchLookup[nextMatch]?.[posVal];
-        const tSel = document.getElementById('matchTeamSelect');
-        if (tSel) tSel.value = nextTeam || '';
+        if (typeof syncMatchTeamFromTBA === 'function') {
+          if (!syncMatchTeamFromTBA()) {
+            const tSel = document.getElementById('matchTeamSelect');
+            if (tSel) tSel.value = '';
+          }
+        }
       }
     } catch (err) { showFormMsg('match-msg', 'Error: ' + err.message, true); }
   }
@@ -3282,6 +3294,7 @@ async function saveScoutingForm() {
       badge.textContent = `Assigned: ${chosen.pos} (${chosen.time})`;
       const posSel = document.getElementById('matchPosSelect');
       if (posSel) posSel.value = chosen.pos;
+      if (typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
     } else {
       badge.style.display = 'none';
     }
@@ -3314,6 +3327,7 @@ async function saveScoutingForm() {
     }
     const posSel = document.getElementById('matchPosSelect');
     if (posSel) posSel.value = posNames[idx];
+    if (typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
     showFormMsg('match-msg', `✓ Imported schedule position: ${posNames[idx]} (${currentRow.time}).`, false);
   }
 
@@ -4132,6 +4146,7 @@ setInterval(() =>{
     if (typeof tbaMatchLookup === 'object') {
       Object.keys(tbaMatchLookup).forEach(k =>delete tbaMatchLookup[k]);
     }
+    if (typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
     if (ev) {
       let loadedTeams = false;
       let tbaErrMsg = '';
@@ -4558,6 +4573,41 @@ setInterval(() =>{
     showFormMsg('pit-msg', 'Last pit submission undone.', false);
   }
   const tbaMatchLookup = {};
+  function syncMatchTeamFromTBA() {
+    const matchInput = document.getElementById('matchNumSelect');
+    const posSel = document.getElementById('matchPosSelect');
+    const teamSel = document.getElementById('matchTeamSelect');
+    if (!matchInput || !posSel || !teamSel) return false;
+    const rawMatch = matchInput.value.trim().toUpperCase();
+    const lookupKey = /^\d+$/.test(rawMatch) ? 'Q' + rawMatch : rawMatch;
+    const pos = posSel.value;
+    if (!lookupKey || !pos || lookupKey.startsWith('PR')) {
+      teamSel.disabled = false;
+      teamSel.removeAttribute('title');
+      return false;
+    }
+    const tbaTeam = tbaMatchLookup[lookupKey]?.[pos] || '';
+    if (tbaTeam && [...teamSel.options].some(o => o.value === tbaTeam)) {
+      teamSel.value = tbaTeam;
+      teamSel.disabled = true;
+      teamSel.title = `Auto-filled from TBA for ${lookupKey} (${pos}). Change Match or Position to unlock.`;
+      return true;
+    }
+    teamSel.disabled = false;
+    teamSel.removeAttribute('title');
+    return false;
+  }
+  (function wireMatchTbaLockListeners() {
+    const matchInput = document.getElementById('matchNumSelect');
+    const posSel = document.getElementById('matchPosSelect');
+    if (matchInput) {
+      matchInput.addEventListener('input', syncMatchTeamFromTBA);
+      matchInput.addEventListener('change', syncMatchTeamFromTBA);
+    }
+    if (posSel) {
+      posSel.addEventListener('change', syncMatchTeamFromTBA);
+    }
+  })();
   function populateTbaMatchLookup(matches) {
     if (!Array.isArray(matches)) return;
     matches.forEach(m => {
@@ -4573,6 +4623,7 @@ setInterval(() =>{
         tbaMatchLookup['P' + m.set_number] = row;
       }
     });
+    syncMatchTeamFromTBA();
   }
   async function importTBASchedule() {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
@@ -4595,16 +4646,19 @@ setInterval(() =>{
       const res = await fetchTbaMatchesCached(activeEvent);
       row = tbaMatchLookup[mKey];
       if (!row && res.error) {
+        syncMatchTeamFromTBA();
         showFormMsg('match-msg', 'Failed to load TBA matches for ' + activeEvent + ': ' + res.error, true);
         return;
       }
     }
     if (!row || !row[pos]) {
+      syncMatchTeamFromTBA();
       showFormMsg('match-msg', 'Match ' + mKey + ' (' + pos + ') not found in TBA for ' + activeEvent + '.', true);
       return;
     }
     const teamSel = document.getElementById('matchTeamSelect');
     teamSel.value = row[pos];
+    syncMatchTeamFromTBA();
     const teamLabel = teamSel.options[teamSel.selectedIndex]?.text || ('Team ' + row[pos]);
     showFormMsg('match-msg', '✓ TBA: ' + mKey + ' (' + pos + ') → ' + teamLabel, false);
   }
