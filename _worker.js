@@ -133,8 +133,8 @@ async function ensureSchema(db) {
       await db.batch([
         db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
         db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)`),
-        db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
-        db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, submission_id TEXT DEFAULT '', data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+        db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, submission_id TEXT DEFAULT '', data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
         db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`),
         db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
       ]);
@@ -150,6 +150,14 @@ async function ensureSchema(db) {
             if (!/duplicate column name/i.test(String(err?.message || ''))) throw err;
           }
         }
+        const hasSubmissionId = cols.some(c => String(c?.name || '').toLowerCase() === 'submission_id');
+        if (!hasSubmissionId) {
+          try {
+            await db.prepare(`ALTER TABLE ${table} ADD COLUMN submission_id TEXT DEFAULT ''`).run();
+          } catch (err) {
+            if (!/duplicate column name/i.test(String(err?.message || ''))) throw err;
+          }
+        }
       }
 
       await db.batch([
@@ -157,11 +165,14 @@ async function ensureSchema(db) {
         db.prepare(`CREATE INDEX IF NOT EXISTS idx_pit_reports_event ON pit_reports(event_key)`)
       ]);
 
-      // Enforce DB-level uniqueness to prevent concurrent duplicate submissions (W-19).
+      // Enforce DB-level uniqueness to prevent concurrent duplicate submissions (W-19)
+      // and support idempotent client-generated submission UUID retries.
       // Wrapped so legacy databases that already contain duplicate rows still boot cleanly.
       const uniqueIndexes = [
         `CREATE UNIQUE INDEX IF NOT EXISTS idx_scouting_matches_unique_pos ON scouting_matches(LOWER(event_key), UPPER(match_num), UPPER(position)) WHERE position IS NOT NULL AND position != ''`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS idx_pit_reports_unique_team ON pit_reports(LOWER(event_key), UPPER(team_num))`
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_pit_reports_unique_team ON pit_reports(LOWER(event_key), UPPER(team_num))`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_scouting_matches_submission_id ON scouting_matches(submission_id) WHERE submission_id IS NOT NULL AND submission_id != ''`,
+        `CREATE UNIQUE INDEX IF NOT EXISTS idx_pit_reports_submission_id ON pit_reports(submission_id) WHERE submission_id IS NOT NULL AND submission_id != ''`
       ];
       for (const sql of uniqueIndexes) {
         try {
@@ -480,6 +491,17 @@ async function isEventLocked(db, eventKey) {
   return list.some(k => k.toLowerCase() === target);
 }
 
+const SUBMISSION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+
+function computeWeakEtag(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `W/"${str.length}-${(h >>> 0).toString(16)}"`;
+}
+
 async function handleEntryCollection(request, url, env, config) {
   if (!['GET', 'POST', 'PUT', 'DELETE'].includes(request.method)) {
     return jsonErr('Method not allowed.', 405);
@@ -493,7 +515,16 @@ async function handleEntryCollection(request, url, env, config) {
       ? env.DB.prepare(config.selectSql + ' WHERE LOWER(t.event_key) = LOWER(?) ORDER BY t.id DESC').bind(ev)
       : env.DB.prepare(config.selectSql + ' ORDER BY t.id DESC');
     const { results } = await stmt.all();
-    return jsonOk({ ok: true, results: results || [] });
+    const payloadStr = JSON.stringify({ ok: true, results: results || [] });
+    const etag = computeWeakEtag(payloadStr);
+    const ifNoneMatch = (request.headers.get('If-None-Match') || '').trim();
+    if (ifNoneMatch && ifNoneMatch === etag) {
+      return new Response(null, { status: 304, headers: { ...SECURITY_HEADERS, 'ETag': etag, 'Cache-Control': 'no-cache' } });
+    }
+    return new Response(payloadStr, {
+      status: 200,
+      headers: { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-cache', 'ETag': etag }
+    });
   }
   if (request.method === 'POST') {
     const { body, error } = await parseJsonBody(request);
@@ -504,6 +535,15 @@ async function handleEntryCollection(request, url, env, config) {
     }
     const eventKey = rawEvent === undefined || rawEvent === null ? '' : rawEvent.trim();
     if (!eventKey) return jsonErr('event_key is required.', 400);
+
+    const rawSubId = body.submission_id;
+    if (rawSubId !== undefined && rawSubId !== null && typeof rawSubId !== 'string') {
+      return jsonErr('submission_id must be a string.', 400);
+    }
+    const submissionId = rawSubId ? rawSubId.trim() : '';
+    if (submissionId && !SUBMISSION_ID_RE.test(submissionId)) {
+      return jsonErr('Invalid submission_id format.', 400);
+    }
 
     const rawTeam = body.team_num !== undefined && body.team_num !== '' ? body.team_num : body.team;
     if (rawTeam !== undefined && rawTeam !== null && typeof rawTeam !== 'string' && (typeof rawTeam !== 'number' || !Number.isFinite(rawTeam))) {
@@ -516,6 +556,15 @@ async function handleEntryCollection(request, url, env, config) {
     }
     const { dataJson, error: dataErr } = resolveDataJson(body, { fallbackObj: body });
     if (dataErr) return dataErr;
+
+    if (submissionId) {
+      const existingById = await env.DB.prepare(
+        `SELECT id, submission_id FROM ${config.table} WHERE submission_id = ?`
+      ).bind(submissionId).first();
+      if (existingById) {
+        return jsonOk({ ok: true, id: existingById.id, submission_id: submissionId, duplicate_retry: true, message: 'Already received.' }, 200);
+      }
+    }
 
     if (config.table === 'scouting_matches') {
       const rawMatch = body.match_num !== undefined && body.match_num !== '' ? body.match_num : body.match;
@@ -535,15 +584,19 @@ async function handleEntryCollection(request, url, env, config) {
       let info;
       try {
         info = await env.DB.prepare(
-          'INSERT INTO scouting_matches (event_key, match_num, team_num, position, scout_email, data_json) VALUES (?, ?, ?, ?, ?, ?)'
-        ).bind(eventKey, matchNum, teamNum, position, email, dataJson).run();
+          'INSERT INTO scouting_matches (event_key, match_num, team_num, position, scout_email, submission_id, data_json) VALUES (?, ?, ?, ?, ?, ?, ?)'
+        ).bind(eventKey, matchNum, teamNum, position, email, submissionId, dataJson).run();
       } catch (err) {
         if (/UNIQUE constraint failed/i.test(String(err?.message || ''))) {
+          if (submissionId) {
+            const raceRow = await env.DB.prepare('SELECT id FROM scouting_matches WHERE submission_id = ?').bind(submissionId).first();
+            if (raceRow) return jsonOk({ ok: true, id: raceRow.id, submission_id: submissionId, duplicate_retry: true, message: 'Already received.' }, 200);
+          }
           return jsonErr(`Duplicate blocked: ${matchNum} (${position}) has already been scouted for ${eventKey}.`, 409);
         }
         throw err;
       }
-      return jsonOk({ ok: true, id: info.meta?.last_row_id || null }, 201);
+      return jsonOk({ ok: true, id: info.meta?.last_row_id || null, submission_id: submissionId || undefined }, 201);
     }
 
     if (!teamNum) return jsonErr('team_num is required.', 400);
@@ -554,15 +607,19 @@ async function handleEntryCollection(request, url, env, config) {
     let info;
     try {
       info = await env.DB.prepare(
-        'INSERT INTO pit_reports (event_key, team_num, scout_email, data_json) VALUES (?, ?, ?, ?)'
-      ).bind(eventKey, teamNum, email, dataJson).run();
+        'INSERT INTO pit_reports (event_key, team_num, scout_email, submission_id, data_json) VALUES (?, ?, ?, ?, ?)'
+      ).bind(eventKey, teamNum, email, submissionId, dataJson).run();
     } catch (err) {
       if (/UNIQUE constraint failed/i.test(String(err?.message || ''))) {
+        if (submissionId) {
+          const raceRow = await env.DB.prepare('SELECT id FROM pit_reports WHERE submission_id = ?').bind(submissionId).first();
+          if (raceRow) return jsonOk({ ok: true, id: raceRow.id, submission_id: submissionId, duplicate_retry: true, message: 'Already received.' }, 200);
+        }
         return jsonErr(`Duplicate blocked: Team ${teamNum} already has a pit report for ${eventKey}.`, 409);
       }
       throw err;
     }
-    return jsonOk({ ok: true, id: info.meta?.last_row_id || null }, 201);
+    return jsonOk({ ok: true, id: info.meta?.last_row_id || null, submission_id: submissionId || undefined }, 201);
   }
   if (request.method === 'PUT') return updateEntryData(config.table, request, email, env);
   if (request.method === 'DELETE') return deleteOwnedRow(config.table, url, email, env, config.label);
@@ -572,13 +629,13 @@ async function handleEntryCollection(request, url, env, config) {
 const SCOUT_COLLECTION_CFG = {
   table: 'scouting_matches',
   label: 'scouting',
-  selectSql: "SELECT t.id, t.event_key, t.match_num, t.team_num, t.position, t.scout_email, COALESCE(NULLIF(u.name, ''), t.scout_email) AS scout_name, t.data_json, t.created_at FROM scouting_matches t LEFT JOIN team_users u ON LOWER(t.scout_email) = LOWER(u.email)"
+  selectSql: "SELECT t.id, t.event_key, t.match_num, t.team_num, t.position, t.scout_email, t.submission_id, COALESCE(NULLIF(u.name, ''), t.scout_email) AS scout_name, t.data_json, t.created_at FROM scouting_matches t LEFT JOIN team_users u ON LOWER(t.scout_email) = LOWER(u.email)"
 };
 
 const PIT_COLLECTION_CFG = {
   table: 'pit_reports',
   label: 'pit',
-  selectSql: "SELECT t.id, t.event_key, t.team_num, t.scout_email, COALESCE(NULLIF(u.name, ''), t.scout_email) AS scout_name, t.data_json, t.created_at FROM pit_reports t LEFT JOIN team_users u ON LOWER(t.scout_email) = LOWER(u.email)"
+  selectSql: "SELECT t.id, t.event_key, t.team_num, t.scout_email, t.submission_id, COALESCE(NULLIF(u.name, ''), t.scout_email) AS scout_name, t.data_json, t.created_at FROM pit_reports t LEFT JOIN team_users u ON LOWER(t.scout_email) = LOWER(u.email)"
 };
 
 async function handleSchedule(request, env) {
@@ -741,6 +798,8 @@ async function handleSettings(request, env) {
     const lockedEvents = map.locked_events
       ? parseJsonColumn(map.locked_events, 'app_settings.locked_events', 'array')
       : [];
+    const rawFormVer = parseInt(map.form_version || '1', 10);
+    const formVersion = Number.isFinite(rawFormVer) && rawFormVer >= 1 ? rawFormVer : 1;
     return jsonOk({
       ok: true,
       active_event: map.active_event || '',
@@ -749,6 +808,7 @@ async function handleSettings(request, env) {
       theme_mode: map.theme_mode || '',
       scouting_metrics: scoutingMetrics,
       scouting_metrics_updated_at: map.scouting_metrics_updated_at || '',
+      form_version: formVersion,
       leaderboard_cols: leaderboardCols,
       locked_events: lockedEvents
     });
@@ -808,6 +868,7 @@ async function handleSettings(request, env) {
       }
       stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_mode', body.theme_mode));
     }
+    let nextFormVersion = null;
     if (body.scouting_metrics !== undefined) {
       if (!Array.isArray(body.scouting_metrics)) return jsonErr('scouting_metrics must be an array.', 400);
       for (let i = 0; i < body.scouting_metrics.length; i++) {
@@ -816,9 +877,13 @@ async function handleSettings(request, env) {
           return jsonErr(`scouting_metrics[${i}] must be an object with non-empty name, target ("match"|"pit"), and type.`, 400);
         }
       }
+      const verRow = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind('form_version').first();
+      const curVer = parseInt(verRow?.value || '1', 10);
+      nextFormVersion = (Number.isFinite(curVer) && curVer >= 1 ? curVer : 1) + 1;
       const serverUpdatedAt = new Date().toISOString();
       stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics', JSON.stringify(body.scouting_metrics)));
       stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('scouting_metrics_updated_at', serverUpdatedAt));
+      stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('form_version', String(nextFormVersion)));
     }
     if (body.leaderboard_cols !== undefined) {
       if (!Array.isArray(body.leaderboard_cols)) return jsonErr('leaderboard_cols must be an array.', 400);
@@ -846,7 +911,7 @@ async function handleSettings(request, env) {
     }
     if (!stmts.length) return jsonErr('No valid settings fields provided.', 400);
     await env.DB.batch(stmts);
-    return jsonOk({ ok: true });
+    return jsonOk(nextFormVersion !== null ? { ok: true, form_version: nextFormVersion } : { ok: true });
   }
   return jsonErr('Method not allowed.', 405);
 }

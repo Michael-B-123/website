@@ -1076,6 +1076,16 @@
     return { autoStrokes, autoStrokesByField };
   }
 
+  let currentFormVersion = 1;
+  function generateSubmissionId() {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (_) {}
+    return 'sub-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  }
+
   async function saveScoutEntry() {
     if (simMode) { showFormMsg('match-msg', 'Simulation Mode is active — exit Sim Mode before submitting real scouting data.', true); return; }
     try {
@@ -1116,7 +1126,9 @@
       const details = collectFormDetails('custom-scouting-metrics');
       if (autoStrokes.length) details._autoStrokes = autoStrokes;
       if (Object.keys(autoStrokesByField).length) details._autoStrokesByField = autoStrokesByField;
-      const payload = { event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, data_json: JSON.stringify(details) };
+      details._formVersion = currentFormVersion;
+      const submissionId = generateSubmissionId();
+      const payload = { event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, submission_id: submissionId, data_json: JSON.stringify(details) };
       const nowMs = Date.now();
       const sub = await saveScoutingSubmission('match', {
         activeEvent, team, url: '/api/scout', msgId: 'match-msg', label: 'Match report', payload, undoFnName: 'undoLastMatch'
@@ -1124,7 +1136,7 @@
       if (!sub.ok) return;
       lastSubmittedMatchId = sub.savedId;
       lastSubmittedMatchQueueId = sub.queueId;
-      matchEntries.unshift({ id: sub.savedId, queueId: sub.queueId, eventKey: activeEvent, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
+      matchEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
       saveScoutingEventCache(activeEvent);
       rebuildTeamAutoHistory();
       refreshDependentViews();
@@ -1160,7 +1172,9 @@
       const details = collectFormDetails('custom-pit-metrics');
       if (autoStrokes.length) details._autoStrokes = autoStrokes;
       if (Object.keys(autoStrokesByField).length) details._autoStrokesByField = autoStrokesByField;
-      const payload = { event_key: activeEvent, team_num: team, data_json: JSON.stringify(details) };
+      details._formVersion = currentFormVersion;
+      const submissionId = generateSubmissionId();
+      const payload = { event_key: activeEvent, team_num: team, submission_id: submissionId, data_json: JSON.stringify(details) };
       const nowMs = Date.now();
       const sub = await saveScoutingSubmission('pit', {
         activeEvent, team, url: '/api/pit', msgId: 'pit-msg', label: 'Pit report', payload, undoFnName: 'undoLastPit'
@@ -1168,7 +1182,7 @@
       if (!sub.ok) return;
       lastSubmittedPitId = sub.savedId;
       lastSubmittedPitQueueId = sub.queueId;
-      pitEntries.unshift({ id: sub.savedId, queueId: sub.queueId, eventKey: activeEvent, team, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
+      pitEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, team, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
       saveScoutingEventCache(activeEvent);
       refreshDependentViews();
       resetFormFields('custom-pit-metrics');
@@ -2235,11 +2249,14 @@ async function saveScoutingForm() {
   msg.style.color = 'var(--muted)';
   msg.textContent = 'Saving...';
   try {
-    await apiFetch('/api/settings', {
+    const saveRes = await apiFetch('/api/settings', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ scouting_metrics: scoutingMetrics, scouting_metrics_updated_at: new Date().toISOString() })
     });
+    if (saveRes && Number.isFinite(Number(saveRes.form_version)) && Number(saveRes.form_version) >= 1) {
+      currentFormVersion = Math.floor(Number(saveRes.form_version));
+    }
     formDirty = false;
     formUndoStack.length = 0;
     updateFormUndoBtn();
@@ -5164,6 +5181,9 @@ setInterval(() =>{
     let settingsOk = false;
     const applySettingsObj = settings =>{
       if (!settings) return;
+      if (Number.isFinite(Number(settings.form_version)) && Number(settings.form_version) >= 1) {
+        currentFormVersion = Math.floor(Number(settings.form_version));
+      }
       if (settings.theme_color && typeof updateTheme === 'function') updateTheme(settings.theme_color, true);
       if (settings.theme_mode && typeof toggleThemeMode === 'function') toggleThemeMode(settings.theme_mode, true);
       if (Array.isArray(settings.scouting_metrics) && settings.scouting_metrics.length) {
@@ -5490,22 +5510,124 @@ setInterval(() =>{
     }
   }
 
-// --- Persistent Offline Queue & Auto-Sync ---
+// --- Persistent Offline Queue (IndexedDB-backed with localStorage migration) & Auto-Sync ---
+  const IDB_NAME = 'frc806_offline_db';
+  const IDB_STORE = 'kv';
+  const IDB_QUEUE_KEY = 'offline_queue';
+  const IDB_DRAFTS_KEY = 'form_drafts';
   let isSyncingOfflineQueue = false;
-  function getOfflineQueue() {
-    try { return JSON.parse(localStorage.getItem('frc806_offline_queue') || '[]'); } catch (_) { return []; }
+  let _idbPromise = null;
+  let _offlineQueueCache = null;
+
+  function openOfflineDb() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (_idbPromise) return _idbPromise;
+    _idbPromise = new Promise(resolve => {
+      try {
+        const req = indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE);
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return _idbPromise;
   }
+
+  async function idbGet(key) {
+    const db = await openOfflineDb();
+    if (!db) return undefined;
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readonly');
+        const req = tx.objectStore(IDB_STORE).get(key);
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(undefined);
+      } catch (_) {
+        resolve(undefined);
+      }
+    });
+  }
+
+  async function idbSet(key, val) {
+    const db = await openOfflineDb();
+    if (!db) return false;
+    return new Promise(resolve => {
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(val, key);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => resolve(false);
+      } catch (_) {
+        resolve(false);
+      }
+    });
+  }
+
+  async function hydrateOfflineQueueFromIdb() {
+    try {
+      const legacyRaw = localStorage.getItem('frc806_offline_queue');
+      const legacyArr = legacyRaw ? JSON.parse(legacyRaw) : [];
+      const idbVal = await idbGet(IDB_QUEUE_KEY);
+      const base = Array.isArray(idbVal) ? idbVal : [];
+      if (Array.isArray(legacyArr) && legacyArr.length) {
+        const seen = new Set(base.map(i => i?.body?.submission_id || i?.clientId));
+        let merged = false;
+        for (const item of legacyArr) {
+          const k = item?.body?.submission_id || item?.clientId;
+          if (!seen.has(k)) { base.push(item); seen.add(k); merged = true; }
+        }
+        if (merged || !Array.isArray(idbVal)) {
+          await idbSet(IDB_QUEUE_KEY, base);
+        }
+        try { localStorage.removeItem('frc806_offline_queue'); } catch (_) {}
+      }
+      _offlineQueueCache = base;
+      updateNetworkStatus(!navigator.onLine);
+    } catch (_) {}
+  }
+
+  function getOfflineQueue() {
+    if (Array.isArray(_offlineQueueCache)) return _offlineQueueCache;
+    try {
+      const parsed = JSON.parse(localStorage.getItem('frc806_offline_queue') || '[]');
+      _offlineQueueCache = Array.isArray(parsed) ? parsed : [];
+    } catch (_) {
+      _offlineQueueCache = [];
+    }
+    return _offlineQueueCache;
+  }
+
   function saveOfflineQueue(q) {
-    try { localStorage.setItem('frc806_offline_queue', JSON.stringify(q)); } catch (_) {}
+    const clean = Array.isArray(q) ? q : [];
+    _offlineQueueCache = clean;
+    try { localStorage.setItem('frc806_offline_queue', JSON.stringify(clean)); } catch (_) {}
+    idbSet(IDB_QUEUE_KEY, clean).catch(() => {});
     updateNetworkStatus(isOffline);
   }
+
   function enqueueOfflineItem(url, body) {
-    const q = getOfflineQueue();
-    const clientId = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8);
+    const q = getOfflineQueue().slice();
+    if (body && typeof body === 'object' && !body.submission_id && typeof generateSubmissionId === 'function') {
+      body.submission_id = generateSubmissionId();
+    }
+    const subId = body && body.submission_id ? String(body.submission_id) : '';
+    if (subId) {
+      const existing = q.find(item => item?.body?.submission_id === subId);
+      if (existing) return existing.clientId;
+    }
+    const clientId = subId || (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8));
     q.push({ clientId, url, body, scout: currentUserName || 'Scout', createdAtMs: Date.now() });
     saveOfflineQueue(q);
     return clientId;
   }
+
   async function syncOfflineQueue() {
     if (simMode || isSyncingOfflineQueue) return;
     const q = getOfflineQueue();
@@ -5577,6 +5699,240 @@ setInterval(() =>{
     }
   }
 
+  // --- Lightweight ETag Live Polling (30s interval when visible & online) ---
+  const _scoutingEtags = { scout: {}, pit: {} };
+  let isPollingScoutingData = false;
+  async function pollD1ScoutingData() {
+    if (document.hidden || !isLoggedIn || !navigator.onLine || simMode || isSyncingOfflineQueue || isPollingScoutingData) return;
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (!ev) return;
+    isPollingScoutingData = true;
+    try {
+      const fetchWithEtag = async (kind, path) => {
+        const headers = {};
+        const prev = _scoutingEtags[kind][ev];
+        if (prev) headers['If-None-Match'] = prev;
+        const res = await fetch(path + '?event=' + encodeURIComponent(ev), { headers, credentials: 'same-origin' });
+        const nextEtag = res.headers.get('ETag');
+        if (nextEtag) _scoutingEtags[kind][ev] = nextEtag;
+        if (res.status === 304) return false;
+        if (!res.ok) return false;
+        return true;
+      };
+      const [mChanged, pChanged] = await Promise.all([
+        fetchWithEtag('scout', '/api/scout').catch(() => false),
+        fetchWithEtag('pit', '/api/pit').catch(() => false)
+      ]);
+      if ((mChanged || pChanged) && typeof loadD1ScoutingData === 'function') {
+        await loadD1ScoutingData(ev);
+      }
+    } finally {
+      isPollingScoutingData = false;
+    }
+  }
+
+  // --- Offline QR Backup & Relay (Zero-dependency) ---
+  function fnv1aHex(str) {
+    let h = 2166136261;
+    const s = String(str || '');
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  let _activeQrPayloadStr = '';
+  let _qrStream = null;
+  let _qrScanTimer = null;
+
+  function buildQrPayloadForItem(item) {
+    const core = {
+      v: 1,
+      submission_id: item?.body?.submission_id || item?.clientId || generateSubmissionId(),
+      url: item?.url === '/api/pit' ? '/api/pit' : '/api/scout',
+      body: item?.body || {}
+    };
+    const sig = fnv1aHex(JSON.stringify(core));
+    return JSON.stringify({ ...core, checksum: sig });
+  }
+
+  function showQrModalMsg(text, isErr) {
+    const el = document.getElementById('qr-modal-msg');
+    if (!el) return;
+    el.style.display = 'block';
+    el.style.color = isErr ? 'var(--red)' : 'var(--green)';
+    el.textContent = text;
+  }
+
+  function openQrBackupModal() {
+    const modal = document.getElementById('qr-backup-modal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    const msgEl = document.getElementById('qr-modal-msg');
+    if (msgEl) msgEl.style.display = 'none';
+    switchQrTab('export');
+    renderQrQueueList();
+  }
+
+  function closeQrBackupModal() {
+    stopQrScanner();
+    const modal = document.getElementById('qr-backup-modal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function switchQrTab(tab) {
+    const expBtn = document.getElementById('qr-tab-export');
+    const impBtn = document.getElementById('qr-tab-import');
+    const expP = document.getElementById('qr-panel-export');
+    const impP = document.getElementById('qr-panel-import');
+    const isExp = tab === 'export';
+    if (expP) expP.style.display = isExp ? '' : 'none';
+    if (impP) impP.style.display = isExp ? 'none' : '';
+    if (expBtn) expBtn.className = isExp ? 'btn btn-sm' : 'btn btn-secondary btn-sm';
+    if (impBtn) impBtn.className = isExp ? 'btn btn-secondary btn-sm' : 'btn btn-sm';
+    if (isExp) {
+      stopQrScanner();
+      renderQrQueueList();
+    }
+  }
+
+  function renderQrQueueList() {
+    const list = document.getElementById('qr-queue-list');
+    const stage = document.getElementById('qr-code-stage');
+    if (!list) return;
+    const q = getOfflineQueue();
+    if (!q.length) {
+      list.innerHTML = '<p class="muted" style="font-size:0.85rem;">No queued offline submissions right now. When offline, saved entries appear here for QR relay.</p>';
+      if (stage) stage.style.display = 'none';
+      return;
+    }
+    list.innerHTML = q.map((item, idx) => {
+      const kind = item.url === '/api/pit' ? 'Pit' : 'Match';
+      const label = kind === 'Match'
+        ? `${item.body?.match_num || '?'} · Team ${item.body?.team_num || '?'} (${item.body?.position || '?'})`
+        : `Pit · Team ${item.body?.team_num || '?'}`;
+      return `<div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; padding:0.45rem 0.6rem; border:1px solid var(--border); border-radius:8px; background:var(--surface-2);">
+        <span style="font-size:0.85rem;">${escHtml(label)}</span>
+        <button class="btn btn-secondary btn-sm" onclick="showQueueItemQr(${idx})">Show QR</button>
+      </div>`;
+    }).join('');
+  }
+
+  function showQueueItemQr(idx) {
+    const q = getOfflineQueue();
+    const item = q[idx];
+    if (!item) return;
+    const payloadStr = buildQrPayloadForItem(item);
+    _activeQrPayloadStr = payloadStr;
+    const stage = document.getElementById('qr-code-stage');
+    const svgBox = document.getElementById('qr-code-svg');
+    const caption = document.getElementById('qr-code-caption');
+    if (!stage || !svgBox) return;
+    stage.style.display = 'block';
+    try {
+      if (window.FRC806QR && typeof window.FRC806QR.encodeToSvg === 'function') {
+        svgBox.innerHTML = window.FRC806QR.encodeToSvg(payloadStr, { pixelSize: 220, margin: 2 });
+        if (caption) caption.textContent = `Ready to scan (${payloadStr.length} bytes) · ID: ${item?.body?.submission_id || item.clientId}`;
+      } else {
+        svgBox.innerHTML = '<span class="muted">QR encoder unavailable — use Copy JSON Payload.</span>';
+      }
+    } catch (err) {
+      svgBox.innerHTML = `<span style="color:var(--red); font-size:0.82rem;">${escHtml(err.message)}</span>`;
+      if (caption) caption.textContent = `ID: ${item?.body?.submission_id || item.clientId}`;
+    }
+  }
+
+  async function copyQrPayloadJson() {
+    if (!_activeQrPayloadStr) return;
+    try {
+      await navigator.clipboard.writeText(_activeQrPayloadStr);
+      showQrModalMsg('Copied QR JSON payload to clipboard.', false);
+    } catch (_) {
+      showQrModalMsg('Clipboard unavailable — select and copy manually.', true);
+    }
+  }
+
+  function parseAndQueueQrPayload(rawText) {
+    let obj;
+    try {
+      obj = JSON.parse(String(rawText || '').trim());
+    } catch (_) {
+      showQrModalMsg('Invalid JSON payload.', true);
+      return false;
+    }
+    if (!obj || typeof obj !== 'object' || (obj.url !== '/api/scout' && obj.url !== '/api/pit') || !obj.body || typeof obj.body !== 'object') {
+      showQrModalMsg('Unsupported QR payload structure.', true);
+      return false;
+    }
+    if (obj.checksum) {
+      const core = { v: obj.v, submission_id: obj.submission_id, url: obj.url, body: obj.body };
+      if (fnv1aHex(JSON.stringify(core)) !== obj.checksum) {
+        showQrModalMsg('Checksum mismatch — QR payload may be corrupted.', true);
+        return false;
+      }
+    }
+    const body = { ...obj.body };
+    if (obj.submission_id && !body.submission_id) body.submission_id = String(obj.submission_id);
+    const id = enqueueOfflineItem(obj.url, body);
+    showQrModalMsg(`Queued submission (${id}). Will auto-sync when online.`, false);
+    if (navigator.onLine && isLoggedIn && !simMode) syncOfflineQueue();
+    return true;
+  }
+
+  function importQrPayloadFromText() {
+    const el = document.getElementById('qr-import-text');
+    if (!el) return;
+    if (parseAndQueueQrPayload(el.value)) el.value = '';
+  }
+
+  async function startQrScanner() {
+    if (typeof BarcodeDetector === 'undefined') {
+      showQrModalMsg('Live camera QR scanning is not supported in this browser. Paste the JSON payload below instead.', true);
+      return;
+    }
+    const video = document.getElementById('qr-scan-video');
+    const startBtn = document.getElementById('qr-cam-start-btn');
+    const stopBtn = document.getElementById('qr-cam-stop-btn');
+    try {
+      const detector = new BarcodeDetector({ formats: ['qr_code'] });
+      _qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      if (video) {
+        video.srcObject = _qrStream;
+        video.style.display = 'block';
+        await video.play();
+      }
+      if (startBtn) startBtn.style.display = 'none';
+      if (stopBtn) stopBtn.style.display = '';
+      _qrScanTimer = setInterval(async () => {
+        if (!video || video.readyState < 2) return;
+        try {
+          const codes = await detector.detect(video);
+          if (codes && codes.length && codes[0].rawValue) {
+            stopQrScanner();
+            parseAndQueueQrPayload(codes[0].rawValue);
+          }
+        } catch (_) {}
+      }, 400);
+    } catch (err) {
+      showQrModalMsg('Camera access failed: ' + err.message, true);
+    }
+  }
+
+  function stopQrScanner() {
+    if (_qrScanTimer) { clearInterval(_qrScanTimer); _qrScanTimer = null; }
+    if (_qrStream) {
+      try { _qrStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+      _qrStream = null;
+    }
+    const video = document.getElementById('qr-scan-video');
+    const startBtn = document.getElementById('qr-cam-start-btn');
+    const stopBtn = document.getElementById('qr-cam-stop-btn');
+    if (video) { video.srcObject = null; video.style.display = 'none'; }
+    if (startBtn) startBtn.style.display = '';
+    if (stopBtn) stopBtn.style.display = 'none';
+  }
+
   function setQueueBadges(label, cls) {
     ['queue-badge', 'pit-queue-badge'].forEach(id =>{
       const el = document.getElementById(id);
@@ -5617,8 +5973,9 @@ setInterval(() =>{
     if (isLoggedIn) syncOfflineQueue();
   });
   document.addEventListener('visibilitychange', () =>{
-    if (!document.hidden && isLoggedIn && navigator.onLine && !simMode && getOfflineQueue().length >0) {
-      syncOfflineQueue();
+    if (!document.hidden && isLoggedIn && navigator.onLine && !simMode) {
+      if (getOfflineQueue().length > 0) syncOfflineQueue();
+      pollD1ScoutingData();
     }
   });
   setInterval(() =>{
@@ -5626,7 +5983,11 @@ setInterval(() =>{
       syncOfflineQueue();
     }
   }, 15000);
+  setInterval(() =>{
+    pollD1ScoutingData();
+  }, 30000);
   document.addEventListener('DOMContentLoaded', () => {
+    hydrateOfflineQueueFromIdb();
     updateNetworkStatus(!navigator.onLine);
     checkCloudflareAccess(false);
   });

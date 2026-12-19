@@ -324,6 +324,7 @@
         <button class="btn btn-secondary btn-sm" id="tab-data-pit" onclick="switchDataTab('pit')">Pit Entries</button>
         <button class="btn btn-secondary btn-sm" onclick="exportScoutingCSV()">Export CSV</button>
         <button class="btn btn-secondary btn-sm" onclick="document.getElementById('import-scouting-file').click()">Import CSV</button>
+        <button class="btn btn-secondary btn-sm" id="qr-backup-btn" onclick="openQrBackupModal()">QR Backup</button>
         <input type="file" id="import-scouting-file" accept=".csv,text/csv" style="display:none;" onchange="importScoutingFile(this)" />
         <button class="btn btn-secondary btn-sm auth-only admin-only" style="display:none; border-color:var(--red); color:var(--red);" onclick="openDeleteAllModal()">Delete All</button>
       </div>
@@ -646,6 +647,43 @@
 </div>
 
 
+<!-- Offline QR Backup & Relay Modal -->
+<div id="qr-backup-modal" role="dialog" aria-modal="true" aria-labelledby="qr-backup-title" onclick="if (event.target === this) closeQrBackupModal()" style="display:none; position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:115; align-items:center; justify-content:center; padding:1rem;">
+  <div class="card" style="width:100%; max-width:520px; max-height:90vh; overflow-y:auto;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.75rem;">
+      <h3 id="qr-backup-title" style="margin:0;">Offline QR Backup &amp; Relay</h3>
+      <button class="btn btn-secondary btn-sm" onclick="closeQrBackupModal()">Close</button>
+    </div>
+    <p class="muted" style="font-size:0.85rem; margin-bottom:0.75rem;">Share queued entries device-to-device without Wi-Fi. Each entry carries a permanent <code>submission_id</code> so duplicates are safely skipped.</p>
+    <div style="display:flex; gap:0.5rem; margin-bottom:0.75rem; flex-wrap:wrap;">
+      <button class="btn btn-sm" id="qr-tab-export" onclick="switchQrTab('export')">Export Queue QR</button>
+      <button class="btn btn-secondary btn-sm" id="qr-tab-import" onclick="switchQrTab('import')">Import / Scan QR</button>
+    </div>
+    <div id="qr-panel-export">
+      <div id="qr-queue-list" style="display:flex; flex-direction:column; gap:0.5rem;"></div>
+      <div id="qr-code-stage" style="display:none; margin-top:0.75rem; text-align:center;">
+        <div id="qr-code-svg" style="display:inline-block; background:#fff; padding:8px; border-radius:8px;"></div>
+        <div id="qr-code-caption" class="muted" style="font-size:0.82rem; margin-top:0.4rem;"></div>
+        <div style="margin-top:0.5rem; display:flex; gap:0.5rem; justify-content:center; flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" onclick="copyQrPayloadJson()">Copy JSON Payload</button>
+        </div>
+      </div>
+    </div>
+    <div id="qr-panel-import" style="display:none;">
+      <div style="display:flex; gap:0.5rem; margin-bottom:0.5rem; flex-wrap:wrap;">
+        <button class="btn btn-secondary btn-sm" id="qr-cam-start-btn" onclick="startQrScanner()">Start Camera Scanner</button>
+        <button class="btn btn-secondary btn-sm" id="qr-cam-stop-btn" onclick="stopQrScanner()" style="display:none;">Stop Camera</button>
+      </div>
+      <video id="qr-scan-video" playsinline muted style="display:none; width:100%; max-height:240px; background:#000; border-radius:8px; margin-bottom:0.5rem;"></video>
+      <label class="muted" style="font-size:0.82rem; display:block; margin-bottom:0.25rem;">Or paste a QR JSON payload:</label>
+      <textarea id="qr-import-text" rows="4" placeholder='{"v":1,"submission_id":"...","url":"/api/scout","body":{...}}' style="width:100%; font-family:monospace; font-size:0.8rem; margin-bottom:0.5rem;"></textarea>
+      <button class="btn btn-sm" onclick="importQrPayloadFromText()">Import to Queue / Sync</button>
+    </div>
+    <div id="qr-modal-msg" role="status" aria-live="polite" style="display:none; margin-top:0.75rem; font-size:0.85rem;"></div>
+  </div>
+</div>
+
+<script src="js/qr_code.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>
