@@ -216,6 +216,11 @@
       border-color: var(--accent);
       box-shadow: 0 0 0 2px rgba(128,128,128,0.22);
     }
+    input:disabled, select:disabled, textarea:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      background: var(--surface-2);
+    }
 
     /* Canvas Scouting */
     canvas {

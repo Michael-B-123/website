@@ -140,7 +140,7 @@
         </select>
         <span class="badge badge-ok" id="queue-badge">Online</span>
         <button class="btn btn-secondary btn-sm" onclick="importScoutSchedulePosition()">Import Schedule</button>
-        <button class="btn btn-secondary btn-sm" onclick="importTBASchedule()">Import TBA</button>
+        <button class="btn btn-secondary btn-sm" onclick="clearMatchForm()">Clear Form</button>
         <button class="btn btn-sm" onclick="saveScoutEntry()">Save Match Entry</button>
       </div>
     </div>
@@ -161,6 +161,7 @@
       <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
         <select id="pitTeamSelect" class="inline-control"></select>
         <span class="badge badge-ok" id="pit-queue-badge">Online</span>
+        <button class="btn btn-secondary btn-sm" onclick="clearPitForm()">Clear Form</button>
         <button class="btn btn-sm" onclick="savePitReport()">Save Pit Report</button>
       </div>
     </div>

@@ -1565,7 +1565,9 @@ renderScoutingData();
         el.querySelectorAll('input[type="checkbox"], input[type="radio"]').forEach(inp =>{ inp.checked = false; });
         const ot = el.querySelector('.other-text-input');
         if (ot) { ot.value = ''; ot.style.display = 'none'; }
-      } else if (type === 'pos_int' || type === 'pos_dec' || type === 'text' || type === 'range') {
+      } else if (type === 'pos_int' || type === 'pos_dec') {
+        el.querySelectorAll('input').forEach(inp =>{ inp.value = '0'; });
+      } else if (type === 'text' || type === 'range') {
         el.querySelectorAll('input').forEach(inp =>{ inp.value = ''; });
       } else if (type === 'field') {
         const c = el.querySelector('canvas');
@@ -1573,6 +1575,17 @@ renderScoutingData();
       }
     });
     updateConditionalFields(containerId);
+  }
+  function clearMatchForm() {
+    resetFormFields('custom-scouting-metrics');
+    const msgEl = document.getElementById('match-msg');
+    if (msgEl) msgEl.style.display = 'none';
+    if (typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
+  }
+  function clearPitForm() {
+    resetFormFields('custom-pit-metrics');
+    const msgEl = document.getElementById('pit-msg');
+    if (msgEl) msgEl.style.display = 'none';
   }
 
 
@@ -1910,7 +1923,7 @@ renderScoutingData();
       return `<div class="scout-field" data-type="${m.type}" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
         <label style="color:var(--text);">${safeName}${reqStar}</label>${subHtml}
         <div style="display:flex; gap:0.4rem; align-items:center;">
-          <input type="number" min="0" step="${step}" placeholder="${ph}" value="" oninput="updateConditionalFields('${cid}')" style="margin-bottom:0;" />
+          <input type="number" min="0" step="${step}" placeholder="${ph}" value="0" oninput="updateConditionalFields('${cid}')" style="margin-bottom:0;" />
           ${quickBtns}
         </div>
       </div>`;
@@ -4575,6 +4588,7 @@ setInterval(() =>{
     showFormMsg('pit-msg', 'Last pit submission undone.', false);
   }
   const tbaMatchLookup = {};
+  let _tbaLookupFetchInFlight = false;
   function syncMatchTeamFromTBA() {
     const matchInput = document.getElementById('matchNumSelect');
     const posSel = document.getElementById('matchPosSelect');
@@ -4597,6 +4611,16 @@ setInterval(() =>{
     }
     teamSel.disabled = false;
     teamSel.removeAttribute('title');
+    if (!Object.keys(tbaMatchLookup).length && !_tbaLookupFetchInFlight && !isOffline && typeof fetchTbaMatchesCached === 'function') {
+      const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
+      if (activeEvent) {
+        _tbaLookupFetchInFlight = true;
+        fetchTbaMatchesCached(activeEvent).finally(() => {
+          _tbaLookupFetchInFlight = false;
+          syncMatchTeamFromTBA();
+        });
+      }
+    }
     return false;
   }
   (function wireMatchTbaLockListeners() {
