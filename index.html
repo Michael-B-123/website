@@ -552,6 +552,7 @@
     <h3>JSON Backup &amp; Restore</h3>
     <p class="muted" style="margin-bottom:0.65rem;">Choose what to include in your backup file. Restoring a file automatically imports whatever sections are inside it.</p>
     <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:0.45rem; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem; margin-bottom:0.85rem; font-size:0.86rem;">
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-events" checked style="width:auto; margin:0;" />Events &amp; Lock States</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-teams" checked style="width:auto; margin:0;" />Teams List</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-match" checked style="width:auto; margin:0;" />Match Scouting Entries</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-pit" checked style="width:auto; margin:0;" />Pit Scouting Reports</label>
@@ -559,6 +560,9 @@
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-lb" checked style="width:auto; margin:0;" />Leaderboard Column Order</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-sched" checked style="width:auto; margin:0;" />Scouting Shift Schedule</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-picklist" checked style="width:auto; margin:0;" />Picklist (Picked, Notes &amp; Overrides)</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-theme" checked style="width:auto; margin:0;" />Theme &amp; Accent Color</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-users" checked style="width:auto; margin:0;" />Users List</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-audit" checked style="width:auto; margin:0;" />Audit Log (Archive)</label>
     </div>
     <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
       <button class="btn btn-sm" onclick="downloadBackupJSON()">Download JSON Backup</button>

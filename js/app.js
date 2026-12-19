@@ -593,7 +593,7 @@
       const toRemove = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && (k.startsWith('frc806_cache_scout_') || k.startsWith('frc806_cache_pit_') || k.startsWith('frc806_cache_picklist_') || k === 'frc806_cache_schedule')) {
+        if (k && (k.startsWith('frc806_cache_scout_') || k.startsWith('frc806_cache_pit_') || k.startsWith('frc806_cache_picklist_') || k.startsWith('frc806_cache_teams_') || k === 'frc806_cache_schedule')) {
           toRemove.push(k);
         }
       }
@@ -893,6 +893,13 @@
   }
 
   function logout() {
+    const qLen = (typeof getOfflineQueue === 'function') ? getOfflineQueue().length : 0;
+    if (qLen > 0 && !confirm(`You have ${qLen} unsynced offline report(s) on this device. Logging out will delete them and clear local caches. Continue?`)) {
+      return;
+    }
+    if (typeof saveOfflineQueue === 'function') saveOfflineQueue([]);
+    else lsRemove('frc806_offline_queue');
+    clearAllScoutingEventCaches();
     isLoggedIn = false;
     lsRemove('frc806_cached_user');
     window.location.href = '/cdn-cgi/access/logout';
@@ -1290,6 +1297,8 @@ async function confirmDeleteAll() {
     document.getElementById('delete-all-modal').style.display = 'none';
     return;
   }
+  if (typeof saveOfflineQueue === 'function') saveOfflineQueue([]);
+  else lsRemove('frc806_offline_queue');
   document.getElementById('delete-all-modal').style.display = 'none';
   resetLocalScoutingState();
 }
@@ -3410,32 +3419,49 @@ async function saveScoutingForm() {
   }
 
 // --- 3-Team Alliance Simulator (Derived OPR) ---
+function findDuplicateTeams(teamNums) {
+  const seen = new Set();
+  const dups = new Set();
+  teamNums.forEach(t => {
+    const k = String(t || '').trim();
+    if (!k) return;
+    if (seen.has(k)) dups.add(k);
+    else seen.add(k);
+  });
+  return Array.from(dups);
+}
 function runAllianceSim() {
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
   const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
   const out = document.getElementById('sim-result');
   if (!out) return;
   let sum = 0, count = 0;
+  const chosen = [];
   ['sim-t1', 'sim-t2', 'sim-t3'].forEach(id =>{
     const teamNum = document.getElementById(id)?.value || '';
     if (!teamNum) return;
+    chosen.push(teamNum);
     const oprVal = Number.isFinite(oprMap['frc' + teamNum]) ? oprMap['frc' + teamNum] : null;
     const d = getTeamDerivedOpr(teamNum, oprVal, ev);
     if (d !== null) { sum += d; count++; }
   });
+  const dups = findDuplicateTeams(chosen);
+  const dupBadge = dups.length ? ` <span class="badge badge-warn">Duplicate team: ${escHtml(dups.join(', '))}</span>` : '';
   out.innerHTML = count
-    ? `Proj. Derived OPR: <strong>${sum.toFixed(1)}</strong>${count < 3 ? ` <span class="muted" style="font-size:0.82rem;">(${count}/3 teams with data)</span>` : ''}`
-    : '<span class="muted">Proj. Derived OPR: —</span>';
+    ? `Proj. Derived OPR: <strong>${sum.toFixed(1)}</strong>${count < 3 ? ` <span class="muted" style="font-size:0.82rem;">(${count}/3 teams with data)</span>` : ''}${dupBadge}`
+    : `<span class="muted">Proj. Derived OPR: —</span>${dupBadge}`;
 }
 function runMatchSim() {
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
   const out = document.getElementById('match-sim-result');
   if (!out) return;
+  const allChosen = [];
   const sumFor = ids => {
     let sum = 0, count = 0;
     ids.forEach(id => {
       const t = document.getElementById(id)?.value || '';
       if (!t) return;
+      allChosen.push(t);
       const oprVal = getTeamTbaOpr(ev, t);
       const d = getTeamDerivedOpr(t, oprVal, ev);
       if (d !== null) { sum += d; count++; }
@@ -3444,8 +3470,10 @@ function runMatchSim() {
   };
   const r = sumFor(['sim-r1', 'sim-r2', 'sim-r3']);
   const b = sumFor(['sim-b1', 'sim-b2', 'sim-b3']);
+  const dups = findDuplicateTeams(allChosen);
+  const dupBadge = dups.length ? ` <span class="badge badge-warn">Duplicate team: ${escHtml(dups.join(', '))}</span>` : '';
   if (!r.count && !b.count) {
-    out.innerHTML = '<span class="muted">Proj. Winner: —</span>';
+    out.innerHTML = `<span class="muted">Proj. Winner: —</span>${dupBadge}`;
     return;
   }
   const partialTag = c => (c < 3 ? ` <span class="muted" style="font-size:0.78rem;">(${c}/3)</span>` : '');
@@ -3454,7 +3482,7 @@ function runMatchSim() {
     : ' <span class="badge badge-warn" title="Partial team data — winner suppressed">Partial</span>';
   out.innerHTML =
     `<span style="color:var(--red);"><strong>Red:</strong> ${r.sum.toFixed(1)}${partialTag(r.count)}</span> &nbsp;vs&nbsp; ` +
-    `<span style="color:var(--cyan);"><strong>Blue:</strong> ${b.sum.toFixed(1)}${partialTag(b.count)}</span>${winnerLabel}`;
+    `<span style="color:var(--cyan);"><strong>Blue:</strong> ${b.sum.toFixed(1)}${partialTag(b.count)}</span>${winnerLabel}${dupBadge}`;
 }
 
 let pitDisplaySubtab = 'all';
@@ -4031,28 +4059,17 @@ setInterval(() =>{
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Select an event first to delete.'; }
       return;
     }
+    const isLocked = Array.from(lockedEventsSet).some(k => String(k).toLowerCase() === ev.toLowerCase());
+    if (isLocked) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = `Event "${ev}" is archived/locked (read-only). Unlock it before deleting.`; }
+      return;
+    }
     if (!confirm('Permanently delete event "' + ev + '" and ALL of its Match Scouting and Pit Scouting data from D1?')) return;
     try {
       await apiFetch('/api/reset?event=' + encodeURIComponent(ev), { method: 'DELETE' });
       const opt = [...sel.options].find(o =>o.value === ev);
       if (opt) opt.remove();
       sel.value = '';
-      const wasLocked = lockedEventsSet.has(ev);
-      let unlockWarning = '';
-      if (wasLocked) {
-        lockedEventsSet.delete(ev);
-        try {
-          await apiFetch('/api/settings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ locked_events: [...lockedEventsSet] }),
-            silent: true
-          });
-        } catch (uErr) {
-          lockedEventsSet.add(ev);
-          unlockWarning = ' (warning: failed to remove lock flag: ' + (uErr?.message || 'Error') + ')';
-        }
-      }
       if (typeof tbaStatsCache !== 'undefined') delete tbaStatsCache[ev];
       if (typeof tbaCacheMeta !== 'undefined') delete tbaCacheMeta[ev];
       if (typeof tbaMatchesCache !== 'undefined') delete tbaMatchesCache[ev];
@@ -4068,8 +4085,8 @@ setInterval(() =>{
       await onEventChange();
       if (typeof logAudit === 'function') logAudit('Deleted event ' + ev);
       if (msg) {
-        msg.style.color = unlockWarning ? 'var(--yellow)' : 'var(--green)';
-        msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data' + unlockWarning + '.';
+        msg.style.color = 'var(--green)';
+        msg.textContent = '✓ Deleted event "' + ev + '" and its D1 scouting data.';
       }
     } catch (err) {
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '' + err.message; }
@@ -4167,12 +4184,25 @@ setInterval(() =>{
     if (isViewActive('picklist') && typeof loadPicklist === 'function') loadPicklist();
   }
 
-  function downloadBackupJSON() {
+  async function downloadBackupJSON() {
     const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
     const msgEl = document.getElementById('backup-msg');
-    const inc = id =>document.getElementById(id)?.checked !== false;
+    if (simMode) {
+      const msg = 'Exit Simulation Mode before downloading a backup. Simulated data cannot be backed up.';
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = msg; }
+      if (typeof showGlobalError === 'function') showGlobalError(msg);
+      return;
+    }
+    const inc = id => document.getElementById(id)?.checked !== false;
     const data = { activeEvent, exportedAt: new Date().toISOString() };
     const included = [];
+    const warnings = [];
+    if (inc('bk-events')) {
+      const evSel = document.getElementById('eventChooser');
+      data.events = evSel ? [...evSel.options].filter(o => o.value).map(o => ({ key: o.value, name: o.textContent || o.value })) : [];
+      data.lockedEvents = [...lockedEventsSet];
+      included.push('Events & Locks');
+    }
     if (inc('bk-teams')) { data.teams = teams; included.push('Teams'); }
     if (inc('bk-match')) { data.matchEntries = matchEntries; included.push('Match Entries'); }
     if (inc('bk-pit')) { data.pitEntries = pitEntries; included.push('Pit Reports'); }
@@ -4184,12 +4214,47 @@ setInterval(() =>{
       included.push('Schedule');
     }
     if (inc('bk-picklist')) { data.picklist = { picked: [...pickedTeamsSet], notes: picklistNotes, overrides: picklistOverrides }; included.push('Picklist'); }
+    if (inc('bk-theme')) {
+      let color = '#ffffff', mode = 'dark';
+      try {
+        color = localStorage.getItem('frc806_theme_color') || '#ffffff';
+        mode = localStorage.getItem('frc806_theme_mode') || 'dark';
+      } catch (_) {}
+      data.theme = { color, mode };
+      included.push('Theme');
+    }
+    if (inc('bk-users')) {
+      try {
+        const uRes = await apiFetch('/api/users', { silent: true });
+        if (Array.isArray(uRes?.users)) {
+          data.users = uRes.users;
+          included.push('Users');
+        }
+      } catch (err) {
+        warnings.push('Users skipped: ' + (err?.message || 'Error'));
+      }
+    }
+    if (inc('bk-audit')) {
+      try {
+        const aRes = await apiFetch('/api/audit', { silent: true });
+        if (Array.isArray(aRes?.results)) {
+          data.auditLog = aRes.results;
+          included.push('Audit Log');
+        }
+      } catch (_) {
+        data.auditLog = [...auditLog];
+        included.push('Audit Log (local)');
+      }
+    }
     if (!included.length) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Select at least one item to back up.'; }
       return;
     }
     downloadBlob(JSON.stringify(data, null, 2), `frc806_${activeEvent || 'backup'}_${new Date().toISOString().slice(0, 10)}.json`, 'application/json');
-    if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = `✓ Downloaded backup (${included.join(', ')}).`; }
+    if (msgEl) {
+      msgEl.style.color = warnings.length ? 'var(--yellow)' : 'var(--green)';
+      msgEl.textContent = `✓ Downloaded backup (${included.join(', ')})` + (warnings.length ? ` — ${warnings.join('; ')}.` : '.');
+    }
   }
 
   function restoreBackupJSON(input) {
@@ -4216,10 +4281,17 @@ setInterval(() =>{
         const evChooser = document.getElementById('eventChooser');
         const currentEv = (evChooser?.value || '').trim();
         const ev = String(d.activeEvent || currentEv || '').trim();
+        const hasEvents = Array.isArray(d.events) && d.events.length > 0;
+        const hasLocks = Array.isArray(d.lockedEvents);
+        const hasTheme = Boolean(d.theme && typeof d.theme === 'object' && !Array.isArray(d.theme) && (d.theme.color || d.theme.mode));
+        const hasUsers = Array.isArray(d.users) && d.users.length > 0;
+        const hasAudit = Array.isArray(d.auditLog) && d.auditLog.length > 0;
         const hasMatchOrPit = (Array.isArray(d.matchEntries) && d.matchEntries.length > 0) || (Array.isArray(d.pitEntries) && d.pitEntries.length > 0);
         const hasSched = (Array.isArray(d.rawScheduleRows) && d.rawScheduleRows.length > 0) || (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length > 0);
         const hasPicklist = Boolean(d.picklist && typeof d.picklist === 'object' && !Array.isArray(d.picklist) && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object') || (d.picklist.overrides && typeof d.picklist.overrides === 'object')));
         const found = [];
+        if (hasEvents) found.push(`Events (${d.events.length})`);
+        if (hasLocks) found.push(`Locks (${d.lockedEvents.length})`);
         if (Array.isArray(d.teams) && d.teams.length) found.push(`Teams (${d.teams.length})`);
         if (Array.isArray(d.matchEntries)) found.push(`Match Entries (${d.matchEntries.length})`);
         if (Array.isArray(d.pitEntries)) found.push(`Pit Reports (${d.pitEntries.length})`);
@@ -4227,6 +4299,9 @@ setInterval(() =>{
         if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) found.push('Leaderboard Order');
         if (hasSched) found.push('Schedule');
         if (hasPicklist) found.push('Picklist');
+        if (hasTheme) found.push('Theme');
+        if (hasUsers) found.push(`Users (${d.users.length})`);
+        if (hasAudit) found.push(`Audit Archive (${d.auditLog.length})`);
         if (!found.length) {
           if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'No recognizable backup sections found in this file.'; }
           return;
@@ -4238,7 +4313,29 @@ setInterval(() =>{
         if (!confirm(`Restore [${found.join(', ')}]${ev ? ' for event ' + ev : ''} into D1?`)) return;
         if (msgEl) { msgEl.style.color = 'var(--muted)'; msgEl.textContent = 'Restoring to D1...'; }
         const sectionErrors = [];
-        if (ev && evChooser && ev !== currentEv) {
+        const notesParts = [];
+        if (hasEvents) {
+          const validEvents = d.events.filter(x => x && typeof x.key === 'string' && x.key.trim()).map(x => ({ key: x.key.trim(), name: String(x.name || x.key).trim() }));
+          if (validEvents.length) {
+            try {
+              const payload = { events: validEvents };
+              if (ev) payload.active_event = ev;
+              await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), silent: true });
+              if (evChooser) {
+                evChooser.innerHTML = '';
+                validEvents.forEach(item => {
+                  const opt = document.createElement('option');
+                  opt.value = item.key;
+                  opt.textContent = item.name;
+                  evChooser.appendChild(opt);
+                });
+              }
+            } catch (err) {
+              sectionErrors.push('Events: ' + (err?.message || 'Error'));
+            }
+          }
+        }
+        if (ev && evChooser) {
           if (![...evChooser.options].some(o => o.value === ev)) {
             const opt = document.createElement('option');
             opt.value = ev;
@@ -4246,7 +4343,38 @@ setInterval(() =>{
             evChooser.appendChild(opt);
           }
           evChooser.value = ev;
-          try { localStorage.setItem('frc806_active_event', ev); } catch (_) {}
+          if (ev !== currentEv) {
+            try { localStorage.setItem('frc806_active_event', ev); } catch (_) {}
+          }
+        }
+        if (hasTheme) {
+          const themePayload = {};
+          if (typeof d.theme.color === 'string' && /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(d.theme.color.trim())) themePayload.theme_color = d.theme.color.trim();
+          if (d.theme.mode === 'light' || d.theme.mode === 'dark') themePayload.theme_mode = d.theme.mode;
+          if (Object.keys(themePayload).length) {
+            try {
+              await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(themePayload), silent: true });
+              if (themePayload.theme_color && typeof updateTheme === 'function') updateTheme(themePayload.theme_color, true);
+              if (themePayload.theme_mode && typeof toggleThemeMode === 'function') toggleThemeMode(themePayload.theme_mode, true);
+            } catch (err) {
+              sectionErrors.push('Theme: ' + (err?.message || 'Error'));
+            }
+          }
+        }
+        if (hasUsers) {
+          const validUsers = d.users.filter(u => u && typeof u.email === 'string' && u.email.trim()).map(u => ({
+            email: u.email.trim().toLowerCase(),
+            name: String(u.name || '').trim() || u.email.trim().split('@')[0],
+            role: ['scout', 'scouting_lead', 'admin'].includes(u.role) ? u.role : 'scout'
+          }));
+          if (validUsers.length) {
+            try {
+              await apiFetch('/api/users', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ users: validUsers }), silent: true });
+              if (typeof loadAdminUsers === 'function') await loadAdminUsers();
+            } catch (err) {
+              sectionErrors.push('Users: ' + (err?.message || 'Error'));
+            }
+          }
         }
         if (Array.isArray(d.teams) && d.teams.length) {
           const validTeams = d.teams.filter(t => t && toFiniteNonNeg(t.num) > 0).map(t => ({ num: String(t.num).trim(), name: String(t.name || ('Team ' + t.num)) }));
@@ -4330,6 +4458,20 @@ setInterval(() =>{
             }
           }
         }
+        // Re-apply event lock states AFTER event data writes complete so locked events don't block restoring their own data.
+        if (hasLocks) {
+          const cleanLocks = d.lockedEvents.filter(k => typeof k === 'string' && k.trim()).map(k => k.trim());
+          try {
+            await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locked_events: cleanLocks }), silent: true });
+            lockedEventsSet = new Set(cleanLocks);
+            if (typeof updateLockEventBtn === 'function') updateLockEventBtn(ev);
+          } catch (err) {
+            sectionErrors.push('Locks: ' + (err?.message || 'Error'));
+          }
+        }
+        if (hasAudit) {
+          notesParts.push(`${d.auditLog.length} archived audit entry(s) preserved in file`);
+        }
         if (ev && typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
         const failParts = [];
         if (mDup) failParts.push(`${mDup} match duplicate(s)`);
@@ -4339,10 +4481,11 @@ setInterval(() =>{
         if (lockedHit) failParts.push('event is locked (423)');
         if (firstErr) failParts.push(firstErr);
         if (sectionErrors.length) failParts.push(...sectionErrors);
+        const extraParts = [...failParts, ...notesParts];
         const hasErrors = mFail > 0 || pFail > 0 || lockedHit || sectionErrors.length > 0;
         if (msgEl) {
           msgEl.style.color = hasErrors ? 'var(--red)' : (mDup || pDup ? 'var(--yellow)' : 'var(--green)');
-          msgEl.textContent = `Backup restore finished: ${mOk} match, ${pOk} pit uploaded` + (failParts.length ? ` (${failParts.join('; ')}).` : '.');
+          msgEl.textContent = `Backup restore finished: ${mOk} match, ${pOk} pit uploaded` + (extraParts.length ? ` (${extraParts.join('; ')}).` : '.');
         }
       } catch (err) {
         if (msgEl) {

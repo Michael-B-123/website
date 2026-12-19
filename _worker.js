@@ -1080,21 +1080,14 @@ async function handleReset(request, url, env) {
   if (!(await isAdminEmail(email, env))) return jsonErr('Admin access required to delete all D1 data.', 403);
   const ev = (url.searchParams.get('event') || '').trim();
   if (ev) {
-    const lockedEvents = await getLockedEventsList(env.DB);
-    const evLower = ev.toLowerCase();
-    const filteredLocked = lockedEvents.filter(k => String(k).toLowerCase() !== evLower);
-    const stmts = [
+    if (await isEventLocked(env.DB, ev)) {
+      return jsonErr(`Event "${ev}" is archived/locked (read-only). Unlock it before deleting.`, 423);
+    }
+    await env.DB.batch([
       env.DB.prepare('DELETE FROM scouting_matches WHERE LOWER(event_key) = LOWER(?)').bind(ev),
       env.DB.prepare('DELETE FROM pit_reports WHERE LOWER(event_key) = LOWER(?)').bind(ev),
       env.DB.prepare('DELETE FROM app_settings WHERE LOWER(key) = LOWER(?)').bind('picklist_picked_' + ev)
-    ];
-    if (filteredLocked.length !== lockedEvents.length) {
-      stmts.push(
-        env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)')
-          .bind('locked_events', JSON.stringify(filteredLocked))
-      );
-    }
-    await env.DB.batch(stmts);
+    ]);
     return jsonOk({ ok: true, deletedEvent: ev });
   }
   await env.DB.batch([

@@ -1,4 +1,5 @@
-const CACHE = 'frc806-v11';
+const CACHE = 'frc806-v12';
+const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/index.html', '/styles.css', '/js/app.js'];
 const NON_CORE_ASSETS = [
   '/manifest.json',
@@ -25,6 +26,14 @@ function offlineResponse() {
     statusText: 'Offline',
     headers: { 'Content-Type': 'text/plain; charset=UTF-8' }
   });
+}
+
+function fetchWithTimeout(input, init, timeoutMs = FETCH_TIMEOUT_MS) {
+  if (typeof AbortController !== 'function') return fetch(input, init);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const opts = init ? { ...init, signal: controller.signal } : { signal: controller.signal };
+  return fetch(input, opts).finally(() => clearTimeout(timer));
 }
 
 async function fetchAndCacheAsset(cache, asset) {
@@ -76,7 +85,7 @@ self.addEventListener('fetch', e => {
   const isCode = isNav || CODE_RE.test(url.pathname) || url.pathname === '/';
   const shouldRevalidate = isCode || IMAGE_RE.test(url.pathname);
   e.respondWith(
-    fetch(e.request, shouldRevalidate ? { cache: 'no-cache' } : undefined).then(res => {
+    fetchWithTimeout(e.request, shouldRevalidate ? { cache: 'no-cache' } : undefined).then(res => {
       if (isCacheableResponse(res, url.pathname)) {
         const clone = res.clone();
         caches.open(CACHE).then(c => c.put(e.request, clone)).catch(() => {});
