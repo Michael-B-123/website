@@ -5494,7 +5494,7 @@ setInterval(() =>{
       if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
     };
     try {
-      const data = await apiFetch('/api/schedule');
+      const data = await apiFetch('/api/schedule', { silent: true });
       const rows = Array.isArray(data?.results) ? data.results : [];
       if (rows.length) lsSetJson('frc806_cache_schedule', rows);
       else lsRemove('frc806_cache_schedule');
@@ -5505,7 +5505,9 @@ setInterval(() =>{
         renderRows(cached);
         if (err?.isNetworkError) showBanner('Offline: showing cached scouting schedule.', false);
       } else if (!err?.isNetworkError) {
-        container.innerHTML = `<p style="color:var(--red);">Failed to load scouting schedule: ${escHtml(err?.message || 'Error')}</p>`;
+        const msg = `Failed to load scouting schedule: ${err?.message || 'Error'}`;
+        container.innerHTML = `<p style="color:var(--red);">${escHtml(msg)}</p>`;
+        if (typeof showGlobalError === 'function') showGlobalError(msg);
       }
     }
   }

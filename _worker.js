@@ -492,6 +492,101 @@ async function isEventLocked(db, eventKey) {
 }
 
 const SUBMISSION_ID_RE = /^[A-Za-z0-9_-]{8,128}$/;
+const tbaMatchesWorkerCache = new Map();
+const TBA_WORKER_CACHE_TTL_MS = 60 * 1000;
+
+function normalizeTeamNumWorker(val) {
+  return String(val || '').trim().replace(/^frc/i, '');
+}
+
+function normalizeMatchLabelWorker(raw) {
+  const s = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!s) return '';
+  let m = s.match(/^QM(\d+)$/);
+  if (m) return `Q${m[1]}`;
+  m = s.match(/^Q(\d+)$/);
+  if (m) return `Q${m[1]}`;
+  m = s.match(/^P(\d+)$/);
+  if (m) return `SF${m[1]}-1`;
+  m = s.match(/^SF(\d+)-(\d+)$/);
+  if (m) return `SF${m[1]}-${m[2]}`;
+  m = s.match(/^QF(\d+)-(\d+)$/);
+  if (m) return `QF${m[1]}-${m[2]}`;
+  m = s.match(/^F(\d+)$/);
+  if (m) return `F${m[1]}`;
+  m = s.match(/^F1-(\d+)$/);
+  if (m) return `F${m[1]}`;
+  return s;
+}
+
+function buildTbaPositionMap(matches) {
+  const map = new Map();
+  if (!Array.isArray(matches)) return map;
+  for (const m of matches) {
+    if (!m || typeof m !== 'object') continue;
+    const comp = String(m.comp_level || '').toLowerCase();
+    const num = Number(m.match_number);
+    const setNum = Number(m.set_number);
+    let label = '';
+    if (comp === 'qm' && Number.isFinite(num)) label = `Q${num}`;
+    else if (comp === 'sf' && Number.isFinite(setNum) && Number.isFinite(num)) label = `SF${setNum}-${num}`;
+    else if (comp === 'qf' && Number.isFinite(setNum) && Number.isFinite(num)) label = `QF${setNum}-${num}`;
+    else if (comp === 'f' && Number.isFinite(num)) label = `F${num}`;
+    if (!label) continue;
+    const posMap = {};
+    for (const [allianceKey, prefix] of [['red', 'RED'], ['blue', 'BLUE']]) {
+      const keys = m.alliances?.[allianceKey]?.team_keys;
+      if (!Array.isArray(keys)) continue;
+      for (let i = 0; i < 3; i++) {
+        const t = normalizeTeamNumWorker(keys[i]);
+        if (t) posMap[`${prefix} ${i + 1}`] = t;
+      }
+    }
+    if (Object.keys(posMap).length) map.set(label, posMap);
+  }
+  return map;
+}
+
+async function getTbaPositionMapCached(eventKey, env) {
+  const apiKey = typeof env.TBA_API_KEY === 'string' ? env.TBA_API_KEY.trim() : '';
+  if (!apiKey || !eventKey) return null;
+  const key = eventKey.toLowerCase();
+  const cached = tbaMatchesWorkerCache.get(key);
+  if (cached && (Date.now() - cached.ts) < TBA_WORKER_CACHE_TTL_MS) {
+    return cached.map;
+  }
+  try {
+    const res = await fetch(`https://www.thebluealliance.com/api/v3/event/${encodeURIComponent(eventKey)}/matches/simple`, {
+      headers: { 'X-TBA-Auth-Key': apiKey }
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!Array.isArray(data)) return null;
+    const map = buildTbaPositionMap(data);
+    tbaMatchesWorkerCache.set(key, { ts: Date.now(), map });
+    return map;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function validateMatchAssignmentWithTBA(eventKey, matchNum, position, teamNum, env) {
+  const normMatch = normalizeMatchLabelWorker(matchNum);
+  if (!normMatch || normMatch.startsWith('PR')) return null;
+  const normPos = String(position || '').trim().toUpperCase();
+  if (!normPos) return null;
+  const map = await getTbaPositionMapCached(eventKey, env);
+  if (!map) return null;
+  const posMap = map.get(normMatch);
+  if (!posMap) return null;
+  const expected = posMap[normPos];
+  if (!expected) return null;
+  const actual = normalizeTeamNumWorker(teamNum);
+  if (actual !== expected) {
+    return `Match/position/team mismatch: for ${matchNum} (${position}) at ${eventKey}, TBA lists Team ${expected}, not Team ${actual}.`;
+  }
+  return null;
+}
 
 function computeWeakEtag(str) {
   let h = 2166136261;
@@ -577,6 +672,8 @@ async function handleEntryCollection(request, url, env, config) {
       }
       const position = body.position === undefined || body.position === null ? '' : body.position.trim();
       if (!matchNum || !teamNum || !position) return jsonErr('match_num, team_num, and position are required.', 400);
+      const tbaMismatchErr = await validateMatchAssignmentWithTBA(eventKey, matchNum, position, teamNum, env);
+      if (tbaMismatchErr) return jsonErr(tbaMismatchErr, 400);
       const dup = await env.DB.prepare(
         'SELECT id FROM scouting_matches WHERE LOWER(event_key) = LOWER(?) AND UPPER(match_num) = UPPER(?) AND UPPER(position) = UPPER(?)'
       ).bind(eventKey, matchNum, position).first();
