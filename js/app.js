@@ -1,4 +1,5 @@
 // --- Global Error Handling & Safe API Helper ---
+  let _bannerHideTimer = null;
   function showBanner(message, isError = true) {
     const banner = document.getElementById('global-error-banner');
     const text = document.getElementById('global-error-text');
@@ -8,11 +9,14 @@
     text.style.color = isError ? 'var(--red)' : 'var(--green)';
     text.textContent = message;
     banner.style.display = 'block';
+    if (_bannerHideTimer) clearTimeout(_bannerHideTimer);
+    _bannerHideTimer = setTimeout(() => { clearGlobalError(); }, 5000);
   }
   function showGlobalError(message) {
     showBanner('Error: ' + String(message || 'An unexpected error occurred.'), true);
   }
   function clearGlobalError() {
+    if (_bannerHideTimer) { clearTimeout(_bannerHideTimer); _bannerHideTimer = null; }
     const banner = document.getElementById('global-error-banner');
     if (banner) banner.style.display = 'none';
   }
@@ -1020,12 +1024,11 @@
   }
 
   async function saveScoutingSubmission(kind, opts) {
-    const { team, url, msgId, label, payload, undoFnName } = opts;
+    const { team, url, msgId, label, payload } = opts;
     const safeTeam = escHtml(team);
-    const undoBtn = `<button class="btn btn-secondary btn-sm" style="margin-left:0.5rem;" onclick="${undoFnName}()">Undo</button>`;
     if (isOffline) {
       const queueId = enqueueOfflineItem(url, payload);
-      showFormMsg(msgId, `✓ Offline: ${label} for Team ${safeTeam} queued locally for sync! ${undoBtn}`, false, true);
+      showFormMsg(msgId, `✓ Offline: ${label} for Team ${safeTeam} queued locally for sync!`, false, true);
       return { ok: true, savedId: null, queueId, queued: true };
     }
     try {
@@ -1037,7 +1040,7 @@
       });
       const savedId = res && res.id !== undefined && res.id !== null ? res.id : null;
       updateNetworkStatus(false);
-      showFormMsg(msgId, `✓ ${label} for Team ${safeTeam} saved to D1! ${undoBtn}`, false, true);
+      showFormMsg(msgId, `✓ ${label} for Team ${safeTeam} saved to D1!`, false, true);
       return { ok: true, savedId, queueId: null, queued: false };
     } catch (err) {
       const isTransient = Boolean(err?.isNetworkError || err?.status === 502 || err?.status === 503 || err?.status === 504);
@@ -1046,7 +1049,7 @@
         return { ok: false, savedId: null, queueId: null, queued: false };
       }
       const queueId = enqueueOfflineItem(url, payload);
-      showFormMsg(msgId, `Network unavailable — ${label} for Team ${safeTeam} saved to offline queue! ${undoBtn}`, false, true);
+      showFormMsg(msgId, `Network unavailable — ${label} for Team ${safeTeam} saved to offline queue!`, false, true);
       return { ok: true, savedId: null, queueId, queued: true };
     }
   }
@@ -1492,16 +1495,28 @@ function renderScoutingData() {
   const pt = document.getElementById('data-pit-tbody');
   const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
   const canEdit = role === 'admin' || role === 'scouting_lead';
+  const qList = typeof getOfflineQueue === 'function' ? getOfflineQueue() : [];
+  const queuedIds = new Set();
+  qList.forEach(item => {
+    if (item?.clientId) queuedIds.add(String(item.clientId));
+    if (item?.body?.submission_id) queuedIds.add(String(item.body.submission_id));
+  });
+  const isEntryQueued = e => Boolean(
+    (e?.queueId && queuedIds.has(String(e.queueId))) ||
+    (e?.submissionId && queuedIds.has(String(e.submissionId))) ||
+    (e?.id === null || e?.id === undefined)
+  );
+  const queuedBadge = e => isEntryQueued(e) ? ` <span class="badge badge-warn" style="margin-left:0.35rem; font-size:0.7rem;">Queued</span>` : '';
   if (mt) mt.innerHTML = matchEntries.map((e, i) =>{
     const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">Edit</button>` : '';
     const delBtn = canDeleteEntry(e) ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button>` : '';
-    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong></td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}${delBtn}</td></tr>` +
+    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong>${queuedBadge(e)}</td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}${delBtn}</td></tr>` +
            `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No match entries yet.</td></tr>';
   if (pt) pt.innerHTML = pitEntries.map((e, i) =>{
     const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('pit', ${i})">Edit</button>` : '';
     const delBtn = canDeleteEntry(e) ? `<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button>` : '';
-    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong></td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}${delBtn}</td></tr>` +
+    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong>${queuedBadge(e)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}${delBtn}</td></tr>` +
     `<tr id="p-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="4" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="4" class="muted">No pit entries yet.</td></tr>';
   const covEl = document.getElementById('scout-coverage-list');
@@ -5522,7 +5537,7 @@ setInterval(() =>{
   const IDB_DRAFTS_KEY = 'form_drafts';
   let isSyncingOfflineQueue = false;
   let _idbPromise = null;
-  let _offlineQueueCache = null;
+  var _offlineQueueCache = null;
 
   function openOfflineDb() {
     if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -5892,15 +5907,14 @@ setInterval(() =>{
   }
 
   async function startQrScanner() {
-    if (typeof BarcodeDetector === 'undefined') {
-      showQrModalMsg('Live camera QR scanning is not supported in this browser. Paste the JSON payload below instead.', true);
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      showQrModalMsg('Camera API unavailable in this browser. Use your device Camera app or paste the JSON payload below.', true);
       return;
     }
     const video = document.getElementById('qr-scan-video');
     const startBtn = document.getElementById('qr-cam-start-btn');
     const stopBtn = document.getElementById('qr-cam-stop-btn');
     try {
-      const detector = new BarcodeDetector({ formats: ['qr_code'] });
       _qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
       if (video) {
         video.srcObject = _qrStream;
@@ -5909,6 +5923,11 @@ setInterval(() =>{
       }
       if (startBtn) startBtn.style.display = 'none';
       if (stopBtn) stopBtn.style.display = '';
+      if (typeof BarcodeDetector === 'undefined') {
+        showQrModalMsg('Camera opened, but live QR decoding is not supported in iOS Safari yet. Point the built-in Camera app at the QR code or paste the JSON payload below.', true);
+        return;
+      }
+      const detector = new BarcodeDetector({ formats: ['qr_code'] });
       _qrScanTimer = setInterval(async () => {
         if (!video || video.readyState < 2) return;
         try {
