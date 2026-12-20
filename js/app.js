@@ -5982,7 +5982,6 @@ setInterval(() =>{
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           if (!vw || !vh) return;
-          advanceScanBar();
           const maxSide = 640;
           const scale = Math.min(1, maxSide / Math.max(vw, vh));
           canvas.width = Math.round(vw * scale);
@@ -5990,14 +5989,25 @@ setInterval(() =>{
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
           try {
             const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const raw = window.FRC806QRDecode.decodeImageData(imgData);
-            if (raw) {
+            const detail = typeof window.FRC806QRDecode.decodeImageDataDetailed === 'function'
+              ? window.FRC806QRDecode.decodeImageDataDetailed(imgData)
+              : { text: window.FRC806QRDecode.decodeImageData(imgData), finders: 0 };
+            if (detail && detail.text) {
               missedTicks = 0;
               setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
               stopQrScanner();
-              parseAndQueueQrPayload(raw);
+              parseAndQueueQrPayload(detail.text);
+              return;
             }
-          } catch (_) {}
+            if (detail && detail.finders >= 3) {
+              missedTicks = 0;
+              setQrScanProgress('QR code in frame — hold flatter or move closer...', 78, true, 'var(--accent)');
+            } else {
+              advanceScanBar();
+            }
+          } catch (_) {
+            advanceScanBar();
+          }
         }, 350);
         return;
       }

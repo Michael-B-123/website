@@ -207,16 +207,40 @@
   }
 
   function binarize(data, w, h) {
-    const gray = new Uint8Array(w * h);
-    let sum = 0;
-    for (let i = 0, p = 0; i < gray.length; i++, p += 4) {
-      const g = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >>> 8;
-      gray[i] = g;
-      sum += g;
+    const len = w * h;
+    const gray = new Uint8Array(len);
+    const integral = new Uint32Array((w + 1) * (h + 1));
+    const stride = w + 1;
+    for (let y = 0; y < h; y++) {
+      let rowSum = 0;
+      const yOff = y * w;
+      const iOff = (y + 1) * stride;
+      const pOff = y * stride;
+      for (let x = 0; x < w; x++) {
+        const p = (yOff + x) * 4;
+        const g = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >>> 8;
+        gray[yOff + x] = g;
+        rowSum += g;
+        integral[iOff + x + 1] = integral[pOff + x + 1] + rowSum;
+      }
     }
-    const thresh = Math.floor(sum / gray.length);
-    const bin = new Uint8Array(w * h);
-    for (let i = 0; i < gray.length; i++) bin[i] = gray[i] < thresh ? 1 : 0;
+    const radius = Math.max(8, Math.floor(Math.min(w, h) / 16));
+    const bin = new Uint8Array(len);
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.max(0, y - radius);
+      const y1 = Math.min(h - 1, y + radius);
+      const r0 = y0 * stride;
+      const r1 = (y1 + 1) * stride;
+      const yOff = y * w;
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.max(0, x - radius);
+        const x1 = Math.min(w - 1, x + radius);
+        const count = (x1 - x0 + 1) * (y1 - y0 + 1);
+        const sum = integral[r1 + x1 + 1] - integral[r0 + x1 + 1] - integral[r1 + x0] + integral[r0 + x0];
+        const mean = sum / count;
+        bin[yOff + x] = gray[yOff + x] < mean * 0.9 ? 1 : 0;
+      }
+    }
     return bin;
   }
 
@@ -304,13 +328,13 @@
     return cross > 0 ? { tl, tr: a, bl: b } : { tl, tr: b, bl: a };
   }
 
-  function decodeImageData(imageData) {
-    if (!imageData || !imageData.data || !imageData.width || !imageData.height) return null;
+  function decodeImageDataDetailed(imageData) {
+    if (!imageData || !imageData.data || !imageData.width || !imageData.height) return { text: null, finders: 0 };
     const w = imageData.width;
     const h = imageData.height;
     const bin = binarize(imageData.data, w, h);
     const finders = findFinders(bin, w, h);
-    if (finders.length < 3) return null;
+    if (finders.length < 3) return { text: null, finders: finders.length };
     const { tl, tr, bl } = orderFinders(finders);
     const avgMod = (tl.mod + tr.mod + bl.mod) / 3;
     const distX = Math.hypot(tr.x - tl.x, tr.y - tl.y);
@@ -337,10 +361,14 @@
         }
       }
       const decoded = decodeMatrix(matrix);
-      if (decoded) return decoded;
+      if (decoded) return { text: decoded, finders: finders.length };
     }
-    return null;
+    return { text: null, finders: finders.length };
   }
 
-  root.FRC806QRDecode = { decodeMatrix, decodeImageData };
+  function decodeImageData(imageData) {
+    return decodeImageDataDetailed(imageData).text;
+  }
+
+  root.FRC806QRDecode = { decodeMatrix, decodeImageData, decodeImageDataDetailed };
 })(typeof window !== 'undefined' ? window : globalThis);
