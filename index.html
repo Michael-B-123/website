@@ -673,6 +673,12 @@
         <button class="btn btn-secondary btn-sm" id="qr-cam-start-btn" onclick="startQrScanner()">Start Camera Scanner</button>
         <button class="btn btn-secondary btn-sm" id="qr-cam-stop-btn" onclick="stopQrScanner()" style="display:none;">Stop Camera</button>
       </div>
+      <div id="qr-scan-progress-wrap" style="display:none; margin-bottom:0.5rem;">
+        <div id="qr-scan-progress-label" class="muted" style="font-size:0.8rem; margin-bottom:0.25rem;">Starting scan...</div>
+        <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:999px; height:6px; overflow:hidden;">
+          <div id="qr-scan-progress-bar" style="background:var(--accent); height:100%; width:0%; transition:width 0.25s ease;"></div>
+        </div>
+      </div>
       <video id="qr-scan-video" playsinline muted style="display:none; width:100%; max-height:240px; background:#000; border-radius:8px; margin-bottom:0.5rem;"></video>
       <label class="muted" style="font-size:0.82rem; display:block; margin-bottom:0.25rem;">Or paste a QR JSON payload:</label>
       <textarea id="qr-import-text" rows="4" placeholder='{"v":1,"submission_id":"...","url":"/api/scout","body":{...}}' style="width:100%; font-family:monospace; font-size:0.8rem; margin-bottom:0.5rem;"></textarea>

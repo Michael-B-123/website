@@ -5912,6 +5912,15 @@ setInterval(() =>{
     if (parseAndQueueQrPayload(el.value)) el.value = '';
   }
 
+  function setQrScanProgress(label, pct, visible) {
+    const wrap = document.getElementById('qr-scan-progress-wrap');
+    const lbl = document.getElementById('qr-scan-progress-label');
+    const bar = document.getElementById('qr-scan-progress-bar');
+    if (wrap) wrap.style.display = visible ? 'block' : 'none';
+    if (lbl && label !== undefined) lbl.textContent = label;
+    if (bar && typeof pct === 'number') bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+  }
+
   async function startQrScanner() {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       showQrModalMsg('Camera API unavailable in this browser. Use your device Camera app or paste the JSON payload below.', true);
@@ -5920,22 +5929,34 @@ setInterval(() =>{
     const video = document.getElementById('qr-scan-video');
     const startBtn = document.getElementById('qr-cam-start-btn');
     const stopBtn = document.getElementById('qr-cam-stop-btn');
+    if (startBtn) startBtn.disabled = true;
+    setQrScanProgress('Starting scan — requesting camera access...', 15, true);
+    showQrModalMsg('Starting scan...', false);
     try {
       _qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      setQrScanProgress('Starting camera preview...', 45, true);
       if (video) {
         video.srcObject = _qrStream;
         video.style.display = 'block';
         await video.play();
       }
-      if (startBtn) startBtn.style.display = 'none';
+      if (startBtn) { startBtn.style.display = 'none'; startBtn.disabled = false; }
       if (stopBtn) stopBtn.style.display = '';
+      let scanTick = 0;
+      const advanceScanBar = (label) => {
+        scanTick = (scanTick + 1) % 4;
+        setQrScanProgress(label, 55 + scanTick * 12, true);
+      };
       if (typeof BarcodeDetector !== 'undefined') {
         const detector = new BarcodeDetector({ formats: ['qr_code'] });
+        setQrScanProgress('Scanning for QR code...', 65, true);
         _qrScanTimer = setInterval(async () => {
           if (!video || video.readyState < 2) return;
+          advanceScanBar('Scanning for QR code...');
           try {
             const codes = await detector.detect(video);
             if (codes && codes.length && codes[0].rawValue) {
+              setQrScanProgress('QR code detected!', 100, true);
               stopQrScanner();
               parseAndQueueQrPayload(codes[0].rawValue);
             }
@@ -5946,12 +5967,14 @@ setInterval(() =>{
       if (window.FRC806QRDecode && typeof window.FRC806QRDecode.decodeImageData === 'function') {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        setQrScanProgress('Scanning for QR code...', 65, true);
         showQrModalMsg('Scanning with built-in QR decoder. Hold the QR code steady and flat in the frame.', false);
         _qrScanTimer = setInterval(() => {
           if (!video || video.readyState < 2 || !ctx) return;
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           if (!vw || !vh) return;
+          advanceScanBar('Scanning for QR code...');
           const maxSide = 640;
           const scale = Math.min(1, maxSide / Math.max(vw, vh));
           canvas.width = Math.round(vw * scale);
@@ -5961,6 +5984,7 @@ setInterval(() =>{
             const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const raw = window.FRC806QRDecode.decodeImageData(imgData);
             if (raw) {
+              setQrScanProgress('QR code detected!', 100, true);
               stopQrScanner();
               parseAndQueueQrPayload(raw);
             }
@@ -5968,8 +5992,11 @@ setInterval(() =>{
         }, 350);
         return;
       }
+      setQrScanProgress('', 0, false);
       showQrModalMsg('Camera opened, but QR decoding is unavailable. Paste the JSON payload below.', true);
     } catch (err) {
+      if (startBtn) startBtn.disabled = false;
+      setQrScanProgress('', 0, false);
       showQrModalMsg('Camera access failed: ' + err.message, true);
     }
   }
@@ -5984,8 +6011,9 @@ setInterval(() =>{
     const startBtn = document.getElementById('qr-cam-start-btn');
     const stopBtn = document.getElementById('qr-cam-stop-btn');
     if (video) { video.srcObject = null; video.style.display = 'none'; }
-    if (startBtn) startBtn.style.display = '';
+    if (startBtn) { startBtn.style.display = ''; startBtn.disabled = false; }
     if (stopBtn) stopBtn.style.display = 'none';
+    setQrScanProgress('', 0, false);
   }
 
   function setQueueBadges(label, cls) {
