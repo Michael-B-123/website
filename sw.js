@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v13';
+const CACHE = 'frc806-v14';
 const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/index.html', '/styles.css', '/js/qr_code.js', '/js/app.js'];
 const NON_CORE_ASSETS = [
