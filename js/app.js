@@ -879,9 +879,6 @@
       const cachedUser = !isHttpStatus ? lsGetJson('frc806_cached_user', null) : null;
       if (cachedUser && cachedUser.email && !isHttpStatus) {
         applyAuthenticatedSession({ ...cachedUser, _fromCache: true });
-        if (typeof showBanner === 'function') {
-          showBanner('Offline mode: loaded cached session for ' + cachedUser.email + '. Submissions will queue locally and auto-sync online.', false);
-        }
         return;
       }
       if (statusEl) statusEl.textContent = 'Unable to verify Cloudflare Access session.';
@@ -2890,7 +2887,7 @@ async function saveScoutingForm() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (ev) {
       try {
-        const data = await apiFetch('/api/picklist?event=' + encodeURIComponent(ev));
+        const data = await apiFetch('/api/picklist?event=' + encodeURIComponent(ev), { silent: true });
         pickedTeamsSet = new Set((data?.picked || []).map(String));
         picklistNotes = (data?.notes && typeof data.notes === 'object' && !Array.isArray(data.notes)) ? data.notes : {};
         picklistOverrides = (data?.overrides && typeof data.overrides === 'object' && !Array.isArray(data.overrides)) ? data.overrides : {};
@@ -2903,6 +2900,8 @@ async function saveScoutingForm() {
             picklistNotes = (cached.notes && typeof cached.notes === 'object' && !Array.isArray(cached.notes)) ? cached.notes : {};
             picklistOverrides = (cached.overrides && typeof cached.overrides === 'object' && !Array.isArray(cached.overrides)) ? cached.overrides : {};
           }
+        } else if (typeof showGlobalError === 'function') {
+          showGlobalError(err?.message || 'Failed to load picklist.');
         }
       }
     } else {
@@ -4182,6 +4181,7 @@ setInterval(() =>{
     if (ev) {
       let loadedTeams = false;
       let tbaErrMsg = '';
+      let tbaNetworkErr = false;
       if (Array.isArray(preloadedTeams)) {
         teams.length = 0;
         teams.push(...preloadedTeams);
@@ -4204,6 +4204,7 @@ setInterval(() =>{
         loadedTeams = true;
         if (typeof renderTeams === 'function') renderTeams();
       } catch (err) {
+        tbaNetworkErr = Boolean(err?.isNetworkError);
         tbaErrMsg = err?.message || 'Failed to reach TBA.';
       }
       if (!loadedTeams) {
@@ -4212,11 +4213,15 @@ setInterval(() =>{
           teams.length = 0;
           teams.push(...cachedTeams);
           if (typeof renderTeams === 'function') renderTeams();
-          showGlobalError(`Failed to load TBA teams for ${ev} (${tbaErrMsg}). Showing cached team list.`);
+          if (!tbaNetworkErr) {
+            showGlobalError(`Failed to load TBA teams for ${ev} (${tbaErrMsg}). Showing cached team list.`);
+          }
         } else {
           teams.length = 0;
           if (typeof renderTeams === 'function') renderTeams();
-          showGlobalError(`Failed to load TBA teams for ${ev} (${tbaErrMsg}). No cached teams available.`);
+          if (!tbaNetworkErr) {
+            showGlobalError(`Failed to load TBA teams for ${ev} (${tbaErrMsg}). No cached teams available.`);
+          }
         }
       }
     } else {
