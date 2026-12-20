@@ -788,6 +788,10 @@ async function handleUsers(request, url, env) {
     if (error) return error;
     if (body.users !== undefined) {
       if (!Array.isArray(body.users)) return jsonErr('users must be an array.', 400);
+      const { results: existingRows } = await env.DB.prepare('SELECT email, role FROM team_users').all();
+      const existingRoleMap = new Map(
+        (existingRows || []).map(r => [String(r.email || '').toLowerCase().trim(), r.role])
+      );
       const upserts = new Map();
       let skipped = 0;
       for (const u of body.users) {
@@ -795,7 +799,7 @@ async function handleUsers(request, url, env) {
         const email = typeof u.email === 'string' ? u.email.toLowerCase().trim() : '';
         if (!EMAIL_RE.test(email)) { skipped++; continue; }
         if (u.role !== undefined && !VALID_ROLES.includes(u.role)) { skipped++; continue; }
-        const role = u.role === undefined ? 'scout' : u.role;
+        const role = u.role === undefined ? (existingRoleMap.get(email) || 'scout') : u.role;
         const name = String(u.name || '').trim() || email.split('@')[0];
         if (email === caller && role !== 'admin') {
           return jsonErr('You cannot demote yourself from Admin.', 400);
@@ -815,7 +819,11 @@ async function handleUsers(request, url, env) {
     if (body.role !== undefined && !VALID_ROLES.includes(body.role)) {
       return jsonErr(`Invalid role "${String(body.role)}". Expected one of: ${VALID_ROLES.join(', ')}.`, 400);
     }
-    const role = body.role === undefined ? 'scout' : body.role;
+    let role = body.role;
+    if (role === undefined) {
+      const existing = await env.DB.prepare('SELECT role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
+      role = existing?.role || 'scout';
+    }
     const name = String(body.name || '').trim() || email.split('@')[0];
     if (email === caller && role !== 'admin') {
       return jsonErr('You cannot demote yourself from Admin.', 400);
