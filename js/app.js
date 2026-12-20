@@ -5029,15 +5029,33 @@ setInterval(() =>{
         } else {
           queryStatus = '✗ ' + (errMsg || `HTTP ${res.status}`);
         }
-      } else if (kind === 'auth') {
-        keyStatus = '✓ Cloudflare Access';
+      }
+      let jwtLine = '';
+      if (kind === 'auth') {
+        const jv = data?.jwt_verification || null;
+        if (jv?.enabled && jv?.verified) {
+          keyStatus = '✓ Cloudflare Access (RS256 Verified)';
+          jwtLine = 'JWT Verification:  ✓ RS256 Signature, Issuer & Audience Verified';
+        } else if (jv?.enabled && !jv?.verified) {
+          keyStatus = '✗ Cloudflare Access (JWT Verification Failed)';
+          jwtLine = `JWT Verification:  ✗ Failed (${jv.reason || 'unverified'})`;
+        } else if (jv?.mode === 'misconfigured') {
+          keyStatus = '⚠ Cloudflare Access (Partial Config)';
+          jwtLine = 'JWT Verification:  ✗ Misconfigured (set both CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD)';
+        } else if (jv) {
+          keyStatus = '✓ Cloudflare Access';
+          jwtLine = 'JWT Verification:  ○ Disabled (CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD not set)';
+        } else {
+          keyStatus = '✓ Cloudflare Access';
+        }
         queryStatus = (data && data.authenticated)
           ? `✓ Signed in as ${data.email} (${data.role})`
           : '✗ Not authenticated';
       }
 
       const isStatboticsBadShape = kind === 'statbotics' && res.ok && !Array.isArray(data);
-      const okForStatus = !isStatboticsBadShape && (res.ok || (res.status === 404 && kind !== 'auth' && kind !== 'd1'));
+      const isAuthFailed = kind === 'auth' && (!data?.authenticated || (data?.jwt_verification?.enabled && !data?.jwt_verification?.verified) || data?.jwt_verification?.mode === 'misconfigured');
+      const okForStatus = !isStatboticsBadShape && !isAuthFailed && (res.ok || (res.status === 404 && kind !== 'auth' && kind !== 'd1'));
       if (statusEl) {
         statusEl.textContent = `${kind.toUpperCase()} — HTTP ${res.status}`;
         statusEl.style.color = okForStatus ? 'var(--green)' : 'var(--red)';
@@ -5047,6 +5065,7 @@ setInterval(() =>{
           `Endpoint:          ${url}`,
           `HTTP Code:         ${res.status}`,
           `API Key / Binding: ${keyStatus}`,
+          ...(jwtLine ? [jwtLine] : []),
           `Query Status:      ${queryStatus}`
         ].join('\n');
       }

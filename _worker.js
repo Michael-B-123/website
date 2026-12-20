@@ -83,16 +83,159 @@ function canonicalize(val) {
   return '{' + keys.map(k => JSON.stringify(k) + ':' + canonicalize(val[k])).join(',') + '}';
 }
 
+function base64UrlToBytes(b64u) {
+  const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+  const bin = atob(padded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function normalizeTeamDomain(raw) {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .trim()
+    .replace(/^https?:\/\//i, '')
+    .replace(/\/+$/, '')
+    .toLowerCase();
+}
+
+const JWKS_TTL_MS = 10 * 60 * 1000;
+const JWKS_REFRESH_COOLDOWN_MS = 60 * 1000;
+const jwksCache = new Map(); // domain -> { keys: Jwk[], fetchedAt: number, lastRefreshMissAt: number }
+const cryptoKeyCache = new Map(); // `${domain}:${kid}` -> { key: CryptoKey, importedAt: number }
+
+async function fetchJwks(teamDomain, { forceRefresh = false } = {}) {
+  const now = Date.now();
+  const cached = jwksCache.get(teamDomain);
+  if (cached) {
+    const fresh = (now - cached.fetchedAt) < JWKS_TTL_MS;
+    if (fresh && (!forceRefresh || (now - cached.lastRefreshMissAt) <= JWKS_REFRESH_COOLDOWN_MS)) {
+      return cached.keys;
+    }
+  }
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`, {
+      headers: { Accept: 'application/json' },
+      signal: ctrl.signal
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const keys = Array.isArray(data?.keys) ? data.keys : [];
+    jwksCache.set(teamDomain, {
+      keys,
+      fetchedAt: now,
+      lastRefreshMissAt: forceRefresh ? now : (cached?.lastRefreshMissAt || 0)
+    });
+    if (jwksCache.size > 10) {
+      const oldestKey = jwksCache.keys().next().value;
+      if (oldestKey !== undefined) jwksCache.delete(oldestKey);
+    }
+    return keys;
+  } catch (_) {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function verifyAccessJwt(jwt, teamDomain, allowedAuds) {
+  if (!jwt || typeof jwt !== 'string') return { ok: false, reason: 'missing_jwt' };
+  const parts = jwt.split('.');
+  if (parts.length !== 3) return { ok: false, reason: 'invalid_jwt_format' };
+  const [headerB64, payloadB64, sigB64] = parts;
+  let header, payload;
+  try {
+    header = JSON.parse(UTF8_DECODER.decode(base64UrlToBytes(headerB64)));
+    payload = JSON.parse(UTF8_DECODER.decode(base64UrlToBytes(payloadB64)));
+  } catch (_) {
+    return { ok: false, reason: 'invalid_jwt_format' };
+  }
+  if (!isPlainObject(header) || !isPlainObject(payload)) {
+    return { ok: false, reason: 'invalid_jwt_format' };
+  }
+  if (header.alg !== 'RS256') return { ok: false, reason: 'unsupported_alg' };
+  if (typeof header.kid !== 'string' || !header.kid.trim()) return { ok: false, reason: 'missing_kid' };
+
+  const now = Date.now();
+  if (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp * 1000 <= now) {
+    return { ok: false, reason: 'expired' };
+  }
+  if (payload.nbf !== undefined && typeof payload.nbf === 'number' && payload.nbf * 1000 > now + 60_000) {
+    return { ok: false, reason: 'not_yet_valid' };
+  }
+  const iss = String(payload.iss || '').replace(/\/+$/, '').toLowerCase();
+  if (iss !== `https://${teamDomain}`) {
+    return { ok: false, reason: 'issuer_mismatch' };
+  }
+  const audOk = Array.isArray(payload.aud)
+    ? payload.aud.some(a => allowedAuds.includes(String(a)))
+    : allowedAuds.includes(String(payload.aud || ''));
+  if (!audOk) {
+    return { ok: false, reason: 'audience_mismatch' };
+  }
+  if (typeof payload.email !== 'string' || !payload.email.trim()) {
+    return { ok: false, reason: 'missing_email' };
+  }
+
+  const kid = header.kid;
+  let keys = await fetchJwks(teamDomain);
+  let jwk = keys ? keys.find(k => k && k.kid === kid) : null;
+  if (!jwk) {
+    keys = await fetchJwks(teamDomain, { forceRefresh: true });
+    if (!keys) return { ok: false, reason: 'jwks_fetch_failed' };
+    jwk = keys.find(k => k && k.kid === kid);
+    if (!jwk) return { ok: false, reason: 'unknown_kid' };
+  }
+
+  const cacheKey = `${teamDomain}:${kid}`;
+  let keyEntry = cryptoKeyCache.get(cacheKey);
+  if (!keyEntry) {
+    try {
+      const imported = await crypto.subtle.importKey(
+        'jwk',
+        jwk,
+        { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+        false,
+        ['verify']
+      );
+      keyEntry = { key: imported, importedAt: now };
+      cryptoKeyCache.set(cacheKey, keyEntry);
+      if (cryptoKeyCache.size > 32) {
+        const oldestKey = cryptoKeyCache.keys().next().value;
+        if (oldestKey !== undefined) cryptoKeyCache.delete(oldestKey);
+      }
+    } catch (_) {
+      return { ok: false, reason: 'invalid_jwk' };
+    }
+  }
+
+  let sigBytes;
+  try {
+    sigBytes = base64UrlToBytes(sigB64);
+  } catch (_) {
+    return { ok: false, reason: 'invalid_jwt_format' };
+  }
+  const signingInput = UTF8_ENCODER.encode(`${headerB64}.${payloadB64}`);
+  try {
+    const valid = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', keyEntry.key, sigBytes, signingInput);
+    if (!valid) return { ok: false, reason: 'invalid_signature' };
+  } catch (_) {
+    return { ok: false, reason: 'invalid_signature' };
+  }
+
+  return { ok: true, email: payload.email.toLowerCase().trim() };
+}
+
 function decodeJwtEmail(jwt) {
   if (!jwt || typeof jwt !== 'string') return '';
   const parts = jwt.split('.');
   if (parts.length !== 3) return '';
   try {
-    const b64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-    const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
-    const bin = atob(padded);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const bytes = base64UrlToBytes(parts[1]);
     const payload = JSON.parse(UTF8_DECODER.decode(bytes));
     if (!isPlainObject(payload)) return '';
     if (payload.exp !== undefined && (typeof payload.exp !== 'number' || !Number.isFinite(payload.exp) || payload.exp * 1000 < Date.now())) {
@@ -114,14 +257,48 @@ function getCookie(cookieHeader, name) {
   return '';
 }
 
-function extractAccessEmail(request) {
+async function resolveAccessAuth(request, env) {
+  const teamDomain = normalizeTeamDomain(env?.CF_ACCESS_TEAM_DOMAIN || '');
+  const allowedAuds = String(env?.CF_ACCESS_AUD || '').split(',').map(s => s.trim()).filter(Boolean);
+  const teamDomainSet = !!teamDomain;
+  const audSet = allowedAuds.length > 0;
+
+  if (teamDomainSet && audSet) {
+    const headerJwt = (request.headers.get('Cf-Access-Jwt-Assertion') || '').trim();
+    const cookieJwt = (getCookie(request.headers.get('Cookie') || '', 'CF_Authorization') || '').trim();
+    const tokens = [headerJwt, cookieJwt].filter(Boolean);
+    if (!tokens.length) {
+      return { email: '', verified: false, mode: 'verified', reason: 'missing_jwt', teamDomainSet, audSet };
+    }
+    let lastReason = 'invalid_signature';
+    for (const token of tokens) {
+      const res = await verifyAccessJwt(token, teamDomain, allowedAuds);
+      if (res.ok) {
+        return { email: res.email, verified: true, mode: 'verified', reason: null, teamDomainSet, audSet };
+      }
+      lastReason = res.reason || 'invalid_signature';
+    }
+    return { email: '', verified: false, mode: 'verified', reason: lastReason, teamDomainSet, audSet };
+  }
+
+  const mode = (teamDomainSet || audSet) ? 'misconfigured' : 'unverified_fallback';
   const headerEmail = (request.headers.get('Cf-Access-Authenticated-User-Email') || '').toLowerCase().trim();
-  if (headerEmail) return headerEmail;
-  const jwtEmail = decodeJwtEmail(request.headers.get('Cf-Access-Jwt-Assertion') || '');
-  if (jwtEmail) return jwtEmail;
-  const cookieEmail = decodeJwtEmail(getCookie(request.headers.get('Cookie') || '', 'CF_Authorization'));
-  if (cookieEmail) return cookieEmail;
-  return '';
+  const email = headerEmail
+    || decodeJwtEmail(request.headers.get('Cf-Access-Jwt-Assertion') || '')
+    || decodeJwtEmail(getCookie(request.headers.get('Cookie') || '', 'CF_Authorization'))
+    || '';
+  return {
+    email,
+    verified: false,
+    mode,
+    reason: mode === 'misconfigured' ? 'partial_config' : null,
+    teamDomainSet,
+    audSet
+  };
+}
+
+async function extractAccessEmail(request, env) {
+  return (await resolveAccessAuth(request, env)).email;
 }
 
 const schemaReady = new WeakSet();
@@ -200,7 +377,7 @@ async function parseJsonBody(request) {
 
 async function requireDbAndAuth(request, env, { ensure = true } = {}) {
   if (!env.DB) return { email: null, error: jsonErr('Database binding (DB) is not configured.', 503) };
-  const email = extractAccessEmail(request);
+  const email = await extractAccessEmail(request, env);
   if (!email) return { email: null, error: jsonErr('Authentication required via Cloudflare Access.', 401) };
   if (ensure) await ensureSchema(env.DB);
   return { email, error: null };
@@ -315,9 +492,18 @@ async function isLeadOrAdminEmail(email, env) {
 
 async function handleAuth(request, env) {
   if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
-  const email = extractAccessEmail(request);
+  const auth = await resolveAccessAuth(request, env);
+  const email = auth.email;
+  const jwt_verification = {
+    enabled: auth.mode === 'verified',
+    verified: auth.verified,
+    mode: auth.mode,
+    team_domain_set: auth.teamDomainSet,
+    aud_set: auth.audSet,
+    ...(auth.reason ? { reason: auth.reason } : {})
+  };
   if (!email) {
-    return jsonOk({ ok: true, authenticated: false, email: null, name: null, role: 'guest' });
+    return jsonOk({ ok: true, authenticated: false, email: null, name: null, role: 'guest', jwt_verification });
   }
   const admins = parseEmailList(env.ADMIN_EMAILS);
   const leads = parseEmailList(env.LEAD_EMAILS);
@@ -346,7 +532,7 @@ async function handleAuth(request, env) {
     role = 'scouting_lead';
   }
 
-  return jsonOk({ ok: true, authenticated: true, email, name, role });
+  return jsonOk({ ok: true, authenticated: true, email, name, role, jwt_verification });
 }
 
 function extractUpstreamError(parsed, label, status) {
@@ -1280,17 +1466,17 @@ export default {
       if (url.pathname === '/api/settings') return await handleSettings(request, env);
       if (url.pathname === '/api/tba') {
         if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
-        if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        if (!(await extractAccessEmail(request, env))) return jsonErr('Authentication required via Cloudflare Access.', 401);
         return await handleTba(url, env);
       }
       if (url.pathname === '/api/nexus') {
         if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
-        if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        if (!(await extractAccessEmail(request, env))) return jsonErr('Authentication required via Cloudflare Access.', 401);
         return await handleNexus(url, env);
       }
       if (url.pathname === '/api/statbotics') {
         if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
-        if (!extractAccessEmail(request)) return jsonErr('Authentication required via Cloudflare Access.', 401);
+        if (!(await extractAccessEmail(request, env))) return jsonErr('Authentication required via Cloudflare Access.', 401);
         return await handleStatbotics(url);
       }
       if (url.pathname === '/api/scout') return await handleEntryCollection(request, url, env, SCOUT_COLLECTION_CFG);
