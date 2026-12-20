@@ -906,6 +906,7 @@
     window.location.href = '/cdn-cgi/access/logout';
   }
 
+  const _formMsgTimers = {};
   function showFormMsg(msgId, text, isError, isHtml = false) {
     const el = document.getElementById(msgId);
     if (!el) return;
@@ -915,6 +916,11 @@
     el.style.color = isError ? 'var(--red)' : 'var(--green)';
     if (isHtml) el.innerHTML = text;
     else el.textContent = String(text ?? '');
+    if (_formMsgTimers[msgId]) clearTimeout(_formMsgTimers[msgId]);
+    _formMsgTimers[msgId] = setTimeout(() => {
+      el.style.display = 'none';
+      delete _formMsgTimers[msgId];
+    }, 5000);
     if (typeof el.scrollIntoView === 'function') {
       el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
