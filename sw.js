@@ -1,6 +1,6 @@
-const CACHE = 'frc806-v15';
+const CACHE = 'frc806-v16';
 const FETCH_TIMEOUT_MS = 4000;
-const CORE_ASSETS = ['/index.html', '/styles.css', '/js/qr_code.js', '/js/app.js'];
+const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/app.js'];
 const NON_CORE_ASSETS = [
   '/manifest.json',
   '/assets/frc806_logo.png',
@@ -42,8 +42,10 @@ async function fetchAndCacheAsset(cache, asset) {
   if (!isCacheableResponse(res, asset)) {
     throw new Error(`Uncacheable response for ${asset} (status ${res ? res.status : 'none'})`);
   }
-  if (asset === '/index.html') {
+  if (asset === '/' || asset === '/index.html') {
     await cache.put('/', res.clone());
+    await cache.put('/index.html', res);
+    return;
   }
   await cache.put(asset, res);
 }
@@ -93,7 +95,7 @@ self.addEventListener('fetch', e => {
       return res;
     }).catch(() => caches.match(e.request).then(cached => {
       if (cached) return cached;
-      if (isNav) return caches.match('/index.html').then(r => r || caches.match('/')).then(r => r || offlineResponse());
+      if (isNav) return caches.match(e.request, { ignoreSearch: true }).then(r => r || caches.match('/')).then(r => r || caches.match('/index.html')).then(r => r || offlineResponse());
       return offlineResponse();
     }).catch(() => offlineResponse()))
   );
