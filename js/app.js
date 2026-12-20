@@ -5168,12 +5168,8 @@ setInterval(() =>{
     rebuildTeamAutoHistory();
     refreshDependentViews();
 
-    if (errors.length) {
-      if (hasNonNetworkErr) {
-        showGlobalError(errors.join('; ') + ' (showing stale cached data due to server error)');
-      } else {
-        showBanner('Offline: showing cached scouting data.', false);
-      }
+    if (errors.length && hasNonNetworkErr) {
+      showGlobalError(errors.join('; ') + ' (showing stale cached data due to server error)');
     }
   }
 
@@ -5233,7 +5229,7 @@ setInterval(() =>{
       }
     };
     try {
-      const settings = await apiFetch('/api/settings');
+      const settings = await apiFetch('/api/settings', { silent: true });
       settingsOk = true;
       lsSetJson('frc806_cache_settings', settings);
       applySettingsObj(settings);
@@ -5506,7 +5502,6 @@ setInterval(() =>{
       const cached = err?.isNetworkError ? lsGetJson('frc806_cache_schedule', null) : null;
       if (Array.isArray(cached) && cached.length) {
         renderRows(cached);
-        if (err?.isNetworkError) showBanner('Offline: showing cached scouting schedule.', false);
       } else if (!err?.isNetworkError) {
         const msg = `Failed to load scouting schedule: ${err?.message || 'Error'}`;
         container.innerHTML = `<p style="color:var(--red);">${escHtml(msg)}</p>`;
