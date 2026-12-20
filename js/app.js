@@ -5169,8 +5169,11 @@ setInterval(() =>{
     refreshDependentViews();
 
     if (errors.length) {
-      const staleNote = hasNonNetworkErr ? ' (showing stale cached data due to server error)' : ' (showing cached offline data)';
-      showGlobalError(errors.join('; ') + staleNote);
+      if (hasNonNetworkErr) {
+        showGlobalError(errors.join('; ') + ' (showing stale cached data due to server error)');
+      } else {
+        showBanner('Offline: showing cached scouting data.', false);
+      }
     }
   }
 
