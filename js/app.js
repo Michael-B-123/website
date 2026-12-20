@@ -251,7 +251,7 @@
   function formatDetailsSummary(details) {
     const obj = normalizeDetails(details);
     const entries = Object.entries(obj).filter(([k, v]) =>
-      k !== '_autoStrokes' && k !== '_autoStrokesByField' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length)
+      !k.startsWith('_') && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length)
     );
     if (!entries.length) return 'No details';
     return entries.map(([k, v]) =>
@@ -1115,6 +1115,9 @@
           return;
         }
       }
+      if (!matchVal.startsWith('PR') && !Object.keys(tbaMatchLookup).length && typeof hydrateTbaMatchLookupFromCache === 'function') {
+        hydrateTbaMatchLookupFromCache(activeEvent);
+      }
       if (!matchVal.startsWith('PR') && tbaMatchLookup[matchVal]?.[posVal]) {
         const tbaTeam = tbaMatchLookup[matchVal][posVal];
         if ([...teamSel.options].some(o => o.value === tbaTeam)) {
@@ -1347,7 +1350,7 @@ function editScoutingEntry(kind, idx, detailRowId) {
   const containerId = `edit-form-${kind}-${idx}`;
   const targetMetrics = scoutingMetrics.map((m, i) =>({ m, i })).filter(x =>x.m.target === kind);
   const metricNames = new Set(targetMetrics.map(x =>x.m.name));
-  const extraFields = Object.entries(d).filter(([k]) => k !== '_autoStrokes' && k !== '_autoStrokesByField' && !metricNames.has(k));
+  const extraFields = Object.entries(d).filter(([k]) => !k.startsWith('_') && !metricNames.has(k));
 
   const errId = `edit-err-${kind}-${idx}`;
   const innerHtml = `
@@ -1467,6 +1470,7 @@ async function saveEditedEntry(kind, idx) {
   const { autoStrokes, autoStrokesByField } = collectCanvasStrokes(container);
   if (autoStrokes.length) updated._autoStrokes = autoStrokes;
   if (Object.keys(autoStrokesByField).length) updated._autoStrokesByField = autoStrokesByField;
+  if (entry.details && entry.details._formVersion !== undefined) updated._formVersion = entry.details._formVersion;
   container.querySelectorAll('input[data-edit-key]').forEach(inp => {
     const raw = inp.value.trim();
     updated[inp.dataset.editKey] = inp.dataset.editIsArray === '1'
@@ -4198,8 +4202,16 @@ setInterval(() =>{
     if (typeof tbaMatchLookup === 'object') {
       Object.keys(tbaMatchLookup).forEach(k =>delete tbaMatchLookup[k]);
     }
+    if (ev && typeof hydrateTbaMatchLookupFromCache === 'function') {
+      hydrateTbaMatchLookupFromCache(ev);
+    }
     if (typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
     if (ev) {
+      if (!isOffline && typeof fetchTbaMatchesCached === 'function') {
+        fetchTbaMatchesCached(ev).then(() => {
+          if (typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
+        }).catch(() => {});
+      }
       let loadedTeams = false;
       let tbaErrMsg = '';
       let tbaNetworkErr = false;
@@ -4632,6 +4644,17 @@ setInterval(() =>{
   }
   const tbaMatchLookup = {};
   let _tbaLookupFetchInFlight = false;
+  function hydrateTbaMatchLookupFromCache(ev) {
+    const cleanEv = String(ev || (document.getElementById('eventChooser')?.value || '')).trim();
+    if (!cleanEv) return false;
+    const cached = lsGetJson('frc806_cache_matches_' + cleanEv, null);
+    if (Array.isArray(cached) && cached.length) {
+      tbaMatchesCache[cleanEv] = cached;
+      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(cached);
+      return true;
+    }
+    return false;
+  }
   function syncMatchTeamFromTBA() {
     const matchInput = document.getElementById('matchNumSelect');
     const posSel = document.getElementById('matchPosSelect');
@@ -4644,6 +4667,9 @@ setInterval(() =>{
       teamSel.disabled = false;
       teamSel.removeAttribute('title');
       return false;
+    }
+    if (!Object.keys(tbaMatchLookup).length) {
+      hydrateTbaMatchLookupFromCache();
     }
     const tbaTeam = tbaMatchLookup[lookupKey]?.[pos] || '';
     if (tbaTeam && [...teamSel.options].some(o => o.value === tbaTeam)) {
@@ -5655,9 +5681,9 @@ setInterval(() =>{
   }
 
   async function syncOfflineQueue() {
-    if (simMode || isSyncingOfflineQueue) return;
+    if (simMode || isSyncingOfflineQueue) return { synced: 0, dropped: 0, reasons: [] };
     const q = getOfflineQueue();
-    if (!q.length) return;
+    if (!q.length) return { synced: 0, dropped: 0, reasons: [] };
     isSyncingOfflineQueue = true;
     updateNetworkStatus(!navigator.onLine);
     const remaining = [];
@@ -5665,6 +5691,7 @@ setInterval(() =>{
     let syncedPits = 0;
     let dropped = 0;
     let lockedDropped = 0;
+    const dropReasons = [];
     const syncedTeams = [];
     try {
       for (const item of q) {
@@ -5684,6 +5711,7 @@ setInterval(() =>{
           } else {
             dropped++;
             if (err?.status === 423) lockedDropped++;
+            if (err?.message) dropReasons.push(String(err.message));
           }
         }
       }
@@ -5711,7 +5739,9 @@ setInterval(() =>{
       }
       if (dropped > 0 && typeof showGlobalError === 'function') {
         const lockNote = lockedDropped ? ` (${lockedDropped} because event is locked/read-only)` : '';
-        const dropMsg = `Dropped ${dropped} queued submission(s) rejected by the server${lockNote}.`;
+        const uniqueReasons = [...new Set(dropReasons)].slice(0, 3);
+        const reasonText = uniqueReasons.length ? `: ${uniqueReasons.join('; ')}` : '.';
+        const dropMsg = `Dropped ${dropped} queued submission(s) rejected by the server${lockNote}${reasonText}`;
         if (reloadErr) {
           const cleanReload = reloadErr.replace(/^Error:\s*/i, '');
           showGlobalError(`${dropMsg} Also: ${cleanReload}`);
@@ -5719,6 +5749,7 @@ setInterval(() =>{
           showGlobalError(dropMsg);
         }
       }
+      return { synced: totalSynced, dropped, reasons: dropReasons };
     } finally {
       isSyncingOfflineQueue = false;
       updateNetworkStatus(!navigator.onLine);
@@ -5975,8 +6006,19 @@ setInterval(() =>{
     }
     if (obj.submission_id && !body.submission_id) body.submission_id = String(obj.submission_id);
     const id = enqueueOfflineItem(obj.url, body);
-    showQrModalMsg(`Queued submission (${id}). Will auto-sync when online.`, false);
-    if (navigator.onLine && isLoggedIn && !simMode) syncOfflineQueue();
+    if (navigator.onLine && isLoggedIn && !simMode) {
+      showQrModalMsg('QR scanned — syncing to D1...', false);
+      syncOfflineQueue().then(res => {
+        if (res && res.dropped > 0) {
+          const reason = res.reasons && res.reasons.length ? ': ' + [...new Set(res.reasons)].slice(0, 3).join('; ') : '.';
+          showQrModalMsg(`Server rejected submission${reason}`, true);
+        } else if (res && res.synced > 0) {
+          showQrModalMsg('✓ QR submission synced to D1!', false);
+        }
+      }).catch(() => {});
+    } else {
+      showQrModalMsg(`Queued submission (${id}). Will auto-sync when online.`, false);
+    }
     return true;
   }
 

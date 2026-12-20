@@ -493,6 +493,7 @@ function normalizeTeamNumWorker(val) {
 function normalizeMatchLabelWorker(raw) {
   const s = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
   if (!s) return '';
+  if (/^\d+$/.test(s)) return `Q${s}`;
   let m = s.match(/^QM(\d+)$/);
   if (m) return `Q${m[1]}`;
   m = s.match(/^Q(\d+)$/);
