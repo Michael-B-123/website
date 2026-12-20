@@ -3268,6 +3268,7 @@ async function saveScoutingForm() {
       </select>`;
 
     out.innerHTML = warn + `
+      <div style="overflow-x:auto; -webkit-overflow-scrolling:touch;">
       <table>
         <thead><tr><th>Time Slot</th><th>Red 1</th><th>Red 2</th><th>Red 3</th><th>Blue 1</th><th>Blue 2</th><th>Blue 3</th></tr></thead>
         <tbody>
@@ -3277,6 +3278,7 @@ async function saveScoutingForm() {
           ).join('')}
         </tbody>
       </table>
+      </div>
     `;
     out.querySelectorAll('tbody tr').forEach(tr =>{
       if (tr.querySelector('select.sched-cell-select')) updateRowBusyStates(tr);
