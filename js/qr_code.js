@@ -26,7 +26,12 @@
     [28, 1, 107, 5, 108], // V17 (85x85)
     [30, 5, 120, 1, 121], // V18 (89x89)
     [28, 3, 113, 4, 114], // V19 (93x93)
-    [28, 3, 107, 5, 108]  // V20 (97x97)
+    [28, 3, 107, 5, 108], // V20 (97x97)
+    [28, 4, 116, 4, 117], // V21 (101x101)
+    [28, 2, 111, 7, 112], // V22 (105x105)
+    [30, 4, 121, 5, 122], // V23 (109x109)
+    [30, 6, 117, 4, 118], // V24 (113x113)
+    [26, 8, 106, 4, 107]  // V25 (117x117)
   ];
 
   const ALIGN_POS = [
@@ -34,7 +39,9 @@
     [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50],
     [6, 30, 54], [6, 32, 58], [6, 34, 62], [6, 26, 46, 66],
     [6, 26, 48, 70], [6, 26, 50, 74], [6, 30, 54, 78],
-    [6, 30, 56, 82], [6, 30, 58, 86], [6, 34, 62, 90]
+    [6, 30, 56, 82], [6, 30, 58, 86], [6, 34, 62, 90],
+    [6, 28, 50, 72, 94], [6, 26, 50, 74, 98], [6, 30, 54, 78, 102],
+    [6, 28, 54, 80, 106], [6, 32, 58, 84, 110]
   ];
 
   const GF_EXP = new Uint8Array(512);
@@ -105,7 +112,7 @@
       const maxBytes = Math.floor((totalDataBytes * 8 - overheadBits) / 8);
       if (byteLen <= maxBytes) return v;
     }
-    throw new Error('Payload too large for offline QR code (max ~858 bytes). Use Copy JSON Backup instead.');
+    throw new Error('Payload too large for offline QR code (max ~1273 bytes). Use Copy JSON Backup instead.');
   }
 
   function buildCodewords(bytes, version) {

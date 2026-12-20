@@ -5772,12 +5772,76 @@ setInterval(() =>{
   let _qrStream = null;
   let _qrScanTimer = null;
 
+  function compactAutoStrokesForQr(strokes, maxStrokes = 5, maxPtsPerStroke = 12) {
+    if (!Array.isArray(strokes) || !strokes.length) return '';
+    const out = [];
+    for (let sIdx = 0; sIdx < strokes.length && out.length < maxStrokes; sIdx++) {
+      const s = strokes[sIdx];
+      if (!Array.isArray(s) || !s.length) continue;
+      const pts = [];
+      if (s.length <= maxPtsPerStroke) {
+        for (let i = 0; i < s.length; i++) pts.push(s[i]);
+      } else {
+        for (let i = 0; i < maxPtsPerStroke; i++) {
+          const idx = Math.round((i * (s.length - 1)) / (maxPtsPerStroke - 1));
+          pts.push(s[idx]);
+        }
+      }
+      const enc = [];
+      for (const pt of pts) {
+        if (!Array.isArray(pt) || pt.length < 2) continue;
+        const x = Number(pt[0]);
+        const y = Number(pt[1]);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+        enc.push(`${Math.max(0, Math.min(999, Math.round(x * 999)))},${Math.max(0, Math.min(999, Math.round(y * 999)))}`);
+      }
+      if (enc.length) out.push(enc.join(';'));
+    }
+    return out.join('|');
+  }
+
+  function expandAutoStrokesFromQr(str) {
+    if (typeof str !== 'string' || !str.trim()) return [];
+    return str.split('|').map(seg => {
+      return seg.split(';').map(pair => {
+        const parts = pair.split(',');
+        if (parts.length < 2) return null;
+        const x = parseInt(parts[0], 10);
+        const y = parseInt(parts[1], 10);
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+        return [Math.round((x / 999) * 1000) / 1000, Math.round((y / 999) * 1000) / 1000];
+      }).filter(Boolean);
+    }).filter(s => s.length > 0);
+  }
+
   function buildQrPayloadForItem(item) {
+    const rawBody = (item && item.body && typeof item.body === 'object') ? item.body : {};
+    const qrBody = { ...rawBody };
+    if (typeof qrBody.data_json === 'string') {
+      try {
+        const parsed = JSON.parse(qrBody.data_json);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          const compact = {};
+          for (const [k, v] of Object.entries(parsed)) {
+            if (k === '_autoStrokesByField') continue;
+            if (v === '' || v === null || v === undefined) continue;
+            if (k === '_autoStrokes' && Array.isArray(v) && v.length) {
+              const pStr = compactAutoStrokesForQr(v);
+              if (pStr) compact._p = pStr;
+              continue;
+            }
+            compact[k] = v;
+          }
+          qrBody.data = compact;
+          delete qrBody.data_json;
+        }
+      } catch (_) {}
+    }
     const core = {
       v: 1,
-      submission_id: item?.body?.submission_id || item?.clientId || generateSubmissionId(),
+      submission_id: qrBody.submission_id || item?.clientId || generateSubmissionId(),
       url: item?.url === '/api/pit' ? '/api/pit' : '/api/scout',
-      body: item?.body || {}
+      body: qrBody
     };
     const sig = fnv1aHex(JSON.stringify(core));
     return JSON.stringify({ ...core, checksum: sig });
@@ -5899,6 +5963,16 @@ setInterval(() =>{
       }
     }
     const body = { ...obj.body };
+    if (body.data && typeof body.data === 'object' && !Array.isArray(body.data) && !body.data_json) {
+      const d = { ...body.data };
+      if (typeof d._p === 'string') {
+        const expanded = expandAutoStrokesFromQr(d._p);
+        if (expanded.length) d._autoStrokes = expanded;
+        delete d._p;
+      }
+      body.data_json = JSON.stringify(d);
+      delete body.data;
+    }
     if (obj.submission_id && !body.submission_id) body.submission_id = String(obj.submission_id);
     const id = enqueueOfflineItem(obj.url, body);
     showQrModalMsg(`Queued submission (${id}). Will auto-sync when online.`, false);
@@ -5922,9 +5996,69 @@ setInterval(() =>{
     if (bar) bar.style.background = color || 'var(--accent)';
   }
 
+  async function scanQrFromPhoto(inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    setQrScanProgress('Reading photo...', 35, true, 'var(--accent)');
+    showQrModalMsg('Analyzing photo for QR code...', false);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const url = URL.createObjectURL(file);
+        const im = new Image();
+        im.onload = () => { URL.revokeObjectURL(url); resolve(im); };
+        im.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not load image.')); };
+        im.src = url;
+      });
+      const maxSide = 1200;
+      const scale = Math.min(1, maxSide / Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.max(1, Math.round((img.naturalWidth || img.width) * scale));
+      canvas.height = Math.max(1, Math.round((img.naturalHeight || img.height) * scale));
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+      if (typeof BarcodeDetector !== 'undefined') {
+        try {
+          const detector = new BarcodeDetector({ formats: ['qr_code'] });
+          const codes = await detector.detect(canvas);
+          if (codes && codes.length && codes[0].rawValue) {
+            setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
+            parseAndQueueQrPayload(codes[0].rawValue);
+            return;
+          }
+        } catch (_) {}
+      }
+      if (window.FRC806QRDecode && typeof window.FRC806QRDecode.decodeImageDataDetailed === 'function') {
+        setQrScanProgress('Decoding QR code...', 75, true, 'var(--accent)');
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const detail = window.FRC806QRDecode.decodeImageDataDetailed(imgData);
+        if (detail && detail.text) {
+          setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
+          parseAndQueueQrPayload(detail.text);
+          return;
+        }
+        setQrScanProgress('Could not decode QR from photo.', 25, true, 'var(--yellow, #f59e0b)');
+        showQrModalMsg(
+          detail && detail.finders >= 3
+            ? 'QR corners found in photo, but code was too blurry or tilted to decode. Try a flatter, brighter photo.'
+            : 'No QR code found in photo. Make sure all 3 corner squares are clearly visible.',
+          true
+        );
+        return;
+      }
+      setQrScanProgress('', 0, false);
+      showQrModalMsg('QR decoder unavailable. Paste the JSON payload below.', true);
+    } catch (err) {
+      setQrScanProgress('', 0, false);
+      showQrModalMsg('Photo scan failed: ' + (err?.message || 'Error'), true);
+    } finally {
+      if (inputEl) inputEl.value = '';
+    }
+  }
+
   async function startQrScanner() {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
-      showQrModalMsg('Camera API unavailable in this browser. Use your device Camera app or paste the JSON payload below.', true);
+      showQrModalMsg('Camera API unavailable in this browser. Try "Scan from Photo" or paste the JSON payload below.', true);
       return;
     }
     const video = document.getElementById('qr-scan-video');
@@ -5934,8 +6068,10 @@ setInterval(() =>{
     setQrScanProgress('Starting scan — requesting camera access...', 15, true);
     showQrModalMsg('Starting scan...', false);
     try {
-      _qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      setQrScanProgress('Starting camera preview...', 45, true);
+      _qrStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+      });
+      setQrScanProgress('Starting camera preview...', 35, true);
       if (video) {
         video.srcObject = _qrStream;
         video.style.display = 'block';
@@ -5943,23 +6079,35 @@ setInterval(() =>{
       }
       if (startBtn) { startBtn.style.display = 'none'; startBtn.disabled = false; }
       if (stopBtn) stopBtn.style.display = '';
-      let scanTick = 0;
+      let searchPulse = false;
       let missedTicks = 0;
-      const advanceScanBar = () => {
-        missedTicks++;
-        if (missedTicks >= 4) {
-          setQrScanProgress('Lost QR code — hold steady and flat in the frame.', 25, true, 'var(--yellow, #f59e0b)');
-          return;
+      let hadLock = false;
+      const updateSearchProgress = (finderCount) => {
+        if (finderCount >= 3) {
+          hadLock = true;
+          missedTicks = 0;
+          setQrScanProgress('QR locked — decoding...', 85, true, 'var(--accent)');
+        } else if (finderCount === 2) {
+          missedTicks = 0;
+          setQrScanProgress('Aligning QR code (2/3 corners)...', 65, true, 'var(--accent)');
+        } else if (finderCount === 1) {
+          missedTicks = 0;
+          setQrScanProgress('Aligning QR code (1/3 corners)...', 45, true, 'var(--accent)');
+        } else {
+          missedTicks++;
+          if (hadLock && missedTicks >= 3) {
+            setQrScanProgress('Lost QR code — point camera at QR', 25, true, 'var(--yellow, #f59e0b)');
+          } else {
+            searchPulse = !searchPulse;
+            setQrScanProgress('Searching for QR code...', searchPulse ? 30 : 20, true, 'var(--accent)');
+          }
         }
-        scanTick = (scanTick + 1) % 4;
-        setQrScanProgress('Scanning for QR code...', 55 + scanTick * 12, true, 'var(--accent)');
       };
       if (typeof BarcodeDetector !== 'undefined') {
         const detector = new BarcodeDetector({ formats: ['qr_code'] });
-        setQrScanProgress('Scanning for QR code...', 65, true);
+        setQrScanProgress('Searching for QR code...', 25, true);
         _qrScanTimer = setInterval(async () => {
           if (!video || video.readyState < 2) return;
-          advanceScanBar();
           try {
             const codes = await detector.detect(video);
             if (codes && codes.length && codes[0].rawValue) {
@@ -5967,22 +6115,26 @@ setInterval(() =>{
               setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
               stopQrScanner();
               parseAndQueueQrPayload(codes[0].rawValue);
+              return;
             }
-          } catch (_) {}
-        }, 400);
+            updateSearchProgress(0);
+          } catch (_) {
+            updateSearchProgress(0);
+          }
+        }, 350);
         return;
       }
       if (window.FRC806QRDecode && typeof window.FRC806QRDecode.decodeImageData === 'function') {
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        setQrScanProgress('Scanning for QR code...', 65, true);
-        showQrModalMsg('Scanning with built-in QR decoder. Hold the QR code steady and flat in the frame.', false);
+        setQrScanProgress('Searching for QR code...', 25, true);
+        showQrModalMsg('Scanning with built-in QR decoder (with error correction). Hold steady or use "Scan from Photo".', false);
         _qrScanTimer = setInterval(() => {
           if (!video || video.readyState < 2 || !ctx) return;
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           if (!vw || !vh) return;
-          const maxSide = 640;
+          const maxSide = 960;
           const scale = Math.min(1, maxSide / Math.max(vw, vh));
           canvas.width = Math.round(vw * scale);
           canvas.height = Math.round(vh * scale);
@@ -5999,14 +6151,9 @@ setInterval(() =>{
               parseAndQueueQrPayload(detail.text);
               return;
             }
-            if (detail && detail.finders >= 3) {
-              missedTicks = 0;
-              setQrScanProgress('QR code in frame — hold flatter or move closer...', 78, true, 'var(--accent)');
-            } else {
-              advanceScanBar();
-            }
+            updateSearchProgress(detail ? (detail.finders || 0) : 0);
           } catch (_) {
-            advanceScanBar();
+            updateSearchProgress(0);
           }
         }, 350);
         return;

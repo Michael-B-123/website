@@ -672,6 +672,8 @@
       <div style="display:flex; gap:0.5rem; margin-bottom:0.5rem; flex-wrap:wrap;">
         <button class="btn btn-secondary btn-sm" id="qr-cam-start-btn" onclick="startQrScanner()">Start Camera Scanner</button>
         <button class="btn btn-secondary btn-sm" id="qr-cam-stop-btn" onclick="stopQrScanner()" style="display:none;">Stop Camera</button>
+        <button class="btn btn-secondary btn-sm" onclick="document.getElementById('qr-photo-input').click()">Scan from Photo</button>
+        <input type="file" id="qr-photo-input" accept="image/*" capture="environment" style="display:none;" onchange="scanQrFromPhoto(this)" />
       </div>
       <div id="qr-scan-progress-wrap" style="display:none; margin-bottom:0.5rem;">
         <div id="qr-scan-progress-label" class="muted" style="font-size:0.8rem; margin-bottom:0.25rem;">Starting scan...</div>

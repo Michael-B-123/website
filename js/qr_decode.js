@@ -1,10 +1,13 @@
 // Lightweight, zero-dependency pure-JS QR Code decoder for offline iOS Safari fallback.
-// Supports Byte-mode QR codes (Versions 1-20, Masks 0-7).
-// For best results on Safari, hold the QR code steady and flat in the frame.
+// Supports Byte-mode QR codes (Versions 1-25, ECC Level L, Masks 0-7) with:
+// - Full GF(256) Reed-Solomon error correction (Berlekamp-Massey + Chien + Forney)
+// - Dual format-string reading (top-left & bottom-left/top-right)
+// - Integral-image local adaptive thresholding
+// - Geometric finder triple selection
+// - Alignment-pattern refinement & 4-point perspective homography
 (function (root) {
   'use strict';
 
-  // Data codewords & block structure for ECC Level L (matches qr_code.js)
   // Format: [ecPerBlock, blocksG1, dataPerBlockG1, blocksG2, dataPerBlockG2]
   const VERSION_EC_L = [
     null,
@@ -12,7 +15,9 @@
     [26, 1, 108, 0, 0], [18, 2, 68, 0, 0], [20, 2, 78, 0, 0], [24, 2, 97, 0, 0],
     [30, 2, 116, 0, 0], [18, 2, 68, 2, 69], [20, 4, 81, 0, 0], [24, 2, 92, 2, 93],
     [26, 4, 107, 0, 0], [30, 3, 115, 1, 116], [22, 5, 87, 1, 88], [24, 5, 98, 1, 99],
-    [28, 1, 107, 5, 108], [30, 5, 120, 1, 121], [28, 3, 113, 4, 114], [28, 3, 107, 5, 108]
+    [28, 1, 107, 5, 108], [30, 5, 120, 1, 121], [28, 3, 113, 4, 114], [28, 3, 107, 5, 108],
+    [28, 4, 116, 4, 117], [28, 2, 111, 7, 112], [30, 4, 121, 5, 122], [30, 6, 117, 4, 118],
+    [26, 8, 106, 4, 107]
   ];
 
   const ALIGN_POS = [
@@ -20,8 +25,147 @@
     [6, 22, 38], [6, 24, 42], [6, 26, 46], [6, 28, 50],
     [6, 30, 54], [6, 32, 58], [6, 34, 62], [6, 26, 46, 66],
     [6, 26, 48, 70], [6, 26, 50, 74], [6, 30, 54, 78],
-    [6, 30, 56, 82], [6, 30, 58, 86], [6, 34, 62, 90]
+    [6, 30, 56, 82], [6, 30, 58, 86], [6, 34, 62, 90],
+    [6, 28, 50, 72, 94], [6, 26, 50, 74, 98], [6, 30, 54, 78, 102],
+    [6, 28, 54, 80, 106], [6, 32, 58, 84, 110]
   ];
+
+  // --- GF(256) arithmetic (primitive poly 0x11d) ---
+  const GF_EXP = new Uint8Array(512);
+  const GF_LOG = new Uint8Array(256);
+  (function initGF() {
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      GF_EXP[i] = x;
+      GF_LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11d;
+    }
+    for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+  })();
+
+  function gfMul(a, b) {
+    return (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+  }
+  function gfInv(a) {
+    return a === 0 ? 0 : GF_EXP[255 - GF_LOG[a]];
+  }
+  function polyEval(poly, x) {
+    let y = poly[0];
+    for (let i = 1; i < poly.length; i++) y = gfMul(y, x) ^ poly[i];
+    return y;
+  }
+
+  // --- Reed-Solomon decoder (high-degree first: msg = [c_{n-1}, ..., c_0]) ---
+  function rsSyndromes(cw, ecLen) {
+    const s = new Array(ecLen);
+    let hasErr = false;
+    for (let i = 0; i < ecLen; i++) {
+      const v = polyEval(cw, GF_EXP[i]);
+      s[i] = v;
+      if (v !== 0) hasErr = true;
+    }
+    return { s, hasErr };
+  }
+
+  function rsCorrectBlock(codewords, ecLen) {
+    const cw = codewords.slice();
+    const n = cw.length;
+    const dataLen = n - ecLen;
+    if (dataLen <= 0 || n > 255) return null;
+
+    const { s, hasErr } = rsSyndromes(cw, ecLen);
+    if (!hasErr) return cw.slice(0, dataLen);
+
+    // Berlekamp-Massey: C(x) = 1 + c1*x + ... + cL*x^L (low-degree first)
+    let C = [1];
+    let B = [1];
+    let L = 0;
+    let m = 1;
+    let b = 1;
+    for (let i = 0; i < ecLen; i++) {
+      let d = s[i];
+      for (let j = 1; j <= L; j++) {
+        if (j < C.length && C[j] !== 0 && s[i - j] !== 0) {
+          d ^= gfMul(C[j], s[i - j]);
+        }
+      }
+      if (d === 0) {
+        m++;
+      } else {
+        const T = C.slice();
+        const coef = gfMul(d, gfInv(b));
+        while (C.length < B.length + m) C.push(0);
+        for (let j = 0; j < B.length; j++) {
+          if (B[j] !== 0) C[j + m] ^= gfMul(coef, B[j]);
+        }
+        if (2 * L <= i) {
+          L = i + 1 - L;
+          B = T;
+          b = d;
+          m = 1;
+        } else {
+          m++;
+        }
+      }
+    }
+
+    if (L > Math.floor(ecLen / 2) || L === 0) return null;
+
+    // Chien search: find indices k in [0..n-1] (power = k from LSB) where Lambda(alpha^{-k}) = 0
+    const errIdx = []; // index into cw array (n - 1 - k)
+    const errX = [];   // alpha^k
+    for (let k = 0; k < n; k++) {
+      const invX = k === 0 ? 1 : GF_EXP[255 - k];
+      let sum = 0;
+      let xp = 1;
+      for (let j = 0; j <= L; j++) {
+        if (j < C.length && C[j] !== 0) sum ^= gfMul(C[j], xp);
+        xp = gfMul(xp, invX);
+      }
+      if (sum === 0) {
+        errIdx.push(n - 1 - k);
+        errX.push(GF_EXP[k]);
+      }
+    }
+    if (errIdx.length !== L) return null;
+
+    // Error evaluator Omega(x) = (S(x) * C(x)) mod x^ecLen (low-degree first)
+    const omega = new Array(ecLen).fill(0);
+    for (let i = 0; i < ecLen; i++) {
+      for (let j = 0; j <= L && i + j < ecLen; j++) {
+        if (j < C.length && s[i] !== 0 && C[j] !== 0) {
+          omega[i + j] ^= gfMul(s[i], C[j]);
+        }
+      }
+    }
+
+    // Forney's formula (in char 2, formal derivative C'(x) keeps only odd-degree terms)
+    for (let idx = 0; idx < L; idx++) {
+      const x = errX[idx];
+      const invX = gfInv(x);
+      let num = 0;
+      let xp = 1;
+      for (let j = 0; j < ecLen; j++) {
+        if (omega[j] !== 0) num ^= gfMul(omega[j], xp);
+        xp = gfMul(xp, invX);
+      }
+      let den = 0;
+      let xpOdd = 1;
+      const invX2 = gfMul(invX, invX);
+      for (let j = 1; j <= L; j += 2) {
+        if (j < C.length && C[j] !== 0) den ^= gfMul(C[j], xpOdd);
+        xpOdd = gfMul(xpOdd, invX2);
+      }
+      if (den === 0) return null;
+      const mag = gfMul(x, gfMul(num, gfInv(den)));
+      cw[errIdx[idx]] ^= mag;
+    }
+
+    // Re-verify all syndromes are zero
+    if (rsSyndromes(cw, ecLen).hasErr) return null;
+    return cw.slice(0, dataLen);
+  }
 
   function maskBit(mask, r, c) {
     switch (mask) {
@@ -68,7 +212,6 @@
   }
 
   function bchFormatDecode(raw15) {
-    // Compare against all 32 valid ECC-L/M/Q/H x Mask 0-7 format strings using Hamming distance
     let best = { dist: 99, ec: 1, mask: 0 };
     const poly = 0b10100110111;
     const xorMask = 0b101010000010010;
@@ -95,15 +238,23 @@
     const version = (size - 17) / 4;
     if (version < 1 || version >= VERSION_EC_L.length) return null;
 
-    // Read format bits around top-left finder
-    let fmtBits = 0;
-    for (let i = 0; i <= 5; i++) fmtBits |= (matrix[8][i] ? 1 : 0) << i;
-    fmtBits |= (matrix[8][7] ? 1 : 0) << 6;
-    fmtBits |= (matrix[8][8] ? 1 : 0) << 7;
-    fmtBits |= (matrix[7][8] ? 1 : 0) << 8;
-    for (let i = 9; i < 15; i++) fmtBits |= (matrix[14 - i][8] ? 1 : 0) << i;
+    // Read both format strings (top-left AND bottom-left/top-right) and pick the cleaner one
+    let fmtA = 0;
+    for (let i = 0; i <= 5; i++) fmtA |= (matrix[8][i] ? 1 : 0) << i;
+    fmtA |= (matrix[8][7] ? 1 : 0) << 6;
+    fmtA |= (matrix[8][8] ? 1 : 0) << 7;
+    fmtA |= (matrix[7][8] ? 1 : 0) << 8;
+    for (let i = 9; i < 15; i++) fmtA |= (matrix[14 - i][8] ? 1 : 0) << i;
 
-    const fmt = bchFormatDecode(fmtBits);
+    let fmtB = 0;
+    for (let i = 0; i < 7; i++) fmtB |= (matrix[size - 1 - i][8] ? 1 : 0) << i;
+    for (let i = 7; i < 15; i++) fmtB |= (matrix[8][size - 15 + i] ? 1 : 0) << i;
+
+    const decA = bchFormatDecode(fmtA);
+    const decB = bchFormatDecode(fmtB);
+    let fmt = null;
+    if (decA && decB) fmt = decA.dist <= decB.dist ? decA : decB;
+    else fmt = decA || decB;
     if (!fmt) return null;
 
     const isFunc = buildFuncMap(size, version);
@@ -133,24 +284,37 @@
       }
     }
 
-    // De-interleave data codewords (ECC Level L structure)
+    // De-interleave BOTH data blocks and EC blocks, then Reed-Solomon correct each block
     const spec = VERSION_EC_L[version];
-    const [, b1, d1, b2, d2] = spec;
+    const [ecPerBlock, b1, d1, b2, d2] = spec;
     const totalBlocks = b1 + b2;
-    const blocks = Array.from({ length: totalBlocks }, () => []);
+    const dataBlocks = Array.from({ length: totalBlocks }, () => []);
+    const ecBlocks = Array.from({ length: totalBlocks }, () => []);
     let idx = 0;
     const maxDataLen = Math.max(d1, d2);
     for (let i = 0; i < maxDataLen; i++) {
       for (let b = 0; b < totalBlocks; b++) {
         const blockLen = b < b1 ? d1 : d2;
         if (i < blockLen && idx < bytes.length) {
-          blocks[b].push(bytes[idx++]);
+          dataBlocks[b].push(bytes[idx++]);
         }
       }
     }
+    for (let i = 0; i < ecPerBlock; i++) {
+      for (let b = 0; b < totalBlocks; b++) {
+        if (idx < bytes.length) {
+          ecBlocks[b].push(bytes[idx++]);
+        }
+      }
+    }
+
     const data = [];
     for (let b = 0; b < totalBlocks; b++) {
-      for (let i = 0; i < blocks[b].length; i++) data.push(blocks[b][i]);
+      const expectedDataLen = b < b1 ? d1 : d2;
+      if (dataBlocks[b].length !== expectedDataLen || ecBlocks[b].length !== ecPerBlock) return null;
+      const corrected = rsCorrectBlock(dataBlocks[b].concat(ecBlocks[b]), ecPerBlock);
+      if (!corrected) return null;
+      for (let i = 0; i < corrected.length; i++) data.push(corrected[i]);
     }
 
     // Read Byte-mode bitstream
@@ -168,7 +332,7 @@
     };
 
     const mode = readBits(4);
-    if (mode !== 0b0100) return null; // Byte mode only
+    if (mode !== 0b0100) return null;
     const lenBits = version <= 9 ? 8 : 16;
     const len = readBits(lenBits);
     if (len < 0 || len > data.length) return null;
@@ -264,9 +428,21 @@
     return { y: (topEnd + botEnd) / 2, mod: total / 7 };
   }
 
+  function orderFinders(pts) {
+    const d01 = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+    const d12 = Math.hypot(pts[1].x - pts[2].x, pts[1].y - pts[2].y);
+    const d02 = Math.hypot(pts[0].x - pts[2].x, pts[0].y - pts[2].y);
+    let tl, a, b;
+    if (d01 >= d12 && d01 >= d02) { tl = pts[2]; a = pts[0]; b = pts[1]; }
+    else if (d12 >= d01 && d12 >= d02) { tl = pts[0]; a = pts[1]; b = pts[2]; }
+    else { tl = pts[1]; a = pts[0]; b = pts[2]; }
+    const cross = (a.x - tl.x) * (b.y - tl.y) - (a.y - tl.y) * (b.x - tl.x);
+    return cross > 0 ? { tl, tr: a, bl: b } : { tl, tr: b, bl: a };
+  }
+
   function findFinders(bin, w, h) {
     const centers = [];
-    const step = Math.max(1, Math.floor(h / 180));
+    const step = Math.max(1, Math.floor(h / 200));
     for (let y = 0; y < h; y += step) {
       const counts = [0, 0, 0, 0, 0];
       let state = 0;
@@ -311,21 +487,135 @@
       }
     }
     centers.sort((a, b) => b.n - a.n);
-    return centers.slice(0, 3);
+    const cands = centers.slice(0, 12);
+    if (cands.length < 3) return cands;
+
+    let bestTriple = null;
+    let bestScore = -1;
+    for (let i = 0; i < cands.length; i++) {
+      for (let j = i + 1; j < cands.length; j++) {
+        for (let k = j + 1; k < cands.length; k++) {
+          const a = cands[i], b = cands[j], c = cands[k];
+          const maxMod = Math.max(a.mod, b.mod, c.mod);
+          const minMod = Math.min(a.mod, b.mod, c.mod);
+          if (maxMod / Math.max(0.01, minMod) > 1.8) continue;
+          const { tl, tr, bl } = orderFinders([a, b, c]);
+          const dX = Math.hypot(tr.x - tl.x, tr.y - tl.y);
+          const dY = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+          const dDiag = Math.hypot(tr.x - bl.x, tr.y - bl.y);
+          if (dX < 10 || dY < 10 || dDiag < 10) continue;
+          if (Math.abs(dX - dY) / Math.max(dX, dY) >= 0.35) continue;
+          if (Math.abs(dDiag - Math.hypot(dX, dY)) / dDiag >= 0.25) continue;
+          const score = a.n + b.n + c.n;
+          if (score > bestScore) {
+            bestScore = score;
+            bestTriple = [a, b, c];
+          }
+        }
+      }
+    }
+    return bestTriple || cands.slice(0, 3);
   }
 
-  function orderFinders(pts) {
-    // Pair with longest distance = top-right <-> bottom-left
-    const d01 = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-    const d12 = Math.hypot(pts[1].x - pts[2].x, pts[1].y - pts[2].y);
-    const d02 = Math.hypot(pts[0].x - pts[2].x, pts[0].y - pts[2].y);
-    let tl, a, b;
-    if (d01 >= d12 && d01 >= d02) { tl = pts[2]; a = pts[0]; b = pts[1]; }
-    else if (d12 >= d01 && d12 >= d02) { tl = pts[0]; a = pts[1]; b = pts[2]; }
-    else { tl = pts[1]; a = pts[0]; b = pts[2]; }
-    // Cross product determines which is top-right vs bottom-left
-    const cross = (a.x - tl.x) * (b.y - tl.y) - (a.y - tl.y) * (b.x - tl.x);
-    return cross > 0 ? { tl, tr: a, bl: b } : { tl, tr: b, bl: a };
+  function findAlignmentPattern(bin, w, h, estX, estY, mod) {
+    const rSearch = Math.max(6, Math.round(mod * 4));
+    const isDark = (x, y) => x >= 0 && y >= 0 && x < w && y < h && bin[y * w + x] === 1;
+    const xMin = Math.max(2, Math.floor(estX - rSearch));
+    const xMax = Math.min(w - 3, Math.ceil(estX + rSearch));
+    const yMin = Math.max(2, Math.floor(estY - rSearch));
+    const yMax = Math.min(h - 3, Math.ceil(estY + rSearch));
+    const checkRun111 = (cx, cy, dx, dy) => {
+      if (!isDark(cx, cy)) return null;
+      let c1 = 1, c0 = 0, c2 = 0;
+      let x = cx - dx, y = cy - dy;
+      while (x >= 0 && y >= 0 && x < w && y < h && isDark(x, y)) { c1++; x -= dx; y -= dy; }
+      const negDark = { x: x + dx, y: y + dy };
+      while (x >= 0 && y >= 0 && x < w && y < h && !isDark(x, y)) { c0++; x -= dx; y -= dy; }
+      let negOuter = 0;
+      while (x >= 0 && y >= 0 && x < w && y < h && isDark(x, y)) { negOuter++; x -= dx; y -= dy; }
+      x = cx + dx; y = cy + dy;
+      while (x >= 0 && y >= 0 && x < w && y < h && isDark(x, y)) { c1++; x += dx; y += dy; }
+      const posDark = { x: x - dx, y: y - dy };
+      while (x >= 0 && y >= 0 && x < w && y < h && !isDark(x, y)) { c2++; x += dx; y += dy; }
+      let posOuter = 0;
+      while (x >= 0 && y >= 0 && x < w && y < h && isDark(x, y)) { posOuter++; x += dx; y += dy; }
+      if (!c0 || !c2 || !negOuter || !posOuter) return null;
+      if (Math.max(c1, c0, c2) > mod * 2.2) return null;
+      if (Math.abs(c0 - c1) > mod * 1.1 || Math.abs(c2 - c1) > mod * 1.1) return null;
+      return { x: (negDark.x + posDark.x) / 2, y: (negDark.y + posDark.y) / 2 };
+    };
+    let best = null;
+    let bestDist = Infinity;
+    for (let y = yMin; y <= yMax; y++) {
+      for (let x = xMin; x <= xMax; x++) {
+        if (!isDark(x, y)) continue;
+        const hRun = checkRun111(x, y, 1, 0);
+        if (!hRun) continue;
+        const vRun = checkRun111(Math.round(hRun.x), y, 0, 1);
+        if (!vRun) continue;
+        const dist = Math.hypot(hRun.x - estX, vRun.y - estY);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = { x: hRun.x, y: vRun.y };
+        }
+      }
+    }
+    return best;
+  }
+
+  // Solve 8x8 linear system for 3x3 projective homography mapping srcPts -> dstPts
+  function computeHomography(srcPts, dstPts) {
+    const A = [];
+    const b = [];
+    for (let i = 0; i < 4; i++) {
+      const [sx, sy] = srcPts[i];
+      const [dx, dy] = dstPts[i];
+      A.push([sx, sy, 1, 0, 0, 0, -dx * sx, -dx * sy]);
+      b.push(dx);
+      A.push([0, 0, 0, sx, sy, 1, -dy * sx, -dy * sy]);
+      b.push(dy);
+    }
+    const n = 8;
+    for (let col = 0; col < n; col++) {
+      let pivot = col;
+      let maxVal = Math.abs(A[col][col]);
+      for (let r = col + 1; r < n; r++) {
+        const v = Math.abs(A[r][col]);
+        if (v > maxVal) { maxVal = v; pivot = r; }
+      }
+      if (maxVal < 1e-10) return null;
+      if (pivot !== col) {
+        [A[col], A[pivot]] = [A[pivot], A[col]];
+        [b[col], b[pivot]] = [b[pivot], b[col]];
+      }
+      const div = A[col][col];
+      for (let c = col; c < n; c++) A[col][c] /= div;
+      b[col] /= div;
+      for (let r = 0; r < n; r++) {
+        if (r === col) continue;
+        const factor = A[r][col];
+        for (let c = col; c < n; c++) A[r][c] -= factor * A[col][c];
+        b[r] -= factor * b[col];
+      }
+    }
+    return [b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], 1];
+  }
+
+  function sampleWithHomography(bin, w, h, s, H) {
+    const matrix = Array.from({ length: s }, () => new Uint8Array(s));
+    for (let r = 0; r < s; r++) {
+      const sy = r + 0.5;
+      for (let c = 0; c < s; c++) {
+        const sx = c + 0.5;
+        const denom = H[6] * sx + H[7] * sy + H[8];
+        const px = Math.round((H[0] * sx + H[1] * sy + H[2]) / denom);
+        const py = Math.round((H[3] * sx + H[4] * sy + H[5]) / denom);
+        if (px >= 0 && py >= 0 && px < w && py < h) {
+          matrix[r][c] = bin[py * w + px];
+        }
+      }
+    }
+    return matrix;
   }
 
   function decodeImageDataDetailed(imageData) {
@@ -341,15 +631,36 @@
     const distY = Math.hypot(bl.x - tl.x, bl.y - tl.y);
     const rawDim = Math.round(((distX + distY) / 2) / avgMod) + 7;
     let size = Math.round((rawDim - 17) / 4) * 4 + 17;
-    size = Math.max(21, Math.min(97, size));
+    size = Math.max(21, Math.min(117, size));
 
     // Try estimated size and neighboring versions +/- 1
     for (const delta of [0, -4, 4]) {
       const s = size + delta;
-      if (s < 21 || s > 97) continue;
+      if (s < 21 || s > 117) continue;
+      const version = (s - 17) / 4;
       const denom = s - 7;
       const ux = (tr.x - tl.x) / denom, uy = (tr.y - tl.y) / denom;
       const vx = (bl.x - tl.x) / denom, vy = (bl.y - tl.y) / denom;
+
+      // Try 4-point homography via bottom-right alignment pattern for V2+
+      if (version >= 2) {
+        const brEstX = tr.x + bl.x - tl.x - (3 * ux + 3 * vx);
+        const brEstY = tr.y + bl.y - tl.y - (3 * uy + 3 * vy);
+        const brAlign = findAlignmentPattern(bin, w, h, brEstX, brEstY, avgMod);
+        if (brAlign) {
+          const H = computeHomography(
+            [[3.5, 3.5], [s - 3.5, 3.5], [3.5, s - 3.5], [s - 6.5, s - 6.5]],
+            [[tl.x, tl.y], [tr.x, tr.y], [bl.x, bl.y], [brAlign.x, brAlign.y]]
+          );
+          if (H) {
+            const matH = sampleWithHomography(bin, w, h, s, H);
+            const decH = decodeMatrix(matH);
+            if (decH) return { text: decH, finders: finders.length };
+          }
+        }
+      }
+
+      // Affine fallback
       const matrix = Array.from({ length: s }, () => new Uint8Array(s));
       for (let r = 0; r < s; r++) {
         for (let c = 0; c < s; c++) {
