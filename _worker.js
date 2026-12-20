@@ -124,70 +124,61 @@ function extractAccessEmail(request) {
   return '';
 }
 
-const schemaPromises = new WeakMap();
+const schemaReady = new WeakSet();
 async function ensureSchema(db) {
-  if (!db) return;
-  let promise = schemaPromises.get(db);
-  if (!promise) {
-    promise = (async () => {
-      await db.batch([
-        db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
-        db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)`),
-        db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, submission_id TEXT DEFAULT '', data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
-        db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, submission_id TEXT DEFAULT '', data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
-        db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`),
-        db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
-      ]);
+  if (!db || schemaReady.has(db)) return;
+  await db.batch([
+    db.prepare(`CREATE TABLE IF NOT EXISTS team_users (email TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('scout','scouting_lead','admin')))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS app_settings (key TEXT PRIMARY KEY, value TEXT)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS scouting_matches (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', match_num TEXT, team_num TEXT, position TEXT, scout_email TEXT, submission_id TEXT DEFAULT '', data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS pit_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, event_key TEXT DEFAULT '', team_num TEXT, scout_email TEXT, submission_id TEXT DEFAULT '', data_json TEXT, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS scout_schedule (id INTEGER PRIMARY KEY AUTOINCREMENT, time_slot TEXT, red1 TEXT, red2 TEXT, red3 TEXT, blue1 TEXT, blue2 TEXT, blue3 TEXT)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS audit_log (id INTEGER PRIMARY KEY AUTOINCREMENT, actor TEXT NOT NULL, action TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP)`)
+  ]);
 
-      for (const table of ['scouting_matches', 'pit_reports']) {
-        const info = await db.prepare(`PRAGMA table_info(${table})`).all();
-        const cols = Array.isArray(info?.results) ? info.results : [];
-        const hasEventKey = cols.some(c => String(c?.name || '').toLowerCase() === 'event_key');
-        if (!hasEventKey) {
-          try {
-            await db.prepare(`ALTER TABLE ${table} ADD COLUMN event_key TEXT DEFAULT ''`).run();
-          } catch (err) {
-            if (!/duplicate column name/i.test(String(err?.message || ''))) throw err;
-          }
-        }
-        const hasSubmissionId = cols.some(c => String(c?.name || '').toLowerCase() === 'submission_id');
-        if (!hasSubmissionId) {
-          try {
-            await db.prepare(`ALTER TABLE ${table} ADD COLUMN submission_id TEXT DEFAULT ''`).run();
-          } catch (err) {
-            if (!/duplicate column name/i.test(String(err?.message || ''))) throw err;
-          }
-        }
+  for (const table of ['scouting_matches', 'pit_reports']) {
+    const info = await db.prepare(`PRAGMA table_info(${table})`).all();
+    const cols = Array.isArray(info?.results) ? info.results : [];
+    const hasEventKey = cols.some(c => String(c?.name || '').toLowerCase() === 'event_key');
+    if (!hasEventKey) {
+      try {
+        await db.prepare(`ALTER TABLE ${table} ADD COLUMN event_key TEXT DEFAULT ''`).run();
+      } catch (err) {
+        if (!/duplicate column name/i.test(String(err?.message || ''))) throw err;
       }
-
-      await db.batch([
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_scouting_matches_event ON scouting_matches(event_key)`),
-        db.prepare(`CREATE INDEX IF NOT EXISTS idx_pit_reports_event ON pit_reports(event_key)`)
-      ]);
-
-      // Enforce DB-level uniqueness to prevent concurrent duplicate submissions (W-19)
-      // and support idempotent client-generated submission UUID retries.
-      // Wrapped so legacy databases that already contain duplicate rows still boot cleanly.
-      const uniqueIndexes = [
-        `CREATE UNIQUE INDEX IF NOT EXISTS idx_scouting_matches_unique_pos ON scouting_matches(LOWER(event_key), UPPER(match_num), UPPER(position)) WHERE position IS NOT NULL AND position != ''`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS idx_pit_reports_unique_team ON pit_reports(LOWER(event_key), UPPER(team_num))`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS idx_scouting_matches_submission_id ON scouting_matches(submission_id) WHERE submission_id IS NOT NULL AND submission_id != ''`,
-        `CREATE UNIQUE INDEX IF NOT EXISTS idx_pit_reports_submission_id ON pit_reports(submission_id) WHERE submission_id IS NOT NULL AND submission_id != ''`
-      ];
-      for (const sql of uniqueIndexes) {
-        try {
-          await db.prepare(sql).run();
-        } catch (err) {
-          if (!/UNIQUE constraint failed/i.test(String(err?.message || ''))) throw err;
-        }
+    }
+    const hasSubmissionId = cols.some(c => String(c?.name || '').toLowerCase() === 'submission_id');
+    if (!hasSubmissionId) {
+      try {
+        await db.prepare(`ALTER TABLE ${table} ADD COLUMN submission_id TEXT DEFAULT ''`).run();
+      } catch (err) {
+        if (!/duplicate column name/i.test(String(err?.message || ''))) throw err;
       }
-    })();
-    schemaPromises.set(db, promise);
-    promise.catch(() => {
-      if (schemaPromises.get(db) === promise) schemaPromises.delete(db);
-    });
+    }
   }
-  await promise;
+
+  await db.batch([
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_scouting_matches_event ON scouting_matches(event_key)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS idx_pit_reports_event ON pit_reports(event_key)`)
+  ]);
+
+  // Enforce DB-level uniqueness to prevent concurrent duplicate submissions (W-19)
+  // and support idempotent client-generated submission UUID retries.
+  // Wrapped so legacy databases that already contain duplicate rows still boot cleanly.
+  const uniqueIndexes = [
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_scouting_matches_unique_pos ON scouting_matches(LOWER(event_key), UPPER(match_num), UPPER(position)) WHERE position IS NOT NULL AND position != ''`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_pit_reports_unique_team ON pit_reports(LOWER(event_key), UPPER(team_num))`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_scouting_matches_submission_id ON scouting_matches(submission_id) WHERE submission_id IS NOT NULL AND submission_id != ''`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_pit_reports_submission_id ON pit_reports(submission_id) WHERE submission_id IS NOT NULL AND submission_id != ''`
+  ];
+  for (const sql of uniqueIndexes) {
+    try {
+      await db.prepare(sql).run();
+    } catch (err) {
+      if (!/UNIQUE constraint failed/i.test(String(err?.message || ''))) throw err;
+    }
+  }
+  schemaReady.add(db);
 }
 
 function parseEmailList(raw) {
