@@ -788,7 +788,7 @@
     return Boolean(document.getElementById('view-' + id)?.classList.contains('active'));
   }
   function refreshDependentViews() {
-    if (typeof renderScoutingData === 'function') renderScoutingData();
+    if (isViewActive('scoutdata') && typeof renderScoutingData === 'function') renderScoutingData();
     if (typeof renderPitProgress === 'function') renderPitProgress();
     if (isViewActive('insights') && typeof renderInsights === 'function') renderInsights();
     if (isViewActive('leaderboard') && typeof renderLeaderboard === 'function') renderLeaderboard();
@@ -865,7 +865,9 @@
       try { data = JSON.parse(text); } catch (_) {}
 
       if (!res.ok) {
-        throw new Error((data && (data.error || data.Error)) || ('Auth endpoint returned HTTP ' + res.status));
+        const httpErr = new Error((data && (data.error || data.Error)) || ('Auth endpoint returned HTTP ' + res.status));
+        httpErr.status = res.status;
+        throw httpErr;
       }
       if (data && data.authenticated) {
         applyAuthenticatedSession(data);
@@ -879,7 +881,7 @@
         errEl.style.display = 'block';
       }
     } catch (err) {
-      const isHttpStatus = /Auth endpoint returned HTTP/.test(err?.message || '');
+      const isHttpStatus = Boolean(err?.status);
       const cachedUser = !isHttpStatus ? lsGetJson('frc806_cached_user', null) : null;
       if (cachedUser && cachedUser.email && !isHttpStatus) {
         applyAuthenticatedSession({ ...cachedUser, _fromCache: true });
@@ -893,13 +895,16 @@
     }
   }
 
-  function logout() {
+  async function logout() {
     const qLen = (typeof getOfflineQueue === 'function') ? getOfflineQueue().length : 0;
     if (qLen > 0 && !confirm(`You have ${qLen} unsynced offline report(s) on this device. Logging out will delete them and clear local caches. Continue?`)) {
       return;
     }
     if (typeof saveOfflineQueue === 'function') saveOfflineQueue([]);
     else lsRemove('frc806_offline_queue');
+    if (typeof idbSet === 'function' && typeof IDB_QUEUE_KEY !== 'undefined') {
+      await Promise.race([idbSet(IDB_QUEUE_KEY, []).catch(() => {}), new Promise(r => setTimeout(r, 500))]);
+    }
     clearAllScoutingEventCaches();
     isLoggedIn = false;
     lsRemove('frc806_cached_user');
@@ -983,10 +988,8 @@
 
   let isOffline = typeof navigator !== 'undefined' ? !navigator.onLine : false;
   const teamAutoHistory = {};
-  let lastSubmittedMatchId = null;
-  let lastSubmittedMatchQueueId = null;
-  let lastSubmittedPitId = null;
-  let lastSubmittedPitQueueId = null;
+  let _savingMatch = false;
+  let _savingPit = false;
 
   async function fetchTbaMatchesCached(ev, opts = {}) {
     const cleanEv = String(ev || '').trim();
@@ -1000,7 +1003,7 @@
       && isTbaCacheFresh(meta.matchesAt)
       && (!requireVideos || meta.hasVideos)
     ) {
-      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(tbaMatchesCache[cleanEv]);
+      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(tbaMatchesCache[cleanEv], cleanEv);
       return { matches: tbaMatchesCache[cleanEv], fromCache: true, error: null };
     }
     try {
@@ -1011,25 +1014,26 @@
       tbaMatchesCache[cleanEv] = matches;
       tbaCacheMeta[cleanEv] = { ...(tbaCacheMeta[cleanEv] || {}), matchesAt: Date.now(), hasVideos: true };
       lsSetJson('frc806_cache_matches_' + cleanEv, matches);
-      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(matches);
+      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(matches, cleanEv);
       return { matches, fromCache: false, error: null };
     } catch (err) {
       const errMsg = err?.message || 'Failed to load TBA matches.';
       if (Array.isArray(tbaMatchesCache[cleanEv]) && tbaMatchesCache[cleanEv].length) {
-        if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(tbaMatchesCache[cleanEv]);
+        if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(tbaMatchesCache[cleanEv], cleanEv);
         return { matches: tbaMatchesCache[cleanEv], fromCache: true, error: errMsg };
       }
       const cached = lsGetJson('frc806_cache_matches_' + cleanEv, null);
       if (Array.isArray(cached) && cached.length) {
         tbaMatchesCache[cleanEv] = cached;
-        if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(cached);
+        if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(cached, cleanEv);
         return { matches: cached, fromCache: true, error: errMsg };
       }
       return { matches: [], fromCache: false, error: errMsg };
     }
   }
 
-  async function saveScoutingSubmission(kind, opts) {
+  async function saveScoutingSubmission(kindOrOpts, maybeOpts) {
+    const opts = maybeOpts || kindOrOpts;
     const { team, url, msgId, label, payload } = opts;
     const safeTeam = escHtml(team);
     if (isOffline) {
@@ -1093,7 +1097,9 @@
   }
 
   async function saveScoutEntry() {
+    if (_savingMatch) return;
     if (simMode) { showFormMsg('match-msg', 'Simulation Mode is active — exit Sim Mode before submitting real scouting data.', true); return; }
+    _savingMatch = true;
     try {
       const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
       if (!activeEvent) { showFormMsg('match-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
@@ -1140,12 +1146,10 @@
       const submissionId = generateSubmissionId();
       const payload = { event_key: activeEvent, match_num: matchVal, team_num: team, position: posVal, submission_id: submissionId, data_json: JSON.stringify(details) };
       const nowMs = Date.now();
-      const sub = await saveScoutingSubmission('match', {
-        activeEvent, team, url: '/api/scout', msgId: 'match-msg', label: 'Match report', payload, undoFnName: 'undoLastMatch'
+      const sub = await saveScoutingSubmission({
+        team, url: '/api/scout', msgId: 'match-msg', label: 'Match report', payload
       });
       if (!sub.ok) return;
-      lastSubmittedMatchId = sub.savedId;
-      lastSubmittedMatchQueueId = sub.queueId;
       matchEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
       saveScoutingEventCache(activeEvent);
       rebuildTeamAutoHistory();
@@ -1164,10 +1168,13 @@
         }
       }
     } catch (err) { showFormMsg('match-msg', 'Error: ' + err.message, true); }
+    finally { _savingMatch = false; }
   }
 
   async function savePitReport() {
+    if (_savingPit) return;
     if (simMode) { showFormMsg('pit-msg', 'Simulation Mode is active — exit Sim Mode before submitting real pit data.', true); return; }
+    _savingPit = true;
     try {
       const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
       if (!activeEvent) { showFormMsg('pit-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
@@ -1186,17 +1193,16 @@
       const submissionId = generateSubmissionId();
       const payload = { event_key: activeEvent, team_num: team, submission_id: submissionId, data_json: JSON.stringify(details) };
       const nowMs = Date.now();
-      const sub = await saveScoutingSubmission('pit', {
-        activeEvent, team, url: '/api/pit', msgId: 'pit-msg', label: 'Pit report', payload, undoFnName: 'undoLastPit'
+      const sub = await saveScoutingSubmission({
+        team, url: '/api/pit', msgId: 'pit-msg', label: 'Pit report', payload
       });
       if (!sub.ok) return;
-      lastSubmittedPitId = sub.savedId;
-      lastSubmittedPitQueueId = sub.queueId;
       pitEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, team, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
       saveScoutingEventCache(activeEvent);
       refreshDependentViews();
       resetFormFields('custom-pit-metrics');
     } catch (err) { showFormMsg('pit-msg', 'Error: ' + err.message, true); }
+    finally { _savingPit = false; }
   }
 
   // --- Shared Team List ---
@@ -1281,7 +1287,8 @@ async function deleteMatchEntry(i) {
   } else if (entry) {
     removeQueuedEntry('/api/scout', entry);
   }
-  matchEntries.splice(i, 1);
+  const curIdx = matchEntries.indexOf(entry);
+  if (curIdx !== -1) matchEntries.splice(curIdx, 1);
   saveScoutingEventCache((document.getElementById('eventChooser')?.value || '').trim());
   rebuildTeamAutoHistory();
   refreshDependentViews();
@@ -1293,7 +1300,8 @@ async function deletePitEntry(i) {
   } else if (entry) {
     removeQueuedEntry('/api/pit', entry);
   }
-  pitEntries.splice(i, 1);
+  const curIdx = pitEntries.indexOf(entry);
+  if (curIdx !== -1) pitEntries.splice(curIdx, 1);
   saveScoutingEventCache((document.getElementById('eventChooser')?.value || '').trim());
   refreshDependentViews();
 }
@@ -1303,14 +1311,9 @@ function openDeleteAllModal() {
 function resetLocalScoutingState() {
   matchEntries.length = 0;
   pitEntries.length = 0;
-  lastSubmittedMatchId = null;
-  lastSubmittedMatchQueueId = null;
-  lastSubmittedPitId = null;
-  lastSubmittedPitQueueId = null;
   publishedAssignments = [];
-  if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
-  if (typeof picklistNotes !== 'undefined') picklistNotes = {};
-  if (typeof picklistOverrides !== 'undefined') picklistOverrides = {};
+  rawScheduleRows = [];
+  if (typeof resetPicklistState === 'function') resetPicklistState();
   clearAllScoutingEventCaches();
   const schedEl = document.getElementById('published-schedule-container');
   if (schedEl) schedEl.innerHTML = '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
@@ -1348,22 +1351,23 @@ function editScoutingEntry(kind, idx, detailRowId) {
   row.style.display = isTr ? 'table-row' : 'block';
   const d = normalizeDetails(entry.details);
   const colSpan = rowId.startsWith('ins-') ? 9 : (kind === 'pit' ? 4 : 6);
-  const containerId = `edit-form-${kind}-${idx}`;
+  const scopeKey = rowId.startsWith('ins-') ? `ins-${kind}-${idx}` : `${kind}-${idx}`;
+  const containerId = `edit-form-${scopeKey}`;
   const targetMetrics = scoutingMetrics.map((m, i) =>({ m, i })).filter(x =>x.m.target === kind);
   const metricNames = new Set(targetMetrics.map(x =>x.m.name));
   const extraFields = Object.entries(d).filter(([k]) => !k.startsWith('_') && !metricNames.has(k));
 
-  const errId = `edit-err-${kind}-${idx}`;
+  const errId = `edit-err-${scopeKey}`;
   const innerHtml = `
     <div id="${errId}" style="display:none; padding:0.55rem 0.75rem; border-radius:6px; margin-bottom:0.5rem; font-size:0.84rem;"></div>
     <div id="${containerId}" data-entry-id="${escHtml(entry.id ?? '')}" data-queue-id="${escHtml(entry.queueId ?? '')}" style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.85rem; margin-bottom:0.65rem;">
-      ${targetMetrics.map(({ m, i }) => renderFieldHTML({ ...m, target: kind }, `edit-${kind}-${idx}-${i}`, containerId)).join('')}
+      ${targetMetrics.map(({ m, i }) => renderFieldHTML({ ...m, target: kind }, `edit-${scopeKey}-${i}`, containerId)).join('')}
       ${extraFields.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.5rem; margin-top:0.5rem;">
-        ${extraFields.map(([k, v], fi) => `<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" data-edit-is-array="${Array.isArray(v) ? '1' : '0'}" id="edit-${kind}-${idx}-extra-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
+        ${extraFields.map(([k, v], fi) => `<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" data-edit-is-array="${Array.isArray(v) ? '1' : '0'}" id="edit-${scopeKey}-extra-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
       </div>` : ''}
     </div>
     <div style="display:flex; gap:0.4rem;">
-      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx})">Save Changes</button>
+      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx}, '${escHtml(rowId)}')">Save Changes</button>
       <button class="btn btn-secondary btn-sm" onclick="${rowId.startsWith('ins-') ? 'renderInsights()' : 'renderScoutingData()'}">Cancel</button>
     </div>`;
   row.innerHTML = isTr ? `<td colspan="${colSpan}" style="padding:0.85rem;">${innerHtml}</td>` : innerHtml;
@@ -1454,10 +1458,11 @@ function editScoutingEntry(kind, idx, detailRowId) {
     updateConditionalFields(containerId);
   }
 }
-async function saveEditedEntry(kind, idx) {
+async function saveEditedEntry(kind, idx, rowId) {
   const list = kind === 'pit' ? pitEntries : matchEntries;
-  const containerId = `edit-form-${kind}-${idx}`;
-  const errId = `edit-err-${kind}-${idx}`;
+  const scopeKey = rowId && rowId.startsWith('ins-') ? `ins-${kind}-${idx}` : `${kind}-${idx}`;
+  const containerId = `edit-form-${scopeKey}`;
+  const errId = `edit-err-${scopeKey}`;
   const container = document.getElementById(containerId);
   if (!container) return;
   const entryIdAttr = container.dataset.entryId || '';
@@ -1471,7 +1476,8 @@ async function saveEditedEntry(kind, idx) {
   const { autoStrokes, autoStrokesByField } = collectCanvasStrokes(container);
   if (autoStrokes.length) updated._autoStrokes = autoStrokes;
   if (Object.keys(autoStrokesByField).length) updated._autoStrokesByField = autoStrokesByField;
-  if (entry.details && entry.details._formVersion !== undefined) updated._formVersion = entry.details._formVersion;
+  const prevDetails = normalizeDetails(entry.details);
+  if (prevDetails._formVersion !== undefined) updated._formVersion = prevDetails._formVersion;
   container.querySelectorAll('input[data-edit-key]').forEach(inp => {
     const raw = inp.value.trim();
     updated[inp.dataset.editKey] = inp.dataset.editIsArray === '1'
@@ -1515,7 +1521,7 @@ function renderScoutingData() {
   const isEntryQueued = e => Boolean(
     (e?.queueId && queuedIds.has(String(e.queueId))) ||
     (e?.submissionId && queuedIds.has(String(e.submissionId))) ||
-    (e?.id === null || e?.id === undefined)
+    (!simMode && (e?.id === null || e?.id === undefined))
   );
   const queuedBadge = e => isEntryQueued(e) ? ` <span class="badge badge-warn" style="margin-left:0.35rem; font-size:0.7rem;">Queued</span>` : '';
   if (mt) mt.innerHTML = matchEntries.map((e, i) =>{
@@ -1674,8 +1680,8 @@ renderScoutingData();
     }
     applyRolePermissions(role);
     if (isLoggedIn) {
-      if (typeof renderScoutingData === 'function') renderScoutingData();
-      if (typeof renderPicklist === 'function') renderPicklist();
+      if (isViewActive('scoutdata') && typeof renderScoutingData === 'function') renderScoutingData();
+      if (isViewActive('picklist') && typeof renderPicklist === 'function') renderPicklist();
     }
   }
   renderAdmin();
@@ -1690,17 +1696,10 @@ renderScoutingData();
       : raw.toLowerCase();
     try { localStorage.setItem('frc806_theme_color', trimmed); } catch (_) {}
     if (!skipSave && typeof logAudit === 'function') logAudit('Changed accent color to ' + trimmed, true);
-    let r = 255, g = 255, b = 255;
     const hex = trimmed.slice(1);
-    if (hex.length === 3) {
-      r = parseInt(hex[0] + hex[0], 16);
-      g = parseInt(hex[1] + hex[1], 16);
-      b = parseInt(hex[2] + hex[2], 16);
-    } else {
-      r = parseInt(hex.slice(0, 2), 16);
-      g = parseInt(hex.slice(2, 4), 16);
-      b = parseInt(hex.slice(4, 6), 16);
-    }
+    const r = parseInt(hex.slice(0, 2), 16);
+    const g = parseInt(hex.slice(2, 4), 16);
+    const b = parseInt(hex.slice(4, 6), 16);
     const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
     const accentText = lum > 0.55 ? '#000000' : '#ffffff';
     const shift = lum > 0.55 ? -28 : 28;
@@ -2424,7 +2423,7 @@ async function saveScoutingForm() {
           const pitIdx = pitEntries.indexOf(latest);
           const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
           const canEdit = role === 'admin' || role === 'scouting_lead';
-          const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) => k !== '_autoStrokes' && k !== '_autoStrokesByField' && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
+          const rows = Object.entries(normalizeDetails(latest.details)).filter(([k, v]) => !k.startsWith('_') && v !== '' && v !== null && v !== undefined && !(Array.isArray(v) && !v.length));
           const propsHtml = rows.length
             ? '<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.5rem; margin-top:0.5rem;">' +
               rows.map(([k, v]) =>`<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.85rem;"><div class="muted" style="font-size:0.75rem;">${escHtml(k)}</div><strong>${escHtml(Array.isArray(v) ? v.join(', ') : String(v))}</strong></div>`).join('') +
@@ -2444,6 +2443,14 @@ async function saveScoutingForm() {
         if (!tm.length) return '<p class="muted" style="font-size:0.88rem;">No match scouting entries yet for Team ' + escHtml(team || '—') + '.</p>';
         const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
         const canEdit = role === 'admin' || role === 'scouting_lead';
+        const tbaByLabel = new Map();
+        if (ev && Array.isArray(tbaMatchesCache[ev])) {
+          for (let i = 0; i < tbaMatchesCache[ev].length; i++) {
+            const tmObj = tbaMatchesCache[ev][i];
+            const lbl = normalizeMatchLabel(tmObj);
+            if (lbl && !tbaByLabel.has(lbl)) tbaByLabel.set(lbl, tmObj);
+          }
+        }
         return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th><th></th></tr></thead><tbody>' +
           tm.map(m =>{
             const globalIdx = matchEntries.indexOf(m);
@@ -2454,7 +2461,7 @@ async function saveScoutingForm() {
             const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
             const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">Edit</button>` : '';
             const mNorm = normalizeMatchLabel(m.match);
-            const tbaM = ev && Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev].find(tmObj => normalizeMatchLabel(tmObj) === mNorm) : null;
+            const tbaM = tbaByLabel.get(mNorm) || null;
             const vInfo = (isPracticeMatch(m.match) && !tbaM) ? { url: '', isVideo: false } : getMatchVideoInfo(tbaM, ev);
             const linkLabel = vInfo.isVideo ? '▶' : 'TBA';
             const matchCell = vInfo.url
@@ -2545,7 +2552,9 @@ async function saveScoutingForm() {
 
   // --- Static TBA Alliances View ---
   const tbaAlliancesCache = {};
+  let setAlliancesSeq = 0;
   async function renderSetAlliances(forceRefresh) {
+    const mySeq = ++setAlliancesSeq;
     const container = document.getElementById('set-alliances-content');
     if (!container) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
@@ -2556,21 +2565,21 @@ async function saveScoutingForm() {
     if (forceRefresh || !tbaAlliancesCache[ev] || !isTbaCacheFresh(tbaCacheMeta[ev]?.alliancesAt)) {
       container.innerHTML = '<div class="card"><h2>Event Alliances</h2><p class="muted">Loading alliances from TBA...</p></div>';
       try {
-        const res = await fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=alliances' + (forceRefresh ? '&fresh=1' : ''), { credentials: 'same-origin', ...(forceRefresh ? { cache: 'no-store' } : {}) });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const data = await res.json().catch(() =>null);
+        const data = await apiFetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=alliances' + (forceRefresh ? '&fresh=1' : ''), { silent: true, ...(forceRefresh ? { cache: 'no-store' } : {}) });
+        if (mySeq !== setAlliancesSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
         tbaAlliancesCache[ev] = Array.isArray(data) ? data : [];
         tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), alliancesAt: Date.now() };
       } catch (err) {
+        if (mySeq !== setAlliancesSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
         container.innerHTML = `<div class="card"><h2>Event Alliances</h2><p style="color:var(--red);">Failed to load TBA alliances: ${escHtml(err.message)}</p></div>`;
         return;
       }
     }
     if (forceRefresh || !isStatsCacheFresh(tbaStatsCache[ev])) {
       if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
+      if (mySeq !== setAlliancesSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
     }
     const alliances = tbaAlliancesCache[ev] || [];
-    const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
     const fmtTeam = k => {
       const n = stripFrc(k);
       if (!n) return '<span class="muted">—</span>';
@@ -2750,12 +2759,17 @@ async function saveScoutingForm() {
 
     const medDpr = getMedianEventDpr(ev);
     const rankIsAvg = tbaStatsCache[ev]?.rankIsAvg || {};
+    const pitCountsByTeam = new Map();
+    for (let i = 0; i < pitEntries.length; i++) {
+      const k = String(pitEntries[i].team);
+      pitCountsByTeam.set(k, (pitCountsByTeam.get(k) || 0) + 1);
+    }
     const rows = teams.map(t => {
       const st = getTeamScoutStats(t.num);
       const split = getTeamDerivedSplit(t.num, ev);
       const mc = getTeamMaxClimb(t.num);
       const rel = getTeamReliability(t.num);
-      const pitCount = pitEntries.filter(p => String(p.team) === String(t.num)).length;
+      const pitCount = pitCountsByTeam.get(String(t.num)) || 0;
       const tk = 'frc' + t.num;
       const tbaOpr = getTeamTbaOpr(ev, t.num);
       const sbTot = tbaStatsCache[ev]?.statbotics?.[String(t.num)]?.total;
@@ -2877,6 +2891,13 @@ async function saveScoutingForm() {
     picklistNotes = { ...snap.notes };
     picklistOverrides = JSON.parse(JSON.stringify(snap.overrides));
   }
+  function resetPicklistState() {
+    pickedTeamsSet.clear();
+    picklistNotes = {};
+    picklistOverrides = {};
+  }
+  let picklistSaveSeq = 0;
+  let picklistLoadSeq = 0;
   async function savePicklistState(prevSnap) {
     if (simMode) return true;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
@@ -2891,6 +2912,7 @@ async function saveScoutingForm() {
       showGlobalError('Scouting Lead or Admin access required to modify the picklist.');
       return false;
     }
+    const mySeq = ++picklistSaveSeq;
     const payload = { event_key: ev, picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides };
     try {
       await apiFetch('/api/picklist', {
@@ -2898,10 +2920,12 @@ async function saveScoutingForm() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      lsSetJson('frc806_cache_picklist_' + ev, { picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides });
+      if (mySeq === picklistSaveSeq && (document.getElementById('eventChooser')?.value || '').trim() === ev) {
+        lsSetJson('frc806_cache_picklist_' + ev, { picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides });
+      }
       return true;
     } catch (_) {
-      if (prevSnap) {
+      if (prevSnap && mySeq === picklistSaveSeq && (document.getElementById('eventChooser')?.value || '').trim() === ev) {
         restorePicklistState(prevSnap);
         renderPicklist();
       }
@@ -2910,15 +2934,18 @@ async function saveScoutingForm() {
   }
   async function loadPicklist() {
     if (simMode) { renderPicklist(); return; }
+    const mySeq = ++picklistLoadSeq;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (ev) {
       try {
         const data = await apiFetch('/api/picklist?event=' + encodeURIComponent(ev), { silent: true });
+        if (mySeq !== picklistLoadSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
         pickedTeamsSet = new Set((data?.picked || []).map(String));
         picklistNotes = (data?.notes && typeof data.notes === 'object' && !Array.isArray(data.notes)) ? data.notes : {};
         picklistOverrides = (data?.overrides && typeof data.overrides === 'object' && !Array.isArray(data.overrides)) ? data.overrides : {};
         lsSetJson('frc806_cache_picklist_' + ev, { picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides });
       } catch (err) {
+        if (mySeq !== picklistLoadSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
         if (err?.isNetworkError) {
           const cached = lsGetJson('frc806_cache_picklist_' + ev, null);
           if (cached) {
@@ -2931,9 +2958,7 @@ async function saveScoutingForm() {
         }
       }
     } else {
-      pickedTeamsSet.clear();
-      picklistNotes = {};
-      picklistOverrides = {};
+      resetPicklistState();
     }
     renderPicklist();
   }
@@ -3000,7 +3025,6 @@ async function saveScoutingForm() {
 
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprData = tbaStatsCache[ev]?.oprs || {};
-    const oprMap = oprData.oprs || {};
     const dprMap = oprData.dprs || {};
     const ccwmMap = oprData.ccwms || {};
     ensureTbaStats(ev, 'pl', () => renderPicklist());
@@ -3410,14 +3434,13 @@ async function saveScoutingForm() {
       return;
     }
 
-    const clone = out.cloneNode(true);
     const nextAssignments = [];
     const payloadRows = [];
-    clone.querySelectorAll('tbody tr').forEach(tr =>{
+    out.querySelectorAll('tbody tr').forEach(tr =>{
       const selects = tr.querySelectorAll('select.sched-cell-select');
       const time = tr.cells[0]?.textContent || '';
       if (selects.length === 6) {
-        const slots = Array.from(selects).map(s =>s.value);
+        const slots = Array.from(selects).map(s => s.value);
         nextAssignments.push({ time, slots });
         payloadRows.push({
           time_slot: time,
@@ -3431,11 +3454,30 @@ async function saveScoutingForm() {
         });
       }
     });
-    clone.querySelectorAll('select.sched-cell-select').forEach(sel =>{
-      const strong = document.createElement('strong');
-      strong.textContent = sel.value;
-      sel.replaceWith(strong);
-    });
+    const publishedHtml = payloadRows.length
+      ? `<div style="overflow-x:auto; -webkit-overflow-scrolling:touch;"><table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
+          <thead><tr style="border-bottom:1px solid var(--border); text-align:left;">
+            <th style="padding:0.45rem;">Time</th>
+            <th style="padding:0.45rem; color:var(--red);">Red 1</th>
+            <th style="padding:0.45rem; color:var(--red);">Red 2</th>
+            <th style="padding:0.45rem; color:var(--red);">Red 3</th>
+            <th style="padding:0.45rem; color:var(--cyan);">Blue 1</th>
+            <th style="padding:0.45rem; color:var(--cyan);">Blue 2</th>
+            <th style="padding:0.45rem; color:var(--cyan);">Blue 3</th>
+          </tr></thead>
+          <tbody>${payloadRows.map(r => r.red1 === '__LUNCH_BREAK__'
+            ? `<tr style="border-bottom:1px solid var(--border);"><td style="padding:0.45rem;">${escHtml(r.time_slot)}</td><td colspan="6" style="padding:0.45rem; text-align:center;"><strong>Lunch Break</strong></td></tr>`
+            : `<tr style="border-bottom:1px solid var(--border);">
+                <td style="padding:0.45rem;">${escHtml(r.time_slot)}</td>
+                <td style="padding:0.45rem;"><strong>${escHtml(r.red1 || '—')}</strong></td>
+                <td style="padding:0.45rem;"><strong>${escHtml(r.red2 || '—')}</strong></td>
+                <td style="padding:0.45rem;"><strong>${escHtml(r.red3 || '—')}</strong></td>
+                <td style="padding:0.45rem;"><strong>${escHtml(r.blue1 || '—')}</strong></td>
+                <td style="padding:0.45rem;"><strong>${escHtml(r.blue2 || '—')}</strong></td>
+                <td style="padding:0.45rem;"><strong>${escHtml(r.blue3 || '—')}</strong></td>
+              </tr>`).join('')}</tbody>
+        </table></div>`
+      : '<p class="muted">No schedule published yet. An Admin or Scouting Lead can generate and publish one in Scouting Scheduler.</p>';
     msg.style.color = 'var(--muted)';
     msg.textContent = 'Publishing schedule...';
     try {
@@ -3448,7 +3490,7 @@ async function saveScoutingForm() {
       rawScheduleRows = payloadRows;
       if (payloadRows.length) lsSetJson('frc806_cache_schedule', payloadRows);
       else lsRemove('frc806_cache_schedule');
-      document.getElementById('published-schedule-container').innerHTML = clone.innerHTML;
+      document.getElementById('published-schedule-container').innerHTML = publishedHtml;
       msg.style.color = 'var(--green)';
       msg.textContent = '✓ Schedule published to My Shifts tab!';
       if (typeof logAudit === 'function') logAudit('Published new Scout Shift Schedule');
@@ -3503,7 +3545,6 @@ function findDuplicateTeams(teamNums) {
 }
 function runAllianceSim() {
   const ev = (document.getElementById('eventChooser')?.value || '').trim();
-  const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
   const out = document.getElementById('sim-result');
   if (!out) return;
   let sum = 0, count = 0;
@@ -3512,7 +3553,7 @@ function runAllianceSim() {
     const teamNum = document.getElementById(id)?.value || '';
     if (!teamNum) return;
     chosen.push(teamNum);
-    const oprVal = Number.isFinite(oprMap['frc' + teamNum]) ? oprMap['frc' + teamNum] : null;
+    const oprVal = getTeamTbaOpr(ev, teamNum);
     const d = getTeamDerivedOpr(teamNum, oprVal, ev);
     if (d !== null) { sum += d; count++; }
   });
@@ -3599,7 +3640,9 @@ function redrawPitOverlay() {
   drawMultiAutoOverlay(c, entries);
 }
 
+let pitDisplaySeq = 0;
 async function refreshPitDisplay() {
+  const mySeq = ++pitDisplaySeq;
   const mEl = document.getElementById('pd-match');
   const qEl = document.getElementById('pd-queue');
   const aEl = document.getElementById('pd-alliance');
@@ -3638,6 +3681,7 @@ async function refreshPitDisplay() {
       pdSt.fetching = true;
       pdSt.attemptedEv[ev] = Date.now();
       try { await loadTBAInsightsForTeam(false); } finally { pdSt.fetching = false; }
+      if (mySeq !== pitDisplaySeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
     }
   }
   if (rankBody) {
@@ -3764,7 +3808,9 @@ setInterval(() =>{
     if (m.comp_level === 'f') return 'F' + m.match_number;
     return String(m.comp_level || '').toUpperCase() + (m.match_number || '');
   }
+  let matchScheduleSeq = 0;
   async function renderMatchSchedule(forceRefresh) {
+    const mySeq = ++matchScheduleSeq;
     const tbody = document.getElementById('match-schedule-tbody');
     const statusEl = document.getElementById('match-schedule-status');
     if (!tbody) return;
@@ -3777,34 +3823,50 @@ setInterval(() =>{
     }
 
     const meta = tbaCacheMeta[ev] || {};
-    if (forceRefresh || !tbaMatchesCache[ev] || !meta.hasVideos || !isTbaCacheFresh(meta.matchesAt)) {
-      if (statusEl) statusEl.textContent = 'Loading TBA match schedule...';
-      try {
-        const res = await fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches' + (forceRefresh ? '&fresh=1' : ''), { credentials: 'same-origin', ...(forceRefresh ? { cache: 'no-store' } : {}) });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const data = await res.json().catch(() => null);
-        tbaMatchesCache[ev] = Array.isArray(data) ? data : [];
-        tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), matchesAt: Date.now(), hasVideos: true };
-      } catch (err) {
-        if (statusEl) statusEl.textContent = 'Failed to load TBA schedule: ' + err.message;
-        tbody.innerHTML = `<tr><td colspan="5" style="color:var(--red);">Failed to load TBA schedule: ${escHtml(err.message)}</td></tr>`;
-        return;
-      }
+    const needTbaMatches = forceRefresh || !tbaMatchesCache[ev] || !meta.hasVideos || !isTbaCacheFresh(meta.matchesAt);
+    const needStats = forceRefresh || !isStatsCacheFresh(tbaStatsCache[ev]);
+    const needSbMatches = forceRefresh || !sbMatchesCache[ev] || !isTbaCacheFresh(meta.sbMatchesAt);
+
+    if (needTbaMatches && statusEl) statusEl.textContent = 'Loading TBA match schedule...';
+    const tasks = [];
+    let tbaMatchesErr = null;
+    if (needTbaMatches) {
+      tasks.push(
+        fetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches' + (forceRefresh ? '&fresh=1' : ''), { credentials: 'same-origin', ...(forceRefresh ? { cache: 'no-store' } : {}) })
+          .then(async res => {
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            const data = await res.json().catch(() => null);
+            if (mySeq !== matchScheduleSeq) return;
+            tbaMatchesCache[ev] = Array.isArray(data) ? data : [];
+            tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), matchesAt: Date.now(), hasVideos: true };
+          })
+          .catch(err => { tbaMatchesErr = err; })
+      );
     }
-    if (forceRefresh || !isStatsCacheFresh(tbaStatsCache[ev])) {
-      if (typeof loadTBAInsightsForTeam === 'function') await loadTBAInsightsForTeam(Boolean(forceRefresh));
+    if (needStats && typeof loadTBAInsightsForTeam === 'function') {
+      tasks.push(loadTBAInsightsForTeam(Boolean(forceRefresh), { skipMatches: needTbaMatches }).catch(() => {}));
     }
-    if (forceRefresh || !sbMatchesCache[ev] || !isTbaCacheFresh(tbaCacheMeta[ev]?.sbMatchesAt)) {
-      try {
-        const sbRes = await fetch('/api/statbotics?event=' + encodeURIComponent(ev) + '&endpoint=matches' + (forceRefresh ? '&fresh=1' : ''), { credentials: 'same-origin', ...(forceRefresh ? { cache: 'no-store' } : {}) });
-        if (sbRes.ok) {
-          const sbList = await sbRes.json().catch(() =>null);
-          const sbMap = {};
-          if (Array.isArray(sbList)) sbList.forEach(sm =>{ if (sm?.key) sbMap[sm.key] = sm; });
-          sbMatchesCache[ev] = sbMap;
-          tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), sbMatchesAt: Date.now() };
-        }
-      } catch (_) {}
+    if (needSbMatches) {
+      tasks.push(
+        fetch('/api/statbotics?event=' + encodeURIComponent(ev) + '&endpoint=matches' + (forceRefresh ? '&fresh=1' : ''), { credentials: 'same-origin', ...(forceRefresh ? { cache: 'no-store' } : {}) })
+          .then(async sbRes => {
+            if (!sbRes.ok || mySeq !== matchScheduleSeq) return;
+            const sbList = await sbRes.json().catch(() => null);
+            if (mySeq !== matchScheduleSeq) return;
+            const sbMap = {};
+            if (Array.isArray(sbList)) sbList.forEach(sm => { if (sm?.key) sbMap[sm.key] = sm; });
+            sbMatchesCache[ev] = sbMap;
+            tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), sbMatchesAt: Date.now() };
+          })
+          .catch(() => {})
+      );
+    }
+    if (tasks.length) await Promise.all(tasks);
+    if (mySeq !== matchScheduleSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
+    if (tbaMatchesErr) {
+      if (statusEl) statusEl.textContent = 'Failed to load TBA schedule: ' + tbaMatchesErr.message;
+      tbody.innerHTML = `<tr><td colspan="5" style="color:var(--red);">Failed to load TBA schedule: ${escHtml(tbaMatchesErr.message)}</td></tr>`;
+      return;
     }
 
     const only806 = document.getElementById('schedule-only-806')?.checked !== false;
@@ -4034,7 +4096,6 @@ setInterval(() =>{
       if (bTeams.includes('806')) { side = 'blue'; sideSel.value = 'blue'; }
       else if (rTeams.includes('806')) { side = 'red'; sideSel.value = 'red'; }
       sel.dataset.lastAutoMatchKey = sel.value;
-      sel.dataset.sideAutoPicked = '1';
     }
 
     const entries = [];
@@ -4152,9 +4213,8 @@ setInterval(() =>{
       lsRemove('frc806_cache_pit_' + ev);
       lsRemove('frc806_cache_teams_' + ev);
       lsRemove('frc806_cache_picklist_' + ev);
-      if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
-      if (typeof picklistNotes !== 'undefined') picklistNotes = {};
-      if (typeof picklistOverrides !== 'undefined') picklistOverrides = {};
+      lsRemove('frc806_cache_matches_' + ev);
+      if (typeof resetPicklistState === 'function') resetPicklistState();
       await onEventChange();
       if (typeof logAudit === 'function') logAudit('Deleted event ' + ev);
       if (msg) {
@@ -4165,7 +4225,9 @@ setInterval(() =>{
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '' + err.message; }
     }
   }
+  let eventChangeSeq = 0;
   async function onEventChange(skipSave, preloadedTeams) {
+    const myEventSeq = ++eventChangeSeq;
     const sel = document.getElementById('eventChooser');
     const ev = (sel?.value || '').trim();
     if (simMode) {
@@ -4178,18 +4240,13 @@ setInterval(() =>{
 
     if (typeof matchOverlayHiddenTeams !== 'undefined') matchOverlayHiddenTeams.clear();
     const overlaySel = document.getElementById('match-overlay-select');
-    if (overlaySel) { delete overlaySel.dataset.sideAutoPicked; delete overlaySel.dataset.lastAutoMatchKey; overlaySel.value = ''; }
+    if (overlaySel) { delete overlaySel.dataset.lastAutoMatchKey; overlaySel.value = ''; }
     renderLeaderboard._lastRows = [];
     renderPicklist._last = null;
     resetTbaStatsAttempt(ev);
+    if (ev && typeof _tbaLookupAttemptedAt === 'object') delete _tbaLookupAttemptedAt[ev];
 
-    lastSubmittedMatchId = null;
-    lastSubmittedMatchQueueId = null;
-    lastSubmittedPitId = null;
-    lastSubmittedPitQueueId = null;
-    if (typeof pickedTeamsSet !== 'undefined') pickedTeamsSet.clear();
-    if (typeof picklistNotes !== 'undefined') picklistNotes = {};
-    if (typeof picklistOverrides !== 'undefined') picklistOverrides = {};
+    if (typeof resetPicklistState === 'function') resetPicklistState();
 
     if (!skipSave && sel) {
       const events = [...sel.options].filter(o =>o.value).map(o =>({ key: o.value, label: o.textContent }));
@@ -4200,6 +4257,7 @@ setInterval(() =>{
           body: JSON.stringify({ active_event: ev, events })
         });
       } catch (_) {}
+      if (myEventSeq !== eventChangeSeq) return;
     }
 
     if (typeof tbaMatchLookup === 'object') {
@@ -4212,7 +4270,7 @@ setInterval(() =>{
     if (ev) {
       if (!isOffline && typeof fetchTbaMatchesCached === 'function') {
         fetchTbaMatchesCached(ev).then(() => {
-          if (typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
+          if (myEventSeq === eventChangeSeq && typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
         }).catch(() => {});
       }
       let loadedTeams = false;
@@ -4225,6 +4283,7 @@ setInterval(() =>{
         if (typeof renderTeams === 'function') renderTeams();
       } else try {
         const tList = await apiFetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=teams/simple', { silent: true });
+        if (myEventSeq !== eventChangeSeq) return;
         if (!Array.isArray(tList)) {
           throw new Error('Unexpected response format from TBA teams/simple.');
         }
@@ -4240,9 +4299,11 @@ setInterval(() =>{
         loadedTeams = true;
         if (typeof renderTeams === 'function') renderTeams();
       } catch (err) {
+        if (myEventSeq !== eventChangeSeq) return;
         tbaNetworkErr = Boolean(err?.isNetworkError);
         tbaErrMsg = err?.message || 'Failed to reach TBA.';
       }
+      if (myEventSeq !== eventChangeSeq) return;
       if (!loadedTeams) {
         const cachedTeams = lsGetJson('frc806_cache_teams_' + ev, null);
         if (Array.isArray(cachedTeams) && cachedTeams.length) {
@@ -4266,6 +4327,7 @@ setInterval(() =>{
     }
 
     if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
+    if (myEventSeq !== eventChangeSeq) return;
     if (!skipSave && typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
     if (isViewActive('pitdisplay') && typeof refreshPitDisplay === 'function') refreshPitDisplay();
     if (typeof updateLockEventBtn === 'function') updateLockEventBtn(ev);
@@ -4287,7 +4349,7 @@ setInterval(() =>{
     const warnings = [];
     if (inc('bk-events')) {
       const evSel = document.getElementById('eventChooser');
-      data.events = evSel ? [...evSel.options].filter(o => o.value).map(o => ({ key: o.value, name: o.textContent || o.value })) : [];
+      data.events = evSel ? [...evSel.options].filter(o => o.value).map(o => ({ key: o.value, label: o.textContent || o.value })) : [];
       data.lockedEvents = [...lockedEventsSet];
       included.push('Events & Locks');
     }
@@ -4403,18 +4465,18 @@ setInterval(() =>{
         const sectionErrors = [];
         const notesParts = [];
         if (hasEvents) {
-          const validEvents = d.events.filter(x => x && typeof x.key === 'string' && x.key.trim()).map(x => ({ key: x.key.trim(), name: String(x.name || x.key).trim() }));
+          const validEvents = d.events.filter(x => x && typeof x.key === 'string' && x.key.trim()).map(x => ({ key: x.key.trim(), label: String(x.label || x.name || x.key).trim() }));
           if (validEvents.length) {
             try {
               const payload = { events: validEvents };
               if (ev) payload.active_event = ev;
               await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), silent: true });
               if (evChooser) {
-                evChooser.innerHTML = '';
+                evChooser.innerHTML = '<option value="">-- No Event Selected --</option>';
                 validEvents.forEach(item => {
                   const opt = document.createElement('option');
                   opt.value = item.key;
-                  opt.textContent = item.name;
+                  opt.textContent = item.label;
                   evChooser.appendChild(opt);
                 });
               }
@@ -4588,72 +4650,16 @@ setInterval(() =>{
   }
 
 
-  async function undoLastMatch() {
-    const idx = matchEntries.findIndex(e =>
-      (lastSubmittedMatchId !== null && lastSubmittedMatchId !== undefined && e.id === lastSubmittedMatchId)
-      || (lastSubmittedMatchQueueId && e.queueId === lastSubmittedMatchQueueId)
-    );
-    if (idx === -1) {
-      showFormMsg('match-msg', 'No recent match submission from this session to undo.', true);
-      return;
-    }
-    const entry = matchEntries[idx];
-    const hasId = entry && entry.id !== undefined && entry.id !== null && entry.id !== '';
-    if (hasId) {
-      try { await apiFetch('/api/scout?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
-    } else if (entry) {
-      removeQueuedEntry('/api/scout', entry);
-    }
-    const freshIdx = matchEntries.findIndex(e =>
-      e === entry
-      || (hasId && e.id === entry.id)
-      || (!hasId && entry.queueId && e.queueId === entry.queueId)
-    );
-    if (freshIdx !== -1) matchEntries.splice(freshIdx, 1);
-    lastSubmittedMatchId = null;
-    lastSubmittedMatchQueueId = null;
-    saveScoutingEventCache((entry?.eventKey || document.getElementById('eventChooser')?.value || '').trim());
-    rebuildTeamAutoHistory();
-    refreshDependentViews();
-    showFormMsg('match-msg', 'Last match submission undone.', false);
-  }
-  async function undoLastPit() {
-    const idx = pitEntries.findIndex(e =>
-      (lastSubmittedPitId !== null && lastSubmittedPitId !== undefined && e.id === lastSubmittedPitId)
-      || (lastSubmittedPitQueueId && e.queueId === lastSubmittedPitQueueId)
-    );
-    if (idx === -1) {
-      showFormMsg('pit-msg', 'No recent pit submission from this session to undo.', true);
-      return;
-    }
-    const entry = pitEntries[idx];
-    const hasId = entry && entry.id !== undefined && entry.id !== null && entry.id !== '';
-    if (hasId) {
-      try { await apiFetch('/api/pit?id=' + encodeURIComponent(entry.id), { method: 'DELETE' }); } catch (_) { return; }
-    } else if (entry) {
-      removeQueuedEntry('/api/pit', entry);
-    }
-    const freshIdx = pitEntries.findIndex(e =>
-      e === entry
-      || (hasId && e.id === entry.id)
-      || (!hasId && entry.queueId && e.queueId === entry.queueId)
-    );
-    if (freshIdx !== -1) pitEntries.splice(freshIdx, 1);
-    lastSubmittedPitId = null;
-    lastSubmittedPitQueueId = null;
-    saveScoutingEventCache((entry?.eventKey || document.getElementById('eventChooser')?.value || '').trim());
-    refreshDependentViews();
-    showFormMsg('pit-msg', 'Last pit submission undone.', false);
-  }
   const tbaMatchLookup = {};
   let _tbaLookupFetchInFlight = false;
+  const _tbaLookupAttemptedAt = {};
   function hydrateTbaMatchLookupFromCache(ev) {
     const cleanEv = String(ev || (document.getElementById('eventChooser')?.value || '')).trim();
     if (!cleanEv) return false;
     const cached = lsGetJson('frc806_cache_matches_' + cleanEv, null);
     if (Array.isArray(cached) && cached.length) {
       tbaMatchesCache[cleanEv] = cached;
-      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(cached);
+      if (typeof populateTbaMatchLookup === 'function') populateTbaMatchLookup(cached, cleanEv);
       return true;
     }
     return false;
@@ -4685,11 +4691,17 @@ setInterval(() =>{
     teamSel.removeAttribute('title');
     if (!Object.keys(tbaMatchLookup).length && !_tbaLookupFetchInFlight && !isOffline && typeof fetchTbaMatchesCached === 'function') {
       const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
-      if (activeEvent) {
+      const lastTry = activeEvent ? (_tbaLookupAttemptedAt[activeEvent] || 0) : 0;
+      if (activeEvent && (Date.now() - lastTry) > 30000) {
         _tbaLookupFetchInFlight = true;
-        fetchTbaMatchesCached(activeEvent).finally(() => {
+        _tbaLookupAttemptedAt[activeEvent] = Date.now();
+        fetchTbaMatchesCached(activeEvent).then(res => {
+          const curEv = (document.getElementById('eventChooser')?.value || '').trim();
+          if (curEv === activeEvent && res?.matches?.length > 0) {
+            syncMatchTeamFromTBA();
+          }
+        }).catch(() => {}).finally(() => {
           _tbaLookupFetchInFlight = false;
-          syncMatchTeamFromTBA();
         });
       }
     }
@@ -4706,8 +4718,11 @@ setInterval(() =>{
       posSel.addEventListener('change', syncMatchTeamFromTBA);
     }
   })();
-  function populateTbaMatchLookup(matches) {
+  function populateTbaMatchLookup(matches, ev) {
     if (!Array.isArray(matches)) return;
+    const activeEv = (document.getElementById('eventChooser')?.value || '').trim();
+    if (ev && activeEv && String(ev).trim().toLowerCase() !== activeEv.toLowerCase()) return;
+    Object.keys(tbaMatchLookup).forEach(k => delete tbaMatchLookup[k]);
     matches.forEach(m => {
       const r = (m.alliances?.red?.team_keys || []).map(stripFrc);
       const b = (m.alliances?.blue?.team_keys || []).map(stripFrc);
@@ -4722,43 +4737,6 @@ setInterval(() =>{
       }
     });
     syncMatchTeamFromTBA();
-  }
-  async function importTBASchedule() {
-    const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
-    if (!activeEvent) {
-      showFormMsg('match-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true);
-      return;
-    }
-    const matchInput = document.getElementById('matchNumSelect');
-    const pos = document.getElementById('matchPosSelect').value;
-    let mKey = matchInput.value.trim().toUpperCase();
-    if (!mKey || !pos) {
-      showFormMsg('match-msg', 'Please enter both Match Number and Position to import from TBA.', true);
-      return;
-    }
-    if (/^\d+$/.test(mKey)) mKey = 'Q' + mKey;
-    matchInput.value = mKey;
-
-    let row = tbaMatchLookup[mKey];
-    if (!row) {
-      const res = await fetchTbaMatchesCached(activeEvent);
-      row = tbaMatchLookup[mKey];
-      if (!row && res.error) {
-        syncMatchTeamFromTBA();
-        showFormMsg('match-msg', 'Failed to load TBA matches for ' + activeEvent + ': ' + res.error, true);
-        return;
-      }
-    }
-    if (!row || !row[pos]) {
-      syncMatchTeamFromTBA();
-      showFormMsg('match-msg', 'Match ' + mKey + ' (' + pos + ') not found in TBA for ' + activeEvent + '.', true);
-      return;
-    }
-    const teamSel = document.getElementById('matchTeamSelect');
-    teamSel.value = row[pos];
-    syncMatchTeamFromTBA();
-    const teamLabel = teamSel.options[teamSel.selectedIndex]?.text || ('Team ' + row[pos]);
-    showFormMsg('match-msg', '✓ TBA: ' + mKey + ' (' + pos + ') → ' + teamLabel, false);
   }
   function renderPitProgress() {
     const doneSet = new Set(pitEntries.map(e => String(e.team)));
@@ -5344,7 +5322,7 @@ setInterval(() =>{
       }
       listEl.innerHTML = users.map((u, idx) => `
         <div style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center; background:var(--surface-2); padding:0.55rem 0.75rem; border-radius:8px; border:1px solid var(--border);">
-          <strong style="min-width:200px; font-size:0.85rem;">${escHtml(u.email)}</strong>
+          <strong style="min-width:0; max-width:100%; overflow-wrap:anywhere; flex:1 1 180px; font-size:0.85rem;">${escHtml(u.email)}</strong>
           <input type="text" id="usr-name-${idx}" value="${escHtml(u.name || '')}" style="width:150px; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;" />
           <select id="usr-role-${idx}" style="width:auto; margin:0; padding:0.3rem 0.5rem; font-size:0.85rem;">
             <option value="scout" ${u.role === 'scout' ? 'selected' : ''}>Scout</option>
@@ -5588,7 +5566,6 @@ setInterval(() =>{
   const IDB_NAME = 'frc806_offline_db';
   const IDB_STORE = 'kv';
   const IDB_QUEUE_KEY = 'offline_queue';
-  const IDB_DRAFTS_KEY = 'form_drafts';
   let isSyncingOfflineQueue = false;
   let _idbPromise = null;
   var _offlineQueueCache = null;
@@ -5649,14 +5626,19 @@ setInterval(() =>{
       const legacyRaw = localStorage.getItem('frc806_offline_queue');
       const legacyArr = legacyRaw ? JSON.parse(legacyRaw) : [];
       const idbVal = await idbGet(IDB_QUEUE_KEY);
-      const base = Array.isArray(idbVal) ? idbVal : [];
-      if (Array.isArray(legacyArr) && legacyArr.length) {
-        const seen = new Set(base.map(i => i?.body?.submission_id || i?.clientId));
-        let merged = false;
-        for (const item of legacyArr) {
+      const base = Array.isArray(idbVal) ? idbVal.slice() : [];
+      const seen = new Set(base.map(i => i?.body?.submission_id || i?.clientId));
+      let merged = false;
+      const mergeIntoBase = arr => {
+        if (!Array.isArray(arr)) return;
+        for (const item of arr) {
           const k = item?.body?.submission_id || item?.clientId;
           if (!seen.has(k)) { base.push(item); seen.add(k); merged = true; }
         }
+      };
+      if (Array.isArray(legacyArr) && legacyArr.length) mergeIntoBase(legacyArr);
+      if (Array.isArray(_offlineQueueCache) && _offlineQueueCache.length) mergeIntoBase(_offlineQueueCache);
+      if (Array.isArray(legacyArr) && legacyArr.length) {
         let saved = true;
         if (merged || !Array.isArray(idbVal)) {
           saved = await idbSet(IDB_QUEUE_KEY, base);
@@ -5664,6 +5646,8 @@ setInterval(() =>{
         if (saved) {
           try { localStorage.removeItem('frc806_offline_queue'); } catch (_) {}
         }
+      } else if (merged) {
+        await idbSet(IDB_QUEUE_KEY, base);
       }
       _offlineQueueCache = base;
       updateNetworkStatus(!navigator.onLine);
@@ -5798,17 +5782,59 @@ setInterval(() =>{
         if (prev) headers['If-None-Match'] = prev;
         const res = await fetch(path + '?event=' + encodeURIComponent(ev), { headers, credentials: 'same-origin' });
         const nextEtag = res.headers.get('ETag');
+        if (res.status === 304 || !res.ok) return null;
+        const json = await res.json().catch(() => null);
+        if (!json || !Array.isArray(json.results)) return null;
         if (nextEtag) _scoutingEtags[kind][ev] = nextEtag;
-        if (res.status === 304) return false;
-        if (!res.ok) return false;
-        return true;
+        return json;
       };
-      const [mChanged, pChanged] = await Promise.all([
-        fetchWithEtag('scout', '/api/scout').catch(() => false),
-        fetchWithEtag('pit', '/api/pit').catch(() => false)
+      const [mData, pData] = await Promise.all([
+        fetchWithEtag('scout', '/api/scout').catch(() => null),
+        fetchWithEtag('pit', '/api/pit').catch(() => null)
       ]);
-      if ((mChanged || pChanged) && typeof loadD1ScoutingData === 'function') {
-        await loadD1ScoutingData(ev);
+      if ((document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
+      if (mData) {
+        matchEntries.length = 0;
+        mData.results.forEach(r => {
+          let details = {};
+          try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
+          matchEntries.push({
+            id: r.id,
+            eventKey: ev,
+            match: r.match_num,
+            team: r.team_num,
+            pos: r.position,
+            scout: r.scout_name || r.scout_email || 'Scout',
+            scoutEmail: r.scout_email || '',
+            time: formatD1Time(r.created_at),
+            createdAtMs: parseD1UtcMs(r.created_at),
+            details
+          });
+        });
+        if (!simMode) lsSetJson('frc806_cache_scout_' + ev, matchEntries);
+      }
+      if (pData) {
+        pitEntries.length = 0;
+        pData.results.forEach(r => {
+          let details = {};
+          try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
+          pitEntries.push({
+            id: r.id,
+            eventKey: ev,
+            team: r.team_num,
+            scout: r.scout_name || r.scout_email || 'Scout',
+            scoutEmail: r.scout_email || '',
+            time: formatD1Time(r.created_at),
+            createdAtMs: parseD1UtcMs(r.created_at),
+            details
+          });
+        });
+        if (!simMode) lsSetJson('frc806_cache_pit_' + ev, pitEntries);
+      }
+      if (mData || pData) {
+        hydrateOfflineQueueIntoEntries(ev);
+        rebuildTeamAutoHistory();
+        refreshDependentViews();
       }
     } finally {
       isPollingScoutingData = false;
@@ -6047,9 +6073,17 @@ setInterval(() =>{
           showQrModalMsg(`Server rejected submission${reason}`, true);
         } else if (res && res.synced > 0) {
           showQrModalMsg('✓ QR submission synced to D1!', false);
+        } else {
+          showQrModalMsg('Queued locally — will auto-sync shortly.', false);
         }
       }).catch(() => {});
     } else {
+      const ev = (document.getElementById('eventChooser')?.value || '').trim();
+      if (ev && String(body?.event_key || '').trim().toLowerCase() === ev.toLowerCase()) {
+        if (typeof hydrateOfflineQueueIntoEntries === 'function') hydrateOfflineQueueIntoEntries(ev);
+        if (typeof rebuildTeamAutoHistory === 'function') rebuildTeamAutoHistory();
+        if (typeof refreshDependentViews === 'function') refreshDependentViews();
+      }
       showQrModalMsg(`Queued submission (${id}). Will auto-sync when online.`, false);
     }
     return true;
@@ -6131,26 +6165,42 @@ setInterval(() =>{
     }
   }
 
+  let _qrScanSessionId = 0;
+
   async function startQrScanner() {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
       showQrModalMsg('Camera API unavailable in this browser. Try "Scan from Photo" or paste the JSON payload below.', true);
       return;
     }
+    stopQrScanner();
+    const sessionId = ++_qrScanSessionId;
     const video = document.getElementById('qr-scan-video');
     const startBtn = document.getElementById('qr-cam-start-btn');
     const stopBtn = document.getElementById('qr-cam-stop-btn');
     if (startBtn) startBtn.disabled = true;
     setQrScanProgress('Starting scan — requesting camera access...', 15, true);
     showQrModalMsg('Starting scan...', false);
+    let localStream = null;
     try {
-      _qrStream = await navigator.mediaDevices.getUserMedia({
+      localStream = await navigator.mediaDevices.getUserMedia({
         video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
       });
+      if (sessionId !== _qrScanSessionId) {
+        try { localStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        return;
+      }
+      _qrStream = localStream;
       setQrScanProgress('Starting camera preview...', 35, true);
       if (video) {
         video.srcObject = _qrStream;
         video.style.display = 'block';
         await video.play();
+      }
+      if (sessionId !== _qrScanSessionId) {
+        try { localStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+        if (_qrStream === localStream) _qrStream = null;
+        if (video && video.srcObject === localStream) { video.srcObject = null; video.style.display = 'none'; }
+        return;
       }
       if (startBtn) { startBtn.style.display = 'none'; startBtn.disabled = false; }
       if (stopBtn) stopBtn.style.display = '';
@@ -6158,6 +6208,7 @@ setInterval(() =>{
       let missedTicks = 0;
       let hadLock = false;
       const updateSearchProgress = (finderCount) => {
+        if (sessionId !== _qrScanSessionId) return;
         if (finderCount >= 3) {
           hadLock = true;
           missedTicks = 0;
@@ -6180,21 +6231,26 @@ setInterval(() =>{
       };
       if (typeof BarcodeDetector !== 'undefined') {
         const detector = new BarcodeDetector({ formats: ['qr_code'] });
+        let detectInFlight = false;
         setQrScanProgress('Searching for QR code...', 25, true);
         _qrScanTimer = setInterval(async () => {
-          if (!video || video.readyState < 2) return;
+          if (detectInFlight || sessionId !== _qrScanSessionId || !video || video.readyState < 2) return;
+          detectInFlight = true;
           try {
             const codes = await detector.detect(video);
+            if (sessionId !== _qrScanSessionId) return;
             if (codes && codes.length && codes[0].rawValue) {
               missedTicks = 0;
               setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
-              stopQrScanner();
+              stopQrScanner(true);
               parseAndQueueQrPayload(codes[0].rawValue);
               return;
             }
             updateSearchProgress(0);
           } catch (_) {
             updateSearchProgress(0);
+          } finally {
+            detectInFlight = false;
           }
         }, 350);
         return;
@@ -6205,7 +6261,7 @@ setInterval(() =>{
         setQrScanProgress('Searching for QR code...', 25, true);
         showQrModalMsg('Scanning with built-in QR decoder (with error correction). Hold steady or use "Scan from Photo".', false);
         _qrScanTimer = setInterval(() => {
-          if (!video || video.readyState < 2 || !ctx) return;
+          if (sessionId !== _qrScanSessionId || !video || video.readyState < 2 || !ctx) return;
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           if (!vw || !vh) return;
@@ -6222,7 +6278,7 @@ setInterval(() =>{
             if (detail && detail.text) {
               missedTicks = 0;
               setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
-              stopQrScanner();
+              stopQrScanner(true);
               parseAndQueueQrPayload(detail.text);
               return;
             }
@@ -6233,16 +6289,23 @@ setInterval(() =>{
         }, 350);
         return;
       }
-      setQrScanProgress('', 0, false);
+      stopQrScanner();
       showQrModalMsg('Camera opened, but QR decoding is unavailable. Paste the JSON payload below.', true);
     } catch (err) {
-      if (startBtn) startBtn.disabled = false;
+      if (localStream) {
+        try { localStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+      }
+      if (_qrStream === localStream) _qrStream = null;
+      if (video && video.srcObject === localStream) { video.srcObject = null; video.style.display = 'none'; }
+      if (startBtn) { startBtn.style.display = ''; startBtn.disabled = false; }
+      if (stopBtn) stopBtn.style.display = 'none';
       setQrScanProgress('', 0, false);
       showQrModalMsg('Camera access failed: ' + err.message, true);
     }
   }
 
-  function stopQrScanner() {
+  function stopQrScanner(keepProgress = false) {
+    _qrScanSessionId++;
     if (_qrScanTimer) { clearInterval(_qrScanTimer); _qrScanTimer = null; }
     if (_qrStream) {
       try { _qrStream.getTracks().forEach(t => t.stop()); } catch (_) {}
@@ -6254,7 +6317,7 @@ setInterval(() =>{
     if (video) { video.srcObject = null; video.style.display = 'none'; }
     if (startBtn) { startBtn.style.display = ''; startBtn.disabled = false; }
     if (stopBtn) stopBtn.style.display = 'none';
-    setQrScanProgress('', 0, false);
+    if (!keepProgress) setQrScanProgress('', 0, false);
   }
 
   function setQueueBadges(label, cls) {
@@ -6310,8 +6373,8 @@ setInterval(() =>{
   setInterval(() =>{
     pollD1ScoutingData();
   }, 30000);
-  document.addEventListener('DOMContentLoaded', () => {
-    hydrateOfflineQueueFromIdb();
+  document.addEventListener('DOMContentLoaded', async () => {
+    await hydrateOfflineQueueFromIdb();
     updateNetworkStatus(!navigator.onLine);
     checkCloudflareAccess(false);
   });
@@ -6325,11 +6388,8 @@ setInterval(() =>{
     if (m?.key) return { url: `https://www.thebluealliance.com/match/${encodeURIComponent(m.key)}`, isVideo: false };
     return ev ? { url: `https://www.thebluealliance.com/event/${encodeURIComponent(ev)}#results`, isVideo: false } : { url: '', isVideo: false };
   }
-  function getMatchVideoUrl(m, ev) {
-    return getMatchVideoInfo(m, ev).url;
-  }
 
-  async function loadTBAInsightsForTeam(forceRefresh) {
+  async function loadTBAInsightsForTeam(forceRefresh, opts) {
     const mySeq = ++tbaInsightsSeq;
     const box = document.getElementById('insights-tba-box');
     const team = (document.getElementById('insightsTeamSelect')?.value || '').trim();
@@ -6348,7 +6408,7 @@ setInterval(() =>{
       const qsFresh = forceRefresh ? '&fresh=1' : '';
       const fOpts = forceRefresh ? { credentials: 'same-origin', cache: 'no-store' } : { credentials: 'same-origin' };
       const meta = tbaCacheMeta[ev] || {};
-      const needMatches = !tbaMatchesCache[ev] || !meta.hasVideos || !isTbaCacheFresh(meta.matchesAt) || forceRefresh;
+      const needMatches = !(opts && opts.skipMatches) && (!tbaMatchesCache[ev] || !meta.hasVideos || !isTbaCacheFresh(meta.matchesAt) || forceRefresh);
       const fetchPart = async url => {
         try {
           const res = await fetch(url, fOpts);

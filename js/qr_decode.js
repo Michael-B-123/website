@@ -211,10 +211,10 @@
     return isFunc;
   }
 
-  function bchFormatDecode(raw15) {
-    let best = { dist: 99, ec: 1, mask: 0 };
+  const BCH_FORMAT_TABLE = (() => {
     const poly = 0b10100110111;
     const xorMask = 0b101010000010010;
+    const table = [];
     for (let ec = 0; ec < 4; ec++) {
       for (let mask = 0; mask < 8; mask++) {
         const data = (ec << 3) | mask;
@@ -222,42 +222,25 @@
         for (let i = 14; i >= 10; i--) {
           if ((rem >>> i) & 1) rem ^= poly << (i - 10);
         }
-        const cand = ((data << 10) | rem) ^ xorMask;
-        let diff = raw15 ^ cand;
-        let dist = 0;
-        while (diff) { dist += diff & 1; diff >>>= 1; }
-        if (dist < best.dist) best = { dist, ec, mask };
+        table.push({ cand: ((data << 10) | rem) ^ xorMask, ec, mask });
       }
+    }
+    return table;
+  })();
+
+  function bchFormatDecode(raw15) {
+    let best = { dist: 99, ec: 1, mask: 0 };
+    for (let k = 0; k < BCH_FORMAT_TABLE.length; k++) {
+      const entry = BCH_FORMAT_TABLE[k];
+      let diff = raw15 ^ entry.cand;
+      let dist = 0;
+      while (diff) { dist += diff & 1; diff >>>= 1; }
+      if (dist < best.dist) best = { dist, ec: entry.ec, mask: entry.mask };
     }
     return best.dist <= 3 ? best : null;
   }
 
-  function decodeMatrix(matrix) {
-    const size = matrix.length;
-    if (size < 21 || (size - 17) % 4 !== 0) return null;
-    const version = (size - 17) / 4;
-    if (version < 1 || version >= VERSION_EC_L.length) return null;
-
-    // Read both format strings (ISO/IEC 18004 MSB-first: bit 14 -> bit 0) and pick the cleaner one
-    let fmtA = 0;
-    for (let i = 0; i <= 5; i++) fmtA |= (matrix[8][i] ? 1 : 0) << (14 - i);
-    fmtA |= (matrix[8][7] ? 1 : 0) << 8;
-    fmtA |= (matrix[8][8] ? 1 : 0) << 7;
-    fmtA |= (matrix[7][8] ? 1 : 0) << 6;
-    for (let i = 9; i < 15; i++) fmtA |= (matrix[14 - i][8] ? 1 : 0) << (14 - i);
-
-    let fmtB = 0;
-    for (let i = 0; i < 7; i++) fmtB |= (matrix[size - 1 - i][8] ? 1 : 0) << (14 - i);
-    for (let i = 7; i < 15; i++) fmtB |= (matrix[8][size - 15 + i] ? 1 : 0) << (14 - i);
-
-    const decA = bchFormatDecode(fmtA);
-    const decB = bchFormatDecode(fmtB);
-    let fmt = null;
-    if (decA && decB) fmt = decA.dist <= decB.dist ? decA : decB;
-    else fmt = decA || decB;
-    if (!fmt || fmt.ec !== 1) return null;
-
-    const isFunc = buildFuncMap(size, version);
+  function decodeMatrixWithMask(matrix, size, version, isFunc, mask) {
     const bytes = [];
     let curByte = 0;
     let bitCount = 0;
@@ -271,7 +254,7 @@
           const r = upward ? (size - 1 - vert) : vert;
           if (!isFunc[r][c]) {
             let bit = matrix[r][c] ? 1 : 0;
-            if (maskBit(fmt.mask, r, c)) bit ^= 1;
+            if (maskBit(mask, r, c)) bit ^= 1;
             curByte = (curByte << 1) | bit;
             bitCount++;
             if (bitCount === 8) {
@@ -343,6 +326,43 @@
       if (b < 0) return null;
       out[i] = b;
     }
+    return out;
+  }
+
+  function decodeMatrix(matrix) {
+    const size = matrix.length;
+    if (size < 21 || (size - 17) % 4 !== 0) return null;
+    const version = (size - 17) / 4;
+    if (version < 1 || version >= VERSION_EC_L.length) return null;
+
+    // Read both format strings (ISO/IEC 18004 MSB-first: bit 14 -> bit 0) and try all valid EC-L candidates
+    let fmtA = 0;
+    for (let i = 0; i <= 5; i++) fmtA |= (matrix[8][i] ? 1 : 0) << (14 - i);
+    fmtA |= (matrix[8][7] ? 1 : 0) << 8;
+    fmtA |= (matrix[8][8] ? 1 : 0) << 7;
+    fmtA |= (matrix[7][8] ? 1 : 0) << 6;
+    for (let i = 9; i < 15; i++) fmtA |= (matrix[14 - i][8] ? 1 : 0) << (14 - i);
+
+    let fmtB = 0;
+    for (let i = 0; i < 7; i++) fmtB |= (matrix[size - 1 - i][8] ? 1 : 0) << (14 - i);
+    for (let i = 7; i < 15; i++) fmtB |= (matrix[8][size - 15 + i] ? 1 : 0) << (14 - i);
+
+    const fmtCandidates = [bchFormatDecode(fmtA), bchFormatDecode(fmtB)]
+      .filter(d => d && d.ec === 1)
+      .sort((a, b) => a.dist - b.dist);
+    if (!fmtCandidates.length) return null;
+
+    const isFunc = buildFuncMap(size, version);
+    const seenMasks = new Set();
+    let out = null;
+    for (let i = 0; i < fmtCandidates.length; i++) {
+      const m = fmtCandidates[i].mask;
+      if (seenMasks.has(m)) continue;
+      seenMasks.add(m);
+      out = decodeMatrixWithMask(matrix, size, version, isFunc, m);
+      if (out !== null) break;
+    }
+    if (out === null) return null;
 
     try {
       if (typeof TextDecoder !== 'undefined') return new TextDecoder('utf-8').decode(out);
@@ -370,16 +390,27 @@
     );
   }
 
+  let _grayBuf = new Uint8Array(0);
+  let _intBuf = new Uint32Array(0);
+  let _binBuf = new Uint8Array(0);
+
   function binarize(data, w, h) {
     const len = w * h;
-    const gray = new Uint8Array(len);
-    const integral = new Uint32Array((w + 1) * (h + 1));
     const stride = w + 1;
+    const intLen = stride * (h + 1);
+    if (_grayBuf.length < len) _grayBuf = new Uint8Array(len);
+    if (_intBuf.length < intLen) _intBuf = new Uint32Array(intLen);
+    if (_binBuf.length < len) _binBuf = new Uint8Array(len);
+    const gray = _grayBuf;
+    const integral = _intBuf;
+    const bin = _binBuf;
+    integral.fill(0, 0, stride);
     for (let y = 0; y < h; y++) {
       let rowSum = 0;
       const yOff = y * w;
       const iOff = (y + 1) * stride;
       const pOff = y * stride;
+      integral[iOff] = 0;
       for (let x = 0; x < w; x++) {
         const p = (yOff + x) * 4;
         const g = (data[p] * 77 + data[p + 1] * 150 + data[p + 2] * 29) >>> 8;
@@ -389,43 +420,41 @@
       }
     }
     const radius = Math.max(8, Math.floor(Math.min(w, h) / 16));
-    const bin = new Uint8Array(len);
     for (let y = 0; y < h; y++) {
-      const y0 = Math.max(0, y - radius);
-      const y1 = Math.min(h - 1, y + radius);
+      const y0 = y > radius ? y - radius : 0;
+      const y1 = (y + radius < h) ? (y + radius) : (h - 1);
+      const yCount = y1 - y0 + 1;
       const r0 = y0 * stride;
       const r1 = (y1 + 1) * stride;
       const yOff = y * w;
       for (let x = 0; x < w; x++) {
-        const x0 = Math.max(0, x - radius);
-        const x1 = Math.min(w - 1, x + radius);
-        const count = (x1 - x0 + 1) * (y1 - y0 + 1);
+        const x0 = x > radius ? x - radius : 0;
+        const x1 = (x + radius < w) ? (x + radius) : (w - 1);
+        const count = (x1 - x0 + 1) * yCount;
         const sum = integral[r1 + x1 + 1] - integral[r0 + x1 + 1] - integral[r1 + x0] + integral[r0 + x0];
-        const mean = sum / count;
-        bin[yOff + x] = gray[yOff + x] < mean * 0.9 ? 1 : 0;
+        bin[yOff + x] = (gray[yOff + x] * count * 10 < sum * 9) ? 1 : 0;
       }
     }
     return bin;
   }
 
   function verifyVertical(bin, w, h, cx, cy, maxMod) {
-    const isDark = (x, y) => bin[y * w + x] === 1;
     let y = cy;
     let c2 = 0, c1 = 0, c0 = 0, c3 = 0, c4 = 0;
-    while (y >= 0 && isDark(cx, y)) { c2++; y--; }
-    while (y >= 0 && !isDark(cx, y)) { c1++; y--; }
-    while (y >= 0 && isDark(cx, y)) { c0++; y--; }
+    while (y >= 0 && bin[y * w + cx] === 1) { c2++; y--; }
+    while (y >= 0 && bin[y * w + cx] !== 1) { c1++; y--; }
+    while (y >= 0 && bin[y * w + cx] === 1) { c0++; y--; }
     const topEnd = y + 1;
     y = cy + 1;
-    while (y < h && isDark(cx, y)) { c2++; y++; }
-    while (y < h && !isDark(cx, y)) { c3++; y++; }
-    while (y < h && isDark(cx, y)) { c4++; y++; }
+    while (y < h && bin[y * w + cx] === 1) { c2++; y++; }
+    while (y < h && bin[y * w + cx] !== 1) { c3++; y++; }
+    while (y < h && bin[y * w + cx] === 1) { c4++; y++; }
     const botEnd = y;
     const counts = [c0, c1, c2, c3, c4];
     if (!checkRatio11311(counts)) return null;
     const total = c0 + c1 + c2 + c3 + c4;
     if (total / 7 > maxMod * 2) return null;
-    return { y: (topEnd + botEnd) / 2, mod: total / 7 };
+    return { y: (topEnd + botEnd - 1) / 2, mod: total / 7 };
   }
 
   function orderFinders(pts) {
@@ -438,6 +467,27 @@
     else { tl = pts[1]; a = pts[0]; b = pts[2]; }
     const cross = (a.x - tl.x) * (b.y - tl.y) - (a.y - tl.y) * (b.x - tl.x);
     return cross > 0 ? { tl, tr: a, bl: b } : { tl, tr: b, bl: a };
+  }
+
+  function recordFinderCandidate(centers, bin, w, h, counts, xEnd, y) {
+    if (!checkRatio11311(counts)) return;
+    const total = counts[0] + counts[1] + counts[2] + counts[3] + counts[4];
+    const cxF = xEnd - counts[4] - counts[3] - counts[2] / 2 - 0.5;
+    const cxInt = Math.max(0, Math.min(w - 1, Math.round(cxF)));
+    const v = verifyVertical(bin, w, h, cxInt, y, total / 7);
+    if (!v) return;
+    const mod = (total / 7 + v.mod) / 2;
+    for (let i = 0; i < centers.length; i++) {
+      const pt = centers[i];
+      if (Math.abs(pt.x - cxF) < mod * 3 && Math.abs(pt.y - v.y) < mod * 3) {
+        pt.x = (pt.x * pt.n + cxF) / (pt.n + 1);
+        pt.y = (pt.y * pt.n + v.y) / (pt.n + 1);
+        pt.mod = (pt.mod * pt.n + mod) / (pt.n + 1);
+        pt.n++;
+        return;
+      }
+    }
+    centers.push({ x: cxF, y: v.y, mod, n: 1 });
   }
 
   function findFinders(bin, w, h) {
@@ -455,26 +505,7 @@
         } else {
           if ((state & 1) === 0) {
             if (state === 4) {
-              if (checkRatio11311(counts)) {
-                const total = counts[0] + counts[1] + counts[2] + counts[3] + counts[4];
-                const cx = Math.floor(x - counts[4] - counts[3] - counts[2] / 2);
-                const v = verifyVertical(bin, w, h, cx, y, total / 7);
-                if (v) {
-                  const mod = (total / 7 + v.mod) / 2;
-                  let merged = false;
-                  for (const pt of centers) {
-                    if (Math.abs(pt.x - cx) < mod * 3 && Math.abs(pt.y - v.y) < mod * 3) {
-                      pt.x = (pt.x * pt.n + cx) / (pt.n + 1);
-                      pt.y = (pt.y * pt.n + v.y) / (pt.n + 1);
-                      pt.mod = (pt.mod * pt.n + mod) / (pt.n + 1);
-                      pt.n++;
-                      merged = true;
-                      break;
-                    }
-                  }
-                  if (!merged) centers.push({ x: cx, y: v.y, mod, n: 1 });
-                }
-              }
+              recordFinderCandidate(centers, bin, w, h, counts, x, y);
               counts[0] = counts[2]; counts[1] = counts[3]; counts[2] = counts[4];
               counts[3] = 1; counts[4] = 0; state = 3;
             } else {
@@ -484,6 +515,9 @@
             counts[state]++;
           }
         }
+      }
+      if (state === 4) {
+        recordFinderCandidate(centers, bin, w, h, counts, w, y);
       }
     }
     centers.sort((a, b) => b.n - a.n);
@@ -519,44 +553,71 @@
 
   function findAlignmentPattern(bin, w, h, estX, estY, mod) {
     const rSearch = Math.max(6, Math.round(mod * 4));
-    const isDark = (x, y) => x >= 0 && y >= 0 && x < w && y < h && bin[y * w + x] === 1;
     const xMin = Math.max(2, Math.floor(estX - rSearch));
     const xMax = Math.min(w - 3, Math.ceil(estX + rSearch));
     const yMin = Math.max(2, Math.floor(estY - rSearch));
     const yMax = Math.min(h - 3, Math.ceil(estY + rSearch));
-    const checkRun111 = (cx, cy, dx, dy) => {
-      if (!isDark(cx, cy)) return null;
-      let c1 = 1, c0 = 0, c2 = 0;
-      let x = cx - dx, y = cy - dy;
-      while (x >= 0 && y >= 0 && x < w && y < h && isDark(x, y)) { c1++; x -= dx; y -= dy; }
-      const negDark = { x: x + dx, y: y + dy };
-      while (x >= 0 && y >= 0 && x < w && y < h && !isDark(x, y)) { c0++; x -= dx; y -= dy; }
-      let negOuter = 0;
-      while (x >= 0 && y >= 0 && x < w && y < h && isDark(x, y)) { negOuter++; x -= dx; y -= dy; }
-      x = cx + dx; y = cy + dy;
-      while (x >= 0 && y >= 0 && x < w && y < h && isDark(x, y)) { c1++; x += dx; y += dy; }
-      const posDark = { x: x - dx, y: y - dy };
-      while (x >= 0 && y >= 0 && x < w && y < h && !isDark(x, y)) { c2++; x += dx; y += dy; }
-      let posOuter = 0;
-      while (x >= 0 && y >= 0 && x < w && y < h && isDark(x, y)) { posOuter++; x += dx; y += dy; }
-      if (!c0 || !c2 || !negOuter || !posOuter) return null;
-      if (Math.max(c1, c0, c2) > mod * 2.2) return null;
-      if (Math.abs(c0 - c1) > mod * 1.1 || Math.abs(c2 - c1) > mod * 1.1) return null;
-      return { x: (negDark.x + posDark.x) / 2, y: (negDark.y + posDark.y) / 2 };
-    };
+    const maxRun = mod * 2.2;
+    const maxDiff = mod * 1.1;
+
     let best = null;
-    let bestDist = Infinity;
+    let bestDistSq = Infinity;
     for (let y = yMin; y <= yMax; y++) {
+      const rowOff = y * w;
       for (let x = xMin; x <= xMax; x++) {
-        if (!isDark(x, y)) continue;
-        const hRun = checkRun111(x, y, 1, 0);
-        if (!hRun) continue;
-        const vRun = checkRun111(Math.round(hRun.x), y, 0, 1);
-        if (!vRun) continue;
-        const dist = Math.hypot(hRun.x - estX, vRun.y - estY);
-        if (dist < bestDist) {
-          bestDist = dist;
-          best = { x: hRun.x, y: vRun.y };
+        if (bin[rowOff + x] !== 1) continue;
+        // Horizontal 1-1-1 run (dark-light-dark-light-dark)
+        let lx = x - 1;
+        while (lx >= 0 && bin[rowOff + lx] === 1) lx--;
+        const hNegDark = lx + 1;
+        let hc0 = 0;
+        while (lx >= 0 && bin[rowOff + lx] !== 1) { hc0++; lx--; }
+        let hNegOuter = 0;
+        while (lx >= 0 && bin[rowOff + lx] === 1) { hNegOuter++; lx--; }
+        let rx = x + 1;
+        while (rx < w && bin[rowOff + rx] === 1) rx++;
+        const hPosDark = rx - 1;
+        let hc2 = 0;
+        while (rx < w && bin[rowOff + rx] !== 1) { hc2++; rx++; }
+        let hPosOuter = 0;
+        while (rx < w && bin[rowOff + rx] === 1) { hPosOuter++; rx++; }
+        const hCenter = (hNegDark + hPosDark) / 2;
+        const hc1 = hPosDark - hNegDark + 1;
+        // Skip ahead past this dark run so it isn't re-scanned
+        x = hPosDark;
+        if (!hc0 || !hc2 || !hNegOuter || !hPosOuter) continue;
+        if (hc1 > maxRun || hc0 > maxRun || hc2 > maxRun) continue;
+        if (Math.abs(hc0 - hc1) > maxDiff || Math.abs(hc2 - hc1) > maxDiff) continue;
+
+        // Vertical 1-1-1 run at horizontal center
+        const cx = Math.max(0, Math.min(w - 1, Math.round(hCenter)));
+        if (bin[y * w + cx] !== 1) continue;
+        let uy = y - 1;
+        while (uy >= 0 && bin[uy * w + cx] === 1) uy--;
+        const vNegDark = uy + 1;
+        let vc0 = 0;
+        while (uy >= 0 && bin[uy * w + cx] !== 1) { vc0++; uy--; }
+        let vNegOuter = 0;
+        while (uy >= 0 && bin[uy * w + cx] === 1) { vNegOuter++; uy--; }
+        let dy = y + 1;
+        while (dy < h && bin[dy * w + cx] === 1) dy++;
+        const vPosDark = dy - 1;
+        let vc2 = 0;
+        while (dy < h && bin[dy * w + cx] !== 1) { vc2++; dy++; }
+        let vPosOuter = 0;
+        while (dy < h && bin[dy * w + cx] === 1) { vPosOuter++; dy++; }
+        if (!vc0 || !vc2 || !vNegOuter || !vPosOuter) continue;
+        const vc1 = vPosDark - vNegDark + 1;
+        if (vc1 > maxRun || vc0 > maxRun || vc2 > maxRun) continue;
+        if (Math.abs(vc0 - vc1) > maxDiff || Math.abs(vc2 - vc1) > maxDiff) continue;
+
+        const vCenter = (vNegDark + vPosDark) / 2;
+        const dxEst = hCenter - estX;
+        const dyEst = vCenter - estY;
+        const distSq = dxEst * dxEst + dyEst * dyEst;
+        if (distSq < bestDistSq) {
+          bestDistSq = distSq;
+          best = { x: hCenter, y: vCenter };
         }
       }
     }
@@ -655,7 +716,7 @@
           if (H) {
             const matH = sampleWithHomography(bin, w, h, s, H);
             const decH = decodeMatrix(matH);
-            if (decH) return { text: decH, finders: finders.length };
+            if (decH !== null) return { text: decH, finders: finders.length };
           }
         }
       }
@@ -672,7 +733,7 @@
         }
       }
       const decoded = decodeMatrix(matrix);
-      if (decoded) return { text: decoded, finders: finders.length };
+      if (decoded !== null) return { text: decoded, finders: finders.length };
     }
     return { text: null, finders: finders.length };
   }

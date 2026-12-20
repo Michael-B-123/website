@@ -61,7 +61,10 @@
     return (a === 0 || b === 0) ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
   }
 
+  const rsGenCache = new Map();
   function rsGeneratorPoly(ecLen) {
+    const cached = rsGenCache.get(ecLen);
+    if (cached) return cached;
     let poly = [1];
     for (let i = 0; i < ecLen; i++) {
       const next = new Array(poly.length + 1).fill(0);
@@ -72,6 +75,7 @@
       }
       poly = next;
     }
+    rsGenCache.set(ecLen, poly);
     return poly;
   }
 
@@ -308,7 +312,7 @@
 
   function encodeToSvg(text, opts) {
     const { size, matrix, version } = encodeToMatrix(text);
-    const margin = (opts && Number.isFinite(opts.margin) && opts.margin >= 0) ? opts.margin : 2;
+    const margin = (opts && Number.isFinite(opts.margin) && opts.margin >= 0) ? opts.margin : 4;
     const dim = size + margin * 2;
     const paths = [];
     for (let r = 0; r < size; r++) {
