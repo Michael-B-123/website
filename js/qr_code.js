@@ -292,23 +292,23 @@
       }
     }
 
-    // Write format info for mask 0
+    // Write format info for mask 0 (ISO/IEC 18004 MSB-first: bit 14 -> bit 0)
     const fmt = bchFormat(0);
-    for (let i = 0; i <= 5; i++) setMod(8, i, (fmt >>> i) & 1, true);
-    setMod(8, 7, (fmt >>> 6) & 1, true);
+    for (let i = 0; i <= 5; i++) setMod(8, i, (fmt >>> (14 - i)) & 1, true);
+    setMod(8, 7, (fmt >>> 8) & 1, true);
     setMod(8, 8, (fmt >>> 7) & 1, true);
-    setMod(7, 8, (fmt >>> 8) & 1, true);
-    for (let i = 9; i < 15; i++) setMod(14 - i, 8, (fmt >>> i) & 1, true);
+    setMod(7, 8, (fmt >>> 6) & 1, true);
+    for (let i = 9; i < 15; i++) setMod(14 - i, 8, (fmt >>> (14 - i)) & 1, true);
 
-    for (let i = 0; i < 8; i++) setMod(size - 1 - i, 8, (fmt >>> i) & 1, true);
-    for (let i = 8; i < 15; i++) setMod(8, size - 15 + i, (fmt >>> i) & 1, true);
+    for (let i = 0; i < 7; i++) setMod(size - 1 - i, 8, (fmt >>> (14 - i)) & 1, true);
+    for (let i = 7; i < 15; i++) setMod(8, size - 15 + i, (fmt >>> (14 - i)) & 1, true);
 
     return { version, size, matrix: grid };
   }
 
   function encodeToSvg(text, opts) {
     const { size, matrix, version } = encodeToMatrix(text);
-    const margin = (opts && typeof opts.margin === 'number') ? opts.margin : 2;
+    const margin = (opts && Number.isFinite(opts.margin) && opts.margin >= 0) ? opts.margin : 2;
     const dim = size + margin * 2;
     const paths = [];
     for (let r = 0; r < size; r++) {
@@ -316,7 +316,7 @@
         if (matrix[r][c]) paths.push(`M${c + margin},${r + margin}h1v1h-1z`);
       }
     }
-    const px = (opts && typeof opts.pixelSize === 'number') ? opts.pixelSize : 220;
+    const px = (opts && Number.isFinite(opts.pixelSize) && opts.pixelSize > 0) ? opts.pixelSize : 220;
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" width="${px}" height="${px}" shape-rendering="crispEdges" role="img" aria-label="Offline QR Code (v${version})"><rect width="${dim}" height="${dim}" fill="#ffffff"/><path d="${paths.join('')}" fill="#000000"/></svg>`;
   }
 

@@ -238,24 +238,24 @@
     const version = (size - 17) / 4;
     if (version < 1 || version >= VERSION_EC_L.length) return null;
 
-    // Read both format strings (top-left AND bottom-left/top-right) and pick the cleaner one
+    // Read both format strings (ISO/IEC 18004 MSB-first: bit 14 -> bit 0) and pick the cleaner one
     let fmtA = 0;
-    for (let i = 0; i <= 5; i++) fmtA |= (matrix[8][i] ? 1 : 0) << i;
-    fmtA |= (matrix[8][7] ? 1 : 0) << 6;
+    for (let i = 0; i <= 5; i++) fmtA |= (matrix[8][i] ? 1 : 0) << (14 - i);
+    fmtA |= (matrix[8][7] ? 1 : 0) << 8;
     fmtA |= (matrix[8][8] ? 1 : 0) << 7;
-    fmtA |= (matrix[7][8] ? 1 : 0) << 8;
-    for (let i = 9; i < 15; i++) fmtA |= (matrix[14 - i][8] ? 1 : 0) << i;
+    fmtA |= (matrix[7][8] ? 1 : 0) << 6;
+    for (let i = 9; i < 15; i++) fmtA |= (matrix[14 - i][8] ? 1 : 0) << (14 - i);
 
     let fmtB = 0;
-    for (let i = 0; i < 7; i++) fmtB |= (matrix[size - 1 - i][8] ? 1 : 0) << i;
-    for (let i = 7; i < 15; i++) fmtB |= (matrix[8][size - 15 + i] ? 1 : 0) << i;
+    for (let i = 0; i < 7; i++) fmtB |= (matrix[size - 1 - i][8] ? 1 : 0) << (14 - i);
+    for (let i = 7; i < 15; i++) fmtB |= (matrix[8][size - 15 + i] ? 1 : 0) << (14 - i);
 
     const decA = bchFormatDecode(fmtA);
     const decB = bchFormatDecode(fmtB);
     let fmt = null;
     if (decA && decB) fmt = decA.dist <= decB.dist ? decA : decB;
     else fmt = decA || decB;
-    if (!fmt) return null;
+    if (!fmt || fmt.ec !== 1) return null;
 
     const isFunc = buildFuncMap(size, version);
     const bytes = [];
@@ -514,7 +514,7 @@
         }
       }
     }
-    return bestTriple || cands.slice(0, 3);
+    return bestTriple || cands.slice(0, Math.min(2, cands.length));
   }
 
   function findAlignmentPattern(bin, w, h, estX, estY, mod) {

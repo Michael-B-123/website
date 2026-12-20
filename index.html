@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#000000" />
   <title>The Brooklyn Blacksmiths — Scouting Platform</title>
-  <link rel="manifest" href="/manifest.json" />
+  <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
   <link rel="icon" type="image/png" href="/assets/frc806_logo.png" />
   <link rel="apple-touch-icon" sizes="512x512" href="/assets/icon-maskable-512.png" />
   <link rel="stylesheet" href="styles.css" />
@@ -673,7 +673,7 @@
         <button class="btn btn-secondary btn-sm" id="qr-cam-start-btn" onclick="startQrScanner()">Start Camera Scanner</button>
         <button class="btn btn-secondary btn-sm" id="qr-cam-stop-btn" onclick="stopQrScanner()" style="display:none;">Stop Camera</button>
         <button class="btn btn-secondary btn-sm" onclick="document.getElementById('qr-photo-input').click()">Scan from Photo</button>
-        <input type="file" id="qr-photo-input" accept="image/*" capture="environment" style="display:none;" onchange="scanQrFromPhoto(this)" />
+        <input type="file" id="qr-photo-input" accept="image/*" style="display:none;" onchange="scanQrFromPhoto(this)" />
       </div>
       <div id="qr-scan-progress-wrap" style="display:none; margin-bottom:0.5rem;">
         <div id="qr-scan-progress-label" class="muted" style="font-size:0.8rem; margin-bottom:0.25rem;">Starting scan...</div>

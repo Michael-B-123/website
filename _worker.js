@@ -1246,7 +1246,7 @@ async function handleReset(request, url, env) {
     env.DB.prepare('DELETE FROM scouting_matches'),
     env.DB.prepare('DELETE FROM pit_reports'),
     env.DB.prepare('DELETE FROM scout_schedule'),
-    env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'picklist_picked_%'")
+    env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'picklist\\_picked\\_%' ESCAPE '\\'")
   ]);
   return jsonOk({ ok: true, message: 'All D1 scouting data deleted.' });
 }

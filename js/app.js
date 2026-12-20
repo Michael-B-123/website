@@ -1098,7 +1098,8 @@
       const activeEvent = (document.getElementById('eventChooser')?.value || '').trim();
       if (!activeEvent) { showFormMsg('match-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
       if (!validateScoutingForm('custom-scouting-metrics', 'match-msg')) return;
-      const matchVal = document.getElementById('matchNumSelect').value.trim().toUpperCase();
+      const rawMatchVal = document.getElementById('matchNumSelect').value.trim().toUpperCase();
+      const matchVal = /^\d+$/.test(rawMatchVal) ? ('Q' + rawMatchVal) : rawMatchVal;
       const posVal = document.getElementById('matchPosSelect').value;
       const teamSel = document.getElementById('matchTeamSelect');
       let team = teamSel.value;
@@ -5635,10 +5636,13 @@ setInterval(() =>{
           const k = item?.body?.submission_id || item?.clientId;
           if (!seen.has(k)) { base.push(item); seen.add(k); merged = true; }
         }
+        let saved = true;
         if (merged || !Array.isArray(idbVal)) {
-          await idbSet(IDB_QUEUE_KEY, base);
+          saved = await idbSet(IDB_QUEUE_KEY, base);
         }
-        try { localStorage.removeItem('frc806_offline_queue'); } catch (_) {}
+        if (saved) {
+          try { localStorage.removeItem('frc806_offline_queue'); } catch (_) {}
+        }
       }
       _offlineQueueCache = base;
       updateNetworkStatus(!navigator.onLine);
@@ -5686,7 +5690,7 @@ setInterval(() =>{
     if (!q.length) return { synced: 0, dropped: 0, reasons: [] };
     isSyncingOfflineQueue = true;
     updateNetworkStatus(!navigator.onLine);
-    const remaining = [];
+    const completedIds = new Set();
     let syncedMatches = 0;
     let syncedPits = 0;
     let dropped = 0;
@@ -5702,20 +5706,22 @@ setInterval(() =>{
             body: JSON.stringify(item.body),
             silent: true
           });
+          completedIds.add(item.clientId);
           if (item.url === '/api/scout') syncedMatches++;
           else if (item.url === '/api/pit') syncedPits++;
           if (item.body && item.body.team_num) syncedTeams.push('Team ' + item.body.team_num);
         } catch (err) {
           if (err?.isNetworkError || err?.status === 401 || (err?.status >= 500)) {
-            remaining.push(item);
+            // Keep in queue for retry
           } else {
+            completedIds.add(item.clientId);
             dropped++;
             if (err?.status === 423) lockedDropped++;
             if (err?.message) dropReasons.push(String(err.message));
           }
         }
       }
-      saveOfflineQueue(remaining);
+      saveOfflineQueue(getOfflineQueue().filter(item => !completedIds.has(item?.clientId)));
       const totalSynced = syncedMatches + syncedPits;
       if (totalSynced > 0) {
         const parts = [];
@@ -5921,6 +5927,12 @@ setInterval(() =>{
   function renderQrQueueList() {
     const list = document.getElementById('qr-queue-list');
     const stage = document.getElementById('qr-code-stage');
+    const svgBox = document.getElementById('qr-code-svg');
+    const caption = document.getElementById('qr-code-caption');
+    _activeQrPayloadStr = '';
+    if (stage) stage.style.display = 'none';
+    if (svgBox) svgBox.innerHTML = '';
+    if (caption) caption.textContent = '';
     if (!list) return;
     const q = getOfflineQueue();
     if (!q.length) {
@@ -6898,6 +6910,8 @@ setInterval(() =>{
   }
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
+      const qrModal = document.getElementById('qr-backup-modal');
+      if (qrModal && qrModal.style.display !== 'none' && typeof closeQrBackupModal === 'function') closeQrBackupModal();
       const modal = document.getElementById('delete-all-modal');
       if (modal && modal.style.display && modal.style.display !== 'none') {
         modal.style.display = 'none';

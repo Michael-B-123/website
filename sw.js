@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v26';
+const CACHE = 'frc806-v27';
 const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js'];
 const NON_CORE_ASSETS = [
@@ -52,7 +52,8 @@ async function fetchAndCacheAsset(cache, asset) {
 
 self.addEventListener('message', e => {
   if (e.data && e.data.type === 'SKIP_WAITING' && typeof self.skipWaiting === 'function') {
-    self.skipWaiting();
+    const p = self.skipWaiting();
+    if (e.waitUntil && p && typeof p.then === 'function') e.waitUntil(p);
   }
 });
 
@@ -81,8 +82,9 @@ self.addEventListener('activate', e => {
 
 self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
+  if (e.request.cache === 'only-if-cached' && e.request.mode !== 'same-origin') return;
   const url = new URL(e.request.url);
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/cdn-cgi/')) return;
+  if (url.origin !== self.location.origin || url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/cdn-cgi/')) return;
   const isNav = e.request.mode === 'navigate';
   const isCode = isNav || CODE_RE.test(url.pathname) || url.pathname === '/';
   const shouldRevalidate = isCode || IMAGE_RE.test(url.pathname);
@@ -90,7 +92,16 @@ self.addEventListener('fetch', e => {
     fetchWithTimeout(e.request, shouldRevalidate ? { cache: 'no-cache' } : undefined).then(res => {
       if (isCacheableResponse(res, url.pathname)) {
         const clone = res.clone();
-        caches.open(CACHE).then(c => c.put(e.request, clone)).catch(() => {});
+        const isRoot = url.pathname === '/' || url.pathname === '/index.html';
+        const putPromise = caches.open(CACHE).then(async c => {
+          if (isRoot) {
+            await c.put('/', clone.clone());
+            await c.put('/index.html', clone);
+          } else {
+            await c.put(e.request, clone);
+          }
+        }).catch(() => {});
+        if (e.waitUntil) e.waitUntil(putPromise);
       }
       return res;
     }).catch(() => caches.match(e.request).then(cached => {
