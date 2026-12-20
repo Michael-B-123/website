@@ -5923,21 +5923,46 @@ setInterval(() =>{
       }
       if (startBtn) startBtn.style.display = 'none';
       if (stopBtn) stopBtn.style.display = '';
-      if (typeof BarcodeDetector === 'undefined') {
-        showQrModalMsg('Camera opened, but live QR decoding is not supported in iOS Safari yet. Point the built-in Camera app at the QR code or paste the JSON payload below.', true);
+      if (typeof BarcodeDetector !== 'undefined') {
+        const detector = new BarcodeDetector({ formats: ['qr_code'] });
+        _qrScanTimer = setInterval(async () => {
+          if (!video || video.readyState < 2) return;
+          try {
+            const codes = await detector.detect(video);
+            if (codes && codes.length && codes[0].rawValue) {
+              stopQrScanner();
+              parseAndQueueQrPayload(codes[0].rawValue);
+            }
+          } catch (_) {}
+        }, 400);
         return;
       }
-      const detector = new BarcodeDetector({ formats: ['qr_code'] });
-      _qrScanTimer = setInterval(async () => {
-        if (!video || video.readyState < 2) return;
-        try {
-          const codes = await detector.detect(video);
-          if (codes && codes.length && codes[0].rawValue) {
-            stopQrScanner();
-            parseAndQueueQrPayload(codes[0].rawValue);
-          }
-        } catch (_) {}
-      }, 400);
+      if (window.FRC806QRDecode && typeof window.FRC806QRDecode.decodeImageData === 'function') {
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        showQrModalMsg('Scanning with built-in QR decoder. Hold the QR code steady and flat in the frame.', false);
+        _qrScanTimer = setInterval(() => {
+          if (!video || video.readyState < 2 || !ctx) return;
+          const vw = video.videoWidth;
+          const vh = video.videoHeight;
+          if (!vw || !vh) return;
+          const maxSide = 640;
+          const scale = Math.min(1, maxSide / Math.max(vw, vh));
+          canvas.width = Math.round(vw * scale);
+          canvas.height = Math.round(vh * scale);
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          try {
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const raw = window.FRC806QRDecode.decodeImageData(imgData);
+            if (raw) {
+              stopQrScanner();
+              parseAndQueueQrPayload(raw);
+            }
+          } catch (_) {}
+        }, 350);
+        return;
+      }
+      showQrModalMsg('Camera opened, but QR decoding is unavailable. Paste the JSON payload below.', true);
     } catch (err) {
       showQrModalMsg('Camera access failed: ' + err.message, true);
     }
