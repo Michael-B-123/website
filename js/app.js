@@ -5912,13 +5912,14 @@ setInterval(() =>{
     if (parseAndQueueQrPayload(el.value)) el.value = '';
   }
 
-  function setQrScanProgress(label, pct, visible) {
+  function setQrScanProgress(label, pct, visible, color) {
     const wrap = document.getElementById('qr-scan-progress-wrap');
     const lbl = document.getElementById('qr-scan-progress-label');
     const bar = document.getElementById('qr-scan-progress-bar');
     if (wrap) wrap.style.display = visible ? 'block' : 'none';
     if (lbl && label !== undefined) lbl.textContent = label;
     if (bar && typeof pct === 'number') bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    if (bar) bar.style.background = color || 'var(--accent)';
   }
 
   async function startQrScanner() {
@@ -5943,20 +5944,27 @@ setInterval(() =>{
       if (startBtn) { startBtn.style.display = 'none'; startBtn.disabled = false; }
       if (stopBtn) stopBtn.style.display = '';
       let scanTick = 0;
-      const advanceScanBar = (label) => {
+      let missedTicks = 0;
+      const advanceScanBar = () => {
+        missedTicks++;
+        if (missedTicks >= 4) {
+          setQrScanProgress('Lost QR code — hold steady and flat in the frame.', 25, true, 'var(--yellow, #f59e0b)');
+          return;
+        }
         scanTick = (scanTick + 1) % 4;
-        setQrScanProgress(label, 55 + scanTick * 12, true);
+        setQrScanProgress('Scanning for QR code...', 55 + scanTick * 12, true, 'var(--accent)');
       };
       if (typeof BarcodeDetector !== 'undefined') {
         const detector = new BarcodeDetector({ formats: ['qr_code'] });
         setQrScanProgress('Scanning for QR code...', 65, true);
         _qrScanTimer = setInterval(async () => {
           if (!video || video.readyState < 2) return;
-          advanceScanBar('Scanning for QR code...');
+          advanceScanBar();
           try {
             const codes = await detector.detect(video);
             if (codes && codes.length && codes[0].rawValue) {
-              setQrScanProgress('QR code detected!', 100, true);
+              missedTicks = 0;
+              setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
               stopQrScanner();
               parseAndQueueQrPayload(codes[0].rawValue);
             }
@@ -5974,7 +5982,7 @@ setInterval(() =>{
           const vw = video.videoWidth;
           const vh = video.videoHeight;
           if (!vw || !vh) return;
-          advanceScanBar('Scanning for QR code...');
+          advanceScanBar();
           const maxSide = 640;
           const scale = Math.min(1, maxSide / Math.max(vw, vh));
           canvas.width = Math.round(vw * scale);
@@ -5984,7 +5992,8 @@ setInterval(() =>{
             const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
             const raw = window.FRC806QRDecode.decodeImageData(imgData);
             if (raw) {
-              setQrScanProgress('QR code detected!', 100, true);
+              missedTicks = 0;
+              setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
               stopQrScanner();
               parseAndQueueQrPayload(raw);
             }
