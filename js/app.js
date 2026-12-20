@@ -3063,7 +3063,7 @@ async function saveScoutingForm() {
       const relBonus = rel !== null ? (rel / 100) * 20 : 0;
       const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (climbPts * wClimb) + (relBonus * wRel);
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -Infinity);
-      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, rel, derivedVal, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
+      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, rel, derivedVal, autoVal: split.auto, teleVal: split.tele, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
 
       const tmSorted = [...tm].sort((a, b) => matchSortKey(a.match) - matchSortKey(b.match));
       const recentProbCount = tmSorted.slice(-4).filter(m =>normalizeDetails(m.details)['Had problems?'] === 'Yes').length;
@@ -3150,7 +3150,7 @@ async function saveScoutingForm() {
           </div>
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
-          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
+          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Auto: <strong>${f(item.autoVal)}</strong> · Teleop: <strong>${f(item.teleVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
           OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · Def Score: <strong>${f(item.defScore)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Rel: <strong>${item.rel !== null ? Math.round(item.rel) + '%' : '—'}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
         ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">${escHtml(note)}</div>` : ''}
