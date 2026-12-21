@@ -1653,6 +1653,9 @@ renderScoutingData();
     document.querySelectorAll('.admin-only:not(.nav-btn)').forEach(el =>{
       el.style.display = (isLoggedIn && role === 'admin') ? '' : 'none';
     });
+    document.querySelectorAll('.lead-only:not(.nav-btn)').forEach(el =>{
+      el.style.display = (isLoggedIn && (role === 'admin' || role === 'scouting_lead')) ? '' : 'none';
+    });
     document.querySelectorAll('#mainNav .nav-group').forEach(grp =>{
       const hasVisible = Array.from(grp.querySelectorAll('.nav-menu .nav-btn')).some(b =>b.style.display !== 'none');
       grp.style.display = hasVisible ? '' : 'none';
