@@ -5364,6 +5364,13 @@ setInterval(() =>{
       showFormMsg('admin-users-banner', '✓ Updated ' + updatedLabels.length + ' user(s): <strong>' + updatedLabels.map(escHtml).join(', ') + '</strong>', false, true);
       loadAdminUsers();
     } catch (err) {
+      for (let idx = 0; idx < adminUsersSnapshot.length; idx++) {
+        const orig = adminUsersSnapshot[idx];
+        const nameEl = document.getElementById('usr-name-' + idx);
+        const roleEl = document.getElementById('usr-role-' + idx);
+        if (nameEl) nameEl.value = orig.name;
+        if (roleEl) roleEl.value = orig.role;
+      }
       showFormMsg('admin-users-banner', 'Failed while saving: ' + err.message, true);
     }
   }
