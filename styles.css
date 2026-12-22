@@ -28,6 +28,10 @@
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
     }
+    button, a, select, input, textarea, label, summary, [role="button"],
+    .btn, .nav-btn, .nav-toggle, .badge, .scout-field {
+      touch-action: manipulation;
+    }
 
     /* Top Bar */
     header {
