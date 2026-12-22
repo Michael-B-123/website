@@ -4762,22 +4762,35 @@ setInterval(() =>{
     const b = document.getElementById('cmp-b')?.value || '';
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprs = tbaStatsCache[ev]?.oprs || {};
+    const medDpr = getMedianEventDpr(ev);
     const fmt = v =>(typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
     const cardFor = t =>{
       if (!t) return '<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">Select a team.</div>';
-      const sc = getTeamScoutAvg(t);
+      const sc = getTeamScoutStats(t);
+      const split = getTeamDerivedSplit(t, ev);
+      const mc = getTeamMaxClimb(t);
+      const rel = getTeamReliability(t);
+      const defScore = getTeamDefenseScore(t, ev, medDpr);
+      const tm = getTeamOfficialMatches(t);
+      let probCount = 0;
+      tm.forEach(m => {
+        if (normalizeDetails(m.details)['Had problems?'] === 'Yes') probCount++;
+      });
+      const trendHtml = sc.trend !== null && typeof formatTrendBadge === 'function' ? formatTrendBadge(sc.trend, sc.trendDelta, false) : '—';
       const pitCount = pitEntries.filter(e =>String(e.team) === String(t)).length;
       const tKey = 'frc' + t;
       const oprVal = Number.isFinite(oprs.oprs?.[tKey]) ? oprs.oprs[tKey] : null;
+      const dprVal = Number.isFinite(oprs.dprs?.[tKey]) ? oprs.dprs[tKey] : null;
+      const ccwmVal = Number.isFinite(oprs.ccwms?.[tKey]) ? oprs.ccwms[tKey] : null;
       const derived = getTeamDerivedOpr(t, oprVal, ev);
       const sbEpa = tbaStatsCache[ev]?.statbotics?.[String(t)]?.total;
       return `<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">
         <strong>Team ${escHtml(t)}</strong>
-        <p class="muted" style="font-size:0.85rem; margin-top:0.3rem;">
-          Derived OPR: <strong>${derived !== null ? derived.toFixed(2) : '—'}</strong> · SB EPA: <strong>${Number.isFinite(sbEpa) ? sbEpa.toFixed(2) : '—'}</strong><br/>
-          Scout Avg: <strong>${sc.avg !== null ? sc.avg.toFixed(2) : '—'}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'})<br/>
-          Pit Reports: <strong>${pitCount}</strong><br/>
-          TBA OPR: <strong>${fmt(oprs.oprs?.[tKey])}</strong> | DPR: <strong>${fmt(oprs.dprs?.[tKey])}</strong> | CCWM: <strong>${fmt(oprs.ccwms?.[tKey])}</strong>
+        <p class="muted" style="font-size:0.85rem; margin-top:0.3rem; line-height:1.55;">
+          Derived: <strong>${fmt(derived)}</strong> · Auto: <strong>${fmt(split.auto)}</strong> · Teleop: <strong>${fmt(split.tele)}</strong> · SB EPA: <strong>${fmt(sbEpa)}</strong><br/>
+          Scout Avg: <strong>${fmt(sc.avg)}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'}) · Trend: <strong>${trendHtml || '—'}</strong> · Climb: <strong>${escHtml(mc.label)}</strong><br/>
+          TBA OPR: <strong>${fmt(oprVal)}</strong> · DPR: <strong>${fmt(dprVal)}</strong> · Def Score: <strong>${fmt(defScore)}</strong> · CCWM: <strong>${fmt(ccwmVal)}</strong><br/>
+          Rel: <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> · Problems: <strong>${probCount}</strong> · Pit Reports: <strong>${pitCount}</strong>
         </p>
       </div>`;
     };
