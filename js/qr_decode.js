@@ -330,8 +330,12 @@
   }
 
   function decodeMatrix(matrix) {
+    if (!Array.isArray(matrix)) return null;
     const size = matrix.length;
     if (size < 21 || (size - 17) % 4 !== 0) return null;
+    for (let r = 0; r < size; r++) {
+      if (!matrix[r] || matrix[r].length < size) return null;
+    }
     const version = (size - 17) / 4;
     if (version < 1 || version >= VERSION_EC_L.length) return null;
 
@@ -453,7 +457,7 @@
     const counts = [c0, c1, c2, c3, c4];
     if (!checkRatio11311(counts)) return null;
     const total = c0 + c1 + c2 + c3 + c4;
-    if (total / 7 > maxMod * 2) return null;
+    if (total / 7 > maxMod * 2 || total / 7 < maxMod * 0.5) return null;
     return { y: (topEnd + botEnd - 1) / 2, mod: total / 7 };
   }
 
@@ -669,6 +673,7 @@
       for (let c = 0; c < s; c++) {
         const sx = c + 0.5;
         const denom = H[6] * sx + H[7] * sy + H[8];
+        if (Math.abs(denom) < 1e-9) continue;
         const px = Math.round((H[0] * sx + H[1] * sy + H[2]) / denom);
         const py = Math.round((H[3] * sx + H[4] * sy + H[5]) / denom);
         if (px >= 0 && py >= 0 && px < w && py < h) {
@@ -683,6 +688,7 @@
     if (!imageData || !imageData.data || !imageData.width || !imageData.height) return { text: null, finders: 0 };
     const w = imageData.width;
     const h = imageData.height;
+    if (w <= 0 || h <= 0 || imageData.data.length < w * h * 4) return { text: null, finders: 0 };
     const bin = binarize(imageData.data, w, h);
     const finders = findFinders(bin, w, h);
     if (finders.length < 3) return { text: null, finders: finders.length };

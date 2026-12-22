@@ -99,10 +99,18 @@
     if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(str);
     const out = [];
     for (let i = 0; i < str.length; i++) {
-      const c = str.charCodeAt(i);
+      let c = str.charCodeAt(i);
+      if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+        const lo = str.charCodeAt(i + 1);
+        if (lo >= 0xdc00 && lo <= 0xdfff) {
+          c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
+          i++;
+        }
+      }
       if (c < 128) out.push(c);
       else if (c < 2048) out.push(192 | (c >> 6), 128 | (c & 63));
-      else out.push(224 | (c >> 12), 128 | ((c >> 6) & 63), 128 | (c & 63));
+      else if (c < 65536) out.push(224 | (c >> 12), 128 | ((c >> 6) & 63), 128 | (c & 63));
+      else out.push(240 | (c >> 18), 128 | ((c >> 12) & 63), 128 | ((c >> 6) & 63), 128 | (c & 63));
     }
     return new Uint8Array(out);
   }
@@ -196,7 +204,7 @@
   }
 
   function encodeToMatrix(text) {
-    const bytes = utf8Bytes(String(text || ''));
+    const bytes = utf8Bytes(text == null ? '' : String(text));
     const version = pickVersion(bytes.length);
     const size = version * 4 + 17;
     const grid = Array.from({ length: size }, () => new Uint8Array(size));
@@ -316,8 +324,13 @@
     const dim = size + margin * 2;
     const paths = [];
     for (let r = 0; r < size; r++) {
-      for (let c = 0; c < size; c++) {
-        if (matrix[r][c]) paths.push(`M${c + margin},${r + margin}h1v1h-1z`);
+      let c = 0;
+      while (c < size) {
+        if (!matrix[r][c]) { c++; continue; }
+        let run = 1;
+        while (c + run < size && matrix[r][c + run]) run++;
+        paths.push(`M${c + margin},${r + margin}h${run}v1h-${run}z`);
+        c += run;
       }
     }
     const px = (opts && Number.isFinite(opts.pixelSize) && opts.pixelSize > 0) ? opts.pixelSize : 220;

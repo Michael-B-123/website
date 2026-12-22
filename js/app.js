@@ -957,7 +957,20 @@
         }
         return;
       }
-      if (el.dataset.required === 'false') return;
+      if (el.dataset.required === 'false') {
+        if (type === 'pos_int') {
+          const val = (el.querySelector('input[type="number"]')?.value || '').trim();
+          if (val !== '' && !/^\d+$/.test(val)) missing.push(name + ' (must be a non-negative whole number)');
+        } else if (type === 'pos_dec') {
+          const val = (el.querySelector('input[type="number"]')?.value || '').trim();
+          const n = toStrictFiniteNumber(val);
+          if (val !== '' && (!Number.isFinite(n) || n < 0)) missing.push(name + ' (must be a non-negative number)');
+        } else if (type === 'multi' || type === 'single') {
+          const ot = el.querySelector('.other-text-input');
+          if (ot && ot.style.display !== 'none' && !ot.value.trim()) missing.push(name + ' (specify Other)');
+        }
+        return;
+      }
       if (type === 'multi') {
         if (!el.querySelector('input[type="checkbox"]:checked')) missing.push(name);
         else { const ot = el.querySelector('.other-text-input'); if (ot && ot.style.display !== 'none' && !ot.value.trim()) missing.push(name + ' (specify Other)'); }
@@ -1133,7 +1146,11 @@
         }
       }
       if (!team) { showFormMsg('match-msg', 'Please fill out Match Number, Position, and Team before submitting.', true); return; }
-      const isDup = matchEntries.some(e => String(e.match || '').toUpperCase() === matchVal && e.pos === posVal);
+      const normMatchVal = typeof normalizeMatchLabel === 'function' ? normalizeMatchLabel(matchVal) : matchVal;
+      const isDup = matchEntries.some(e => {
+        const em = String(e.match || '').toUpperCase();
+        return (em === matchVal || (normMatchVal && typeof normalizeMatchLabel === 'function' && normalizeMatchLabel(e.match) === normMatchVal)) && e.pos === posVal;
+      });
       if (isDup) {
         showFormMsg('match-msg', 'Duplicate blocked: ' + matchVal + ' (' + posVal + ') has already been scouted!', true);
         return;
@@ -1150,10 +1167,12 @@
         team, url: '/api/scout', msgId: 'match-msg', label: 'Match report', payload
       });
       if (!sub.ok) return;
-      matchEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
-      saveScoutingEventCache(activeEvent);
-      rebuildTeamAutoHistory();
-      refreshDependentViews();
+      if (!simMode && (document.getElementById('eventChooser')?.value || '').trim() === activeEvent) {
+        matchEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
+        saveScoutingEventCache(activeEvent);
+        rebuildTeamAutoHistory();
+        refreshDependentViews();
+      }
       resetFormFields('custom-scouting-metrics');
       const mMatch = matchVal.match(/^([A-Z]+)(\d+)$/);
       if (mMatch) {
@@ -1197,9 +1216,11 @@
         team, url: '/api/pit', msgId: 'pit-msg', label: 'Pit report', payload
       });
       if (!sub.ok) return;
-      pitEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, team, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
-      saveScoutingEventCache(activeEvent);
-      refreshDependentViews();
+      if (!simMode && (document.getElementById('eventChooser')?.value || '').trim() === activeEvent) {
+        pitEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, team, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
+        saveScoutingEventCache(activeEvent);
+        refreshDependentViews();
+      }
       resetFormFields('custom-pit-metrics');
     } catch (err) { showFormMsg('pit-msg', 'Error: ' + err.message, true); }
     finally { _savingPit = false; }
@@ -1559,7 +1580,12 @@ renderScoutingData();
   const rebuiltFieldImg = new Image();
   rebuiltFieldImg.src = '/assets/rebuilt_field.png';
   rebuiltFieldImg.onload = () =>{
-    clearCanvas();
+    document.querySelectorAll('#custom-scouting-metrics canvas, #custom-pit-metrics canvas').forEach(c => {
+      drawRebuiltField(c);
+      if (Array.isArray(c._strokes) && c._strokes.length && typeof drawStrokeList === 'function') {
+        drawStrokeList(c.getContext('2d'), c._strokes, c.width, c.height, { color: '#f97316', lineWidth: 4, dotRadius: 2 });
+      }
+    });
     const sel = document.getElementById('insightsTeamSelect');
     if (sel && typeof drawHeatmap === 'function') drawHeatmap(sel.value);
     if (typeof renderMatchAutoOverlay === 'function') renderMatchAutoOverlay();
@@ -1685,6 +1711,7 @@ renderScoutingData();
     if (isLoggedIn) {
       if (isViewActive('scoutdata') && typeof renderScoutingData === 'function') renderScoutingData();
       if (isViewActive('picklist') && typeof renderPicklist === 'function') renderPicklist();
+      if (isViewActive('insights') && typeof renderInsights === 'function') renderInsights();
     }
   }
   renderAdmin();
@@ -1851,6 +1878,7 @@ renderScoutingData();
 
   function bindFieldDrawCanvas(canvas, onMark) {
     let drawing = false;
+    let activePointerId = null;
     const ctx = canvas.getContext('2d');
     const getPos = (e) =>{
       const r = canvas.getBoundingClientRect();
@@ -1859,10 +1887,12 @@ renderScoutingData();
     };
     canvas.addEventListener('pointerdown', e =>{
       if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (drawing && activePointerId !== null && e.pointerId !== activePointerId) return;
       const pos = getPos(e);
       if (!pos) return;
       const [x, y] = pos;
       drawing = true;
+      activePointerId = e.pointerId;
       canvas.setPointerCapture?.(e.pointerId);
       canvas.dataset.marked = 'true';
       if (!canvas._strokes) canvas._strokes = [];
@@ -1880,7 +1910,7 @@ renderScoutingData();
       if (typeof onMark === 'function') onMark();
     });
     canvas.addEventListener('pointermove', e =>{
-      if (!drawing) return;
+      if (!drawing || (activePointerId !== null && e.pointerId !== activePointerId)) return;
       const pos = getPos(e);
       if (!pos) return;
       const [x, y] = pos;
@@ -1888,7 +1918,11 @@ renderScoutingData();
       ctx.stroke();
       if (canvas._strokes && canvas._strokes.length) canvas._strokes[canvas._strokes.length - 1].push([x / canvas.width, y / canvas.height]);
     });
-    const stop = () =>{ drawing = false; };
+    const stop = e =>{
+      if (activePointerId !== null && e && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+      drawing = false;
+      activePointerId = null;
+    };
     canvas.addEventListener('pointerup', stop);
     canvas.addEventListener('pointercancel', stop);
   }
@@ -2544,10 +2578,19 @@ async function saveScoutingForm() {
     const validTeams = new Set(teams.map(t => String(t.num)));
     selIds.forEach(id => {
       const el = document.getElementById(id);
-      if (el && prevVals[id] !== undefined && (prevVals[id] === '' || validTeams.has(String(prevVals[id])))) {
+      if (!el || prevVals[id] === undefined) return;
+      if (prevVals[id] === '') {
+        if (el.querySelector('option[value=""]')) el.value = '';
+      } else if (validTeams.has(String(prevVals[id]))) {
         el.value = prevVals[id];
       }
     });
+    const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    if (ev && typeof ensureTbaStats === 'function') {
+      ensureTbaStats(ev, 'cmp', () => {
+        if (isViewActive('comparison')) renderComparison();
+      });
+    }
     if (hadCmpOut && typeof runTeamCompare === 'function') runTeamCompare();
     runAllianceSim();
     runMatchSim();
@@ -2566,7 +2609,9 @@ async function saveScoutingForm() {
       return;
     }
     if (forceRefresh || !tbaAlliancesCache[ev] || !isTbaCacheFresh(tbaCacheMeta[ev]?.alliancesAt)) {
-      container.innerHTML = '<div class="card"><h2>Event Alliances</h2><p class="muted">Loading alliances from TBA...</p></div>';
+      if (!tbaAlliancesCache[ev]) {
+        container.innerHTML = '<div class="card"><h2>Event Alliances</h2><p class="muted">Loading alliances from TBA...</p></div>';
+      }
       try {
         const data = await apiFetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=alliances' + (forceRefresh ? '&fresh=1' : ''), { silent: true, ...(forceRefresh ? { cache: 'no-store' } : {}) });
         if (mySeq !== setAlliancesSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
@@ -2574,8 +2619,10 @@ async function saveScoutingForm() {
         tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), alliancesAt: Date.now() };
       } catch (err) {
         if (mySeq !== setAlliancesSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
-        container.innerHTML = `<div class="card"><h2>Event Alliances</h2><p style="color:var(--red);">Failed to load TBA alliances: ${escHtml(err.message)}</p></div>`;
-        return;
+        if (!tbaAlliancesCache[ev]) {
+          container.innerHTML = `<div class="card"><h2>Event Alliances</h2><p style="color:var(--red);">Failed to load TBA alliances: ${escHtml(err.message)}</p></div>`;
+          return;
+        }
       }
     }
     if (forceRefresh || !isStatsCacheFresh(tbaStatsCache[ev])) {
@@ -3457,6 +3504,10 @@ async function saveScoutingForm() {
         });
       }
     });
+    if (!payloadRows.length) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Generate a schedule before publishing.'; }
+      return;
+    }
     const publishedHtml = payloadRows.length
       ? `<div style="overflow-x:auto; -webkit-overflow-scrolling:touch;"><table style="width:100%; border-collapse:collapse; font-size:0.85rem;">
           <thead><tr style="border-bottom:1px solid var(--border); text-align:left;">
@@ -4217,6 +4268,15 @@ setInterval(() =>{
       lsRemove('frc806_cache_teams_' + ev);
       lsRemove('frc806_cache_picklist_' + ev);
       lsRemove('frc806_cache_matches_' + ev);
+      if (typeof getOfflineQueue === 'function' && typeof saveOfflineQueue === 'function') {
+        const lowerEv = ev.toLowerCase();
+        const filteredQ = getOfflineQueue().filter(item => String(item?.body?.event_key || '').trim().toLowerCase() !== lowerEv);
+        saveOfflineQueue(filteredQ);
+      }
+      if (typeof _scoutingEtags === 'object' && _scoutingEtags) {
+        if (_scoutingEtags.scout) delete _scoutingEtags.scout[ev];
+        if (_scoutingEtags.pit) delete _scoutingEtags.pit[ev];
+      }
       if (typeof resetPicklistState === 'function') resetPicklistState();
       await onEventChange();
       if (typeof logAudit === 'function') logAudit('Deleted event ' + ev);
@@ -5078,7 +5138,9 @@ setInterval(() =>{
     const outEl = document.getElementById('api-test-output');
     try {
       const data = await apiFetch('/api/reset', { method: 'DELETE' });
+      if (typeof saveOfflineQueue === 'function') saveOfflineQueue([]);
       resetLocalScoutingState();
+      if (typeof logAudit === 'function') logAudit('Deleted all D1 scouting data');
       if (statusEl) { statusEl.textContent = '✓ All D1 data deleted.'; statusEl.style.color = 'var(--green)'; }
       if (outEl) outEl.textContent = JSON.stringify(data, null, 2);
     } catch (err) {
@@ -5395,7 +5457,7 @@ setInterval(() =>{
     const email = (emailEl?.value || '').trim().toLowerCase();
     const name = (nameEl?.value || '').trim();
     const msgEl = document.getElementById('admin-users-msg');
-    if (!email || !email.includes('@')) {
+    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Enter a valid email address.'; }
       return;
     }
@@ -5407,8 +5469,8 @@ setInterval(() =>{
       });
       if (emailEl) emailEl.value = '';
       if (nameEl) nameEl.value = '';
+      await loadAdminUsers();
       if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Saved ' + email; }
-      loadAdminUsers();
     } catch (err) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '' + err.message; }
     }
@@ -6068,12 +6130,14 @@ setInterval(() =>{
       showQrModalMsg('Unsupported QR payload structure.', true);
       return false;
     }
-    if (obj.checksum) {
-      const core = { v: obj.v, submission_id: obj.submission_id, url: obj.url, body: obj.body };
-      if (fnv1aHex(JSON.stringify(core)) !== obj.checksum) {
-        showQrModalMsg('Checksum mismatch — QR payload may be corrupted.', true);
-        return false;
-      }
+    if (!obj.checksum || typeof obj.checksum !== 'string') {
+      showQrModalMsg('Missing checksum — QR payload may be corrupted.', true);
+      return false;
+    }
+    const core = { v: obj.v, submission_id: obj.submission_id, url: obj.url, body: obj.body };
+    if (fnv1aHex(JSON.stringify(core)) !== obj.checksum) {
+      showQrModalMsg('Checksum mismatch — QR payload may be corrupted.', true);
+      return false;
     }
     const body = { ...obj.body };
     if (body.data && typeof body.data === 'object' && !Array.isArray(body.data) && !body.data_json) {
@@ -7015,15 +7079,23 @@ setInterval(() =>{
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape') {
       const qrModal = document.getElementById('qr-backup-modal');
-      if (qrModal && qrModal.style.display !== 'none' && typeof closeQrBackupModal === 'function') closeQrBackupModal();
+      if (qrModal && qrModal.style.display !== 'none' && typeof closeQrBackupModal === 'function') {
+        closeQrBackupModal();
+        return;
+      }
       const modal = document.getElementById('delete-all-modal');
       if (modal && modal.style.display && modal.style.display !== 'none') {
         modal.style.display = 'none';
         return;
       }
+      document.querySelectorAll('#mainNav .nav-group.open').forEach(g => g.classList.remove('open'));
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
+      if (!isLoggedIn) return;
+      const qrModal = document.getElementById('qr-backup-modal');
+      const delModal = document.getElementById('delete-all-modal');
+      if ((qrModal && qrModal.style.display !== 'none') || (delModal && delModal.style.display && delModal.style.display !== 'none')) return;
       if (isViewActive('match')) saveScoutEntry();
       else if (isViewActive('pit')) savePitReport();
       else if (isViewActive('admin-builder')) saveScoutingForm();

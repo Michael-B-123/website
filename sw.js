@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v35';
+const CACHE = 'frc806-v36';
 const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js'];
 const NON_CORE_ASSETS = [
@@ -22,7 +22,15 @@ function isCacheableResponse(res, pathname) {
 
 function isBadNetworkResponse(res, pathname) {
   if (!res) return true;
+  if (res.status === 0 || res.type === 'opaque') return true;
   if (res.status >= 500) return true;
+  if (res.redirected && res.url && self.location && self.location.origin) {
+    try {
+      if (new URL(res.url).origin !== self.location.origin) return true;
+    } catch (_) {
+      return true;
+    }
+  }
   const ct = (res.headers.get('content-type') || '').toLowerCase();
   if (NON_HTML_EXT_RE.test(pathname) && ct.includes('text/html')) return true;
   return false;
@@ -103,11 +111,12 @@ self.addEventListener('message', e => {
 self.addEventListener('install', e => {
   e.waitUntil(
     (async () => {
+      const existed = await caches.has(CACHE).catch(() => false);
       const cache = await caches.open(CACHE);
       const coreResults = await Promise.allSettled(CORE_ASSETS.map(asset => fetchAndCacheAsset(cache, asset)));
       const coreFailure = coreResults.find(r => r.status === 'rejected');
       if (coreFailure) {
-        await caches.delete(CACHE).catch(() => {});
+        if (!existed) await caches.delete(CACHE).catch(() => {});
         throw coreFailure.reason;
       }
       await Promise.allSettled(NON_CORE_ASSETS.map(asset => fetchAndCacheAsset(cache, asset)));

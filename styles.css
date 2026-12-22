@@ -231,6 +231,8 @@
       display: block;
       width: 100%;
       height: auto;
+    }
+    #wbCanvas, .field-draw-canvas {
       cursor: crosshair;
       touch-action: none;
     }
