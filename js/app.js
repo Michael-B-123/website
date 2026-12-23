@@ -315,7 +315,6 @@
       autoTowerSubtract: 'autoTowerPoints'
     },
     picklistSeasonal: {
-      climbBonusPerRank: 10,
       defScoreCutoff: -5,
       trendDeltaThreshold: 2
     },
@@ -342,7 +341,7 @@
     top16Cutoff: 16,
     top32Cutoff: 32,
     reliabilityBonusMax: 20,
-    defaultWeights: { opr: 1, auto: 0, climb: 0, rel: 0 }
+    defaultWeights: { opr: 1, auto: 0, rel: 0 }
   };
 
   function deepClone(obj) {
@@ -397,7 +396,7 @@
       }
     });
     if (raw.defaultWeights && typeof raw.defaultWeights === 'object') {
-      ['opr', 'auto', 'climb', 'rel'].forEach(wk => {
+      ['opr', 'auto', 'rel'].forEach(wk => {
         const n = Number(raw.defaultWeights[wk]);
         if (Number.isFinite(n)) base.defaultWeights[wk] = n;
       });
@@ -3485,9 +3484,8 @@ async function saveScoutingForm() {
       const defScore = getTeamDefenseScore(t.num, ev, medDpr);
       const ccwmVal = Number.isFinite(ccwmMap['frc' + t.num]) ? ccwmMap['frc' + t.num] : null;
       const derivedVal = getTeamDerivedOpr(t.num, oprVal, ev);
-      const climbPts = mc.rank >0 ? mc.rank * climbPerRank : 0;
       const relBonus = rel !== null ? (rel / 100) * relBonusMax : 0;
-      const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (climbPts * wClimb) + (relBonus * wRel);
+      const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (relBonus * wRel);
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -Infinity);
       const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, rel, derivedVal, autoVal: split.auto, teleVal: split.tele, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
 
@@ -3591,11 +3589,10 @@ async function saveScoutingForm() {
     dnpEl.innerHTML = renderList(dnp, 'No DNP teams.', true);
   }
   function resetPicklistWeights() {
-    const dw = getGlobalTuning().defaultWeights || { opr: 1, auto: 0, climb: 0, rel: 0 };
+    const dw = getGlobalTuning().defaultWeights || { opr: 1, auto: 0, rel: 0 };
     const defaults = {
       'pw-opr': String(dw.opr ?? 1),
       'pw-auto': String(dw.auto ?? 0),
-      'pw-climb': String(dw.climb ?? 0),
       'pw-rel': String(dw.rel ?? 0)
     };
     Object.entries(defaults).forEach(([id, v]) =>{ const el = document.getElementById(id); if (el) el.value = v; });
@@ -7980,7 +7977,6 @@ setInterval(() =>{
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Defense Score Cutoff<input type="number" step="0.5" value="${escHtml(ps.defScoreCutoff ?? -5)}" oninput="updateSeasonPicklistVal('defScoreCutoff', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Trend Delta Threshold<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Climb Bonus Per Rank<input type="number" step="1" value="${escHtml(ps.climbBonusPerRank ?? 10)}" oninput="updateSeasonPicklistVal('climbBonusPerRank', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Trend Min Matches<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Trend Window<input type="number" min="1" value="${escHtml(gt.trendWindow)}" oninput="updateGlobalTuningVal('trendWindow', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Reliability Recent Count<input type="number" min="0" value="${escHtml(gt.reliabilityRecentCount)}" oninput="updateGlobalTuningVal('reliabilityRecentCount', this.value)" /></label>
@@ -7992,7 +7988,6 @@ setInterval(() =>{
             <label style="font-size:0.82rem; margin:0;">Reliability Bonus Max<input type="number" min="0" value="${escHtml(gt.reliabilityBonusMax)}" oninput="updateGlobalTuningVal('reliabilityBonusMax', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Default Weight: OPR<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Default Weight: Auto<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.auto ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.auto', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Default Weight: Climb<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.climb ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.climb', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Default Weight: Rel<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.rel ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.rel', this.value)" /></label>
           </div>
         </div>
