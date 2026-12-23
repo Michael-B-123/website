@@ -7627,8 +7627,10 @@ setInterval(() =>{
       showGlobalError(`Season "${key}" already exists.`);
       return;
     }
+    const labelRaw = prompt(`Display name for "${key}" (optional, e.g. ${key} REBUILT):`, '');
+    if (labelRaw === null) return;
     const base = deepClone(DEFAULT_SEASON_2026);
-    base.label = key;
+    base.label = labelRaw.trim() || key;
     seasonConfigs[key] = base;
     activeSeasonKey = key;
     persistSeasonCache();
@@ -7677,8 +7679,14 @@ setInterval(() =>{
     refreshDependentViews();
   }
   function updateSeasonLabel(val) {
-    getActiveSeasonConfig().label = String(val || '').trim() || activeSeasonKey;
+    const label = String(val || '').trim() || activeSeasonKey;
+    getActiveSeasonConfig().label = label;
     persistSeasonCache();
+    const sel = document.getElementById('season-select');
+    if (sel) {
+      const opt = [...sel.options].find(o => o.value === activeSeasonKey);
+      if (opt) opt.textContent = `${activeSeasonKey} — ${label}`;
+    }
   }
   function addSeasonScoringRule() {
     const cfg = getActiveSeasonConfig();
