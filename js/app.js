@@ -8013,6 +8013,7 @@ setInterval(() =>{
             <p class="muted" style="font-size:0.86rem; margin:0;">Customize scoring rules, analytics field bindings, OPR blending, picklist cutoffs, and simulation defaults per season.</p>
           </div>
           <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0;">Import JSON <input type="file" id="season-import-file" accept=".json,application/json" onchange="importSeasonConfigJSON(this)" class="sr-only" /></label>
             <button type="button" class="btn btn-sm" onclick="saveSeasonConfigToD1()">Save Season Config</button>
           </div>
         </div>
@@ -8035,5 +8036,68 @@ setInterval(() =>{
     `;
     updateSeasonTestPreview();
     updateSeasonBlendPreview();
+  }
+
+  function importSeasonConfigJSON(input) {
+    const file = input?.files?.[0];
+    if (!file) return;
+    const msgEl = document.getElementById('season-save-msg');
+    const reader = new FileReader();
+    reader.onerror = () => {
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Failed to read JSON file.'; }
+      input.value = '';
+    };
+    reader.onload = e => {
+      try {
+        const raw = JSON.parse(e.target.result);
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          throw new Error('Config JSON must be an object.');
+        }
+        const wrapper = (raw.seasonConfig && typeof raw.seasonConfig === 'object' && !Array.isArray(raw.seasonConfig)) ? raw.seasonConfig : raw;
+        const cfgsObj = (wrapper.seasonConfigs && typeof wrapper.seasonConfigs === 'object' && !Array.isArray(wrapper.seasonConfigs))
+          ? wrapper.seasonConfigs
+          : ((wrapper.season_configs && typeof wrapper.season_configs === 'object' && !Array.isArray(wrapper.season_configs)) ? wrapper.season_configs : null);
+        const gtObj = (wrapper.globalTuning && typeof wrapper.globalTuning === 'object' && !Array.isArray(wrapper.globalTuning))
+          ? wrapper.globalTuning
+          : ((wrapper.global_tuning && typeof wrapper.global_tuning === 'object' && !Array.isArray(wrapper.global_tuning)) ? wrapper.global_tuning : null);
+        const activeKey = typeof wrapper.activeSeason === 'string' ? wrapper.activeSeason.trim()
+          : (typeof wrapper.active_season === 'string' ? wrapper.active_season.trim() : '');
+        let summary = '';
+        if (cfgsObj && Object.keys(cfgsObj).length) {
+          const next = {};
+          Object.entries(cfgsObj).forEach(([k, v]) => {
+            if (typeof k === 'string' && k.trim()) next[k.trim()] = mergeSeasonConfig(v);
+          });
+          if (!Object.keys(next).length) throw new Error('No valid season presets found in seasonConfigs.');
+          seasonConfigs = next;
+          if (activeKey && seasonConfigs[activeKey]) activeSeasonKey = activeKey;
+          else if (!seasonConfigs[activeSeasonKey]) activeSeasonKey = Object.keys(seasonConfigs)[0];
+          if (gtObj) globalTuning = mergeGlobalTuning(gtObj);
+          summary = `Imported ${Object.keys(next).length} season preset(s) (active: "${activeSeasonKey}"). Click Save Season Config to persist in D1.`;
+        } else if (Array.isArray(wrapper.scoringRules) || wrapper.bindings || wrapper.tbaCoprKeys || wrapper.picklistSeasonal || wrapper.sim) {
+          const targetKey = (typeof wrapper.key === 'string' && wrapper.key.trim()) ? wrapper.key.trim() : activeSeasonKey;
+          seasonConfigs[targetKey] = mergeSeasonConfig(wrapper);
+          activeSeasonKey = targetKey;
+          if (gtObj) globalTuning = mergeGlobalTuning(gtObj);
+          summary = `Imported season preset into "${targetKey}". Click Save Season Config to persist in D1.`;
+        } else if (gtObj) {
+          globalTuning = mergeGlobalTuning(gtObj);
+          summary = 'Imported global tuning settings. Click Save Season Config to persist in D1.';
+        } else {
+          throw new Error('Unrecognized JSON format. Expected seasonConfigs, scoringRules/bindings, or globalTuning.');
+        }
+        persistSeasonCache();
+        if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+        renderSeasonConfig();
+        refreshDependentViews();
+        const afterMsg = document.getElementById('season-save-msg');
+        if (afterMsg) { afterMsg.style.color = 'var(--green)'; afterMsg.textContent = summary; }
+      } catch (err) {
+        if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Import failed: ' + (err?.message || 'Invalid JSON file.'); }
+      } finally {
+        input.value = '';
+      }
+    };
+    reader.readAsText(file);
   }
 
