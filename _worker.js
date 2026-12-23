@@ -1203,6 +1203,12 @@ async function handleSettings(request, env) {
     const lockedEvents = map.locked_events
       ? parseJsonColumn(map.locked_events, 'app_settings.locked_events', 'array')
       : [];
+    const seasonConfigs = map.season_configs
+      ? parseJsonColumn(map.season_configs, 'app_settings.season_configs', 'object')
+      : null;
+    const globalTuning = map.global_tuning
+      ? parseJsonColumn(map.global_tuning, 'app_settings.global_tuning', 'object')
+      : null;
     const rawFormVer = parseInt(map.form_version || '1', 10);
     const formVersion = Number.isFinite(rawFormVer) && rawFormVer >= 1 ? rawFormVer : 1;
     return jsonOk({
@@ -1215,14 +1221,17 @@ async function handleSettings(request, env) {
       scouting_metrics_updated_at: map.scouting_metrics_updated_at || '',
       form_version: formVersion,
       leaderboard_cols: leaderboardCols,
-      locked_events: lockedEvents
+      locked_events: lockedEvents,
+      active_season: map.active_season || null,
+      season_configs: seasonConfigs,
+      global_tuning: globalTuning
     });
   }
   if (request.method === 'POST') {
     const { body, error } = await parseJsonBody(request);
     if (error) return error;
     const hasLeadFields = body.leaderboard_cols !== undefined || body.scouting_metrics !== undefined;
-    const hasAdminFields = body.active_event !== undefined || body.events !== undefined || body.theme_color !== undefined || body.theme_mode !== undefined || body.locked_events !== undefined;
+    const hasAdminFields = body.active_event !== undefined || body.events !== undefined || body.theme_color !== undefined || body.theme_mode !== undefined || body.locked_events !== undefined || body.active_season !== undefined || body.season_configs !== undefined || body.global_tuning !== undefined;
     if (hasLeadFields && !hasAdminFields) {
       if (!(await isLeadOrAdminEmail(email, env))) {
         return jsonErr('Scouting Lead or Admin access required to update form or leaderboard settings.', 403);
@@ -1322,6 +1331,53 @@ async function handleSettings(request, env) {
       const lockedJson = JSON.stringify(cleanLocked);
       if (exceedsMaxBytes(lockedJson)) return jsonErr('locked_events exceeds maximum allowed size of 256 KB.', 413);
       stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('locked_events', lockedJson));
+    }
+    const containsForbiddenKey = (val, depth = 0) => {
+      if (depth > 16 || val === null || typeof val !== 'object') return false;
+      if (Array.isArray(val)) return val.some(item => containsForbiddenKey(item, depth + 1));
+      for (const k of Object.keys(val)) {
+        if (FORBIDDEN_KEYS.has(k)) return true;
+        if (containsForbiddenKey(val[k], depth + 1)) return true;
+      }
+      return false;
+    };
+    if (body.active_season !== undefined) {
+      if (body.active_season === null) {
+        stmts.push(env.DB.prepare('DELETE FROM app_settings WHERE key = ?').bind('active_season'));
+      } else {
+        if (typeof body.active_season !== 'string') return jsonErr('active_season must be a string.', 400);
+        const seasonKey = body.active_season.trim();
+        if (!seasonKey || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(seasonKey)) {
+          return jsonErr('Invalid active_season format.', 400);
+        }
+        stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('active_season', seasonKey));
+      }
+    }
+    if (body.season_configs !== undefined) {
+      if (body.season_configs === null) {
+        stmts.push(env.DB.prepare('DELETE FROM app_settings WHERE key = ?').bind('season_configs'));
+      } else {
+        if (!isPlainObject(body.season_configs)) return jsonErr('season_configs must be a plain object.', 400);
+        if (containsForbiddenKey(body.season_configs)) {
+          return jsonErr('Forbidden key detected in season_configs.', 400);
+        }
+        const scJson = JSON.stringify(body.season_configs);
+        if (exceedsMaxBytes(scJson)) return jsonErr('season_configs exceeds maximum allowed size of 256 KB.', 413);
+        stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('season_configs', scJson));
+      }
+    }
+    if (body.global_tuning !== undefined) {
+      if (body.global_tuning === null) {
+        stmts.push(env.DB.prepare('DELETE FROM app_settings WHERE key = ?').bind('global_tuning'));
+      } else {
+        if (!isPlainObject(body.global_tuning)) return jsonErr('global_tuning must be a plain object.', 400);
+        if (containsForbiddenKey(body.global_tuning)) {
+          return jsonErr('Forbidden key detected in global_tuning.', 400);
+        }
+        const gtJson = JSON.stringify(body.global_tuning);
+        if (exceedsMaxBytes(gtJson)) return jsonErr('global_tuning exceeds maximum allowed size of 256 KB.', 413);
+        stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('global_tuning', gtJson));
+      }
     }
     if (!stmts.length) return jsonErr('No valid settings fields provided.', 400);
     await env.DB.batch(stmts);

@@ -274,6 +274,213 @@
       }
     });
   }
+  const DEFAULT_SEASON_2026 = {
+    label: '2026 REBUILT',
+    scoringRules: [
+      { id: 'auto_fuel', label: 'Auto Fuel', phase: 'auto', field: 'Balls in auton', type: 'per_unit', weight: 1 },
+      { id: 'tele_fuel', label: 'Teleop Fuel', phase: 'teleop', field: 'Balls in teleop', type: 'per_unit', weight: 1 },
+      { id: 'auto_climb', label: 'Auto Climb', phase: 'auto', field: 'Auto Climb', type: 'option_map', optionPoints: { 'Level 1': 15 } },
+      { id: 'end_climb', label: 'Endgame Climb', phase: 'teleop', field: 'Endgame Climb', type: 'option_map', optionPoints: { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 } }
+    ],
+    bindings: {
+      problemsField: 'Had problems?',
+      problemsYesValue: 'Yes',
+      mainRoleField: 'Main Role',
+      offenseRoleValue: 'Shooting',
+      defenseRoleValue: 'Defense/Ferry',
+      endClimbField: 'Endgame Climb',
+      autoClimbField: 'Auto Climb',
+      climbRanks: { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 },
+      autoPathField: 'Autonomous Path Drawing',
+      hasAutoField: 'Has an auton?',
+      speedField: 'Speed',
+      driverSkillField: 'Driver effectiveness',
+      drivetrainField: 'Drivetrain Type',
+      mechanismField: 'Shooter type',
+      mechanismNoneValue: 'No shooter',
+      pitCanScoreField: 'Can Score?',
+      pitCapsField: 'Scoring Capabilities',
+      pitPrimaryCapValue: 'Shooting',
+      pitThroughputField: 'Est. Balls Per Second (BPS)',
+      pitMaxClimbField: 'Max Climb Level',
+      pitBpsHighThreshold: 3,
+      pitBpsLowThreshold: 1,
+      pitLowTeleopThreshold: 8,
+      pitHighTeleopThreshold: 25
+    },
+    tbaCoprKeys: {
+      auto: ['Hub Auto Fuel Count', 'autoTowerPoints'],
+      teleop: ['Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'endgameTowerPoints'],
+      totalTowerFallback: 'totalTowerPoints',
+      autoTowerSubtract: 'autoTowerPoints'
+    },
+    picklistSeasonal: {
+      climbBonusPerRank: 10,
+      defScoreCutoff: -5,
+      trendDeltaThreshold: 2
+    },
+    sim: {
+      autoClimbChance: 0.25,
+      pitThroughputDivisor: 14,
+      autoPrimaryMin: 0,
+      autoPrimaryMax: 30,
+      telePrimaryMin: 0,
+      telePrimaryMax: 120
+    }
+  };
+  const DEFAULT_GLOBAL_TUNING = {
+    oprBlendMaxWeight: 0.5,
+    oprBlendRampMatches: 6,
+    oprBlendSource: 'tba_or_sb',
+    oprBlendCurve: 'linear',
+    trendMinMatches: 3,
+    trendWindow: 3,
+    reliabilityRecentCount: 4,
+    reliabilityRecentWeight: 2,
+    dnpProblemThreshold: 2,
+    dnpReliabilityThreshold: 65,
+    top16Cutoff: 16,
+    top32Cutoff: 32,
+    reliabilityBonusMax: 20,
+    defaultWeights: { opr: 1, auto: 0, climb: 0, rel: 0 }
+  };
+
+  function deepClone(obj) {
+    return JSON.parse(JSON.stringify(obj));
+  }
+  function mergeSeasonConfig(raw) {
+    const base = deepClone(DEFAULT_SEASON_2026);
+    if (!raw || typeof raw !== 'object') return base;
+    if (typeof raw.label === 'string' && raw.label.trim()) base.label = raw.label.trim();
+    if (Array.isArray(raw.scoringRules)) {
+      base.scoringRules = raw.scoringRules.map((r, i) => ({
+        id: String(r?.id || `rule_${i + 1}`),
+        label: String(r?.label || r?.field || `Rule ${i + 1}`),
+        phase: r?.phase === 'auto' ? 'auto' : 'teleop',
+        field: String(r?.field || ''),
+        type: r?.type === 'option_map' ? 'option_map' : 'per_unit',
+        weight: Number.isFinite(Number(r?.weight)) ? Number(r.weight) : 1,
+        optionPoints: (r?.optionPoints && typeof r.optionPoints === 'object' && !Array.isArray(r.optionPoints)) ? { ...r.optionPoints } : {}
+      }));
+    }
+    if (raw.bindings && typeof raw.bindings === 'object') {
+      base.bindings = { ...base.bindings, ...raw.bindings };
+      if (raw.bindings.climbRanks && typeof raw.bindings.climbRanks === 'object' && !Array.isArray(raw.bindings.climbRanks)) {
+        base.bindings.climbRanks = { ...raw.bindings.climbRanks };
+      }
+    }
+    if (raw.tbaCoprKeys && typeof raw.tbaCoprKeys === 'object') {
+      base.tbaCoprKeys = { ...base.tbaCoprKeys, ...raw.tbaCoprKeys };
+      if (Array.isArray(raw.tbaCoprKeys.auto)) base.tbaCoprKeys.auto = raw.tbaCoprKeys.auto.map(k => String(k || '').trim()).filter(Boolean);
+      if (Array.isArray(raw.tbaCoprKeys.teleop)) base.tbaCoprKeys.teleop = raw.tbaCoprKeys.teleop.map(k => String(k || '').trim()).filter(Boolean);
+    }
+    if (raw.picklistSeasonal && typeof raw.picklistSeasonal === 'object') {
+      base.picklistSeasonal = { ...base.picklistSeasonal, ...raw.picklistSeasonal };
+    }
+    if (raw.sim && typeof raw.sim === 'object') {
+      base.sim = { ...base.sim, ...raw.sim };
+    }
+    return base;
+  }
+  function mergeGlobalTuning(raw) {
+    const base = deepClone(DEFAULT_GLOBAL_TUNING);
+    if (!raw || typeof raw !== 'object') return base;
+    Object.keys(base).forEach(k => {
+      if (k === 'defaultWeights') return;
+      if (raw[k] !== undefined && raw[k] !== null && raw[k] !== '') {
+        if (typeof base[k] === 'number') {
+          const n = Number(raw[k]);
+          if (Number.isFinite(n)) base[k] = n;
+        } else {
+          base[k] = String(raw[k]);
+        }
+      }
+    });
+    if (raw.defaultWeights && typeof raw.defaultWeights === 'object') {
+      ['opr', 'auto', 'climb', 'rel'].forEach(wk => {
+        const n = Number(raw.defaultWeights[wk]);
+        if (Number.isFinite(n)) base.defaultWeights[wk] = n;
+      });
+    }
+    return base;
+  }
+
+  let activeSeasonKey = '2026';
+  let seasonConfigs = { '2026': deepClone(DEFAULT_SEASON_2026) };
+  let globalTuning = deepClone(DEFAULT_GLOBAL_TUNING);
+  try {
+    const cachedKey = localStorage.getItem('frc806_active_season');
+    const cachedCfg = lsGetJson('frc806_season_configs', null);
+    const cachedGt = lsGetJson('frc806_global_tuning', null);
+    if (cachedCfg && typeof cachedCfg === 'object' && Object.keys(cachedCfg).length) {
+      seasonConfigs = {};
+      Object.entries(cachedCfg).forEach(([k, v]) => { seasonConfigs[k] = mergeSeasonConfig(v); });
+    }
+    if (cachedKey && seasonConfigs[cachedKey]) activeSeasonKey = cachedKey;
+    else if (!seasonConfigs[activeSeasonKey]) activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
+    if (cachedGt && typeof cachedGt === 'object') globalTuning = mergeGlobalTuning(cachedGt);
+  } catch (_) {}
+
+  function persistSeasonCache() {
+    try {
+      localStorage.setItem('frc806_active_season', activeSeasonKey);
+      lsSetJson('frc806_season_configs', seasonConfigs);
+      lsSetJson('frc806_global_tuning', globalTuning);
+    } catch (_) {}
+  }
+  function getActiveSeasonConfig() {
+    if (!seasonConfigs || typeof seasonConfigs !== 'object') seasonConfigs = { '2026': deepClone(DEFAULT_SEASON_2026) };
+    if (!seasonConfigs[activeSeasonKey]) {
+      const firstKey = Object.keys(seasonConfigs)[0];
+      if (firstKey) activeSeasonKey = firstKey;
+      else seasonConfigs['2026'] = deepClone(DEFAULT_SEASON_2026);
+    }
+    return seasonConfigs[activeSeasonKey] || DEFAULT_SEASON_2026;
+  }
+  function getGlobalTuning() {
+    return globalTuning || DEFAULT_GLOBAL_TUNING;
+  }
+  function readFieldVal(details, fieldName) {
+    if (!fieldName) return undefined;
+    return details && typeof details === 'object' ? details[fieldName] : undefined;
+  }
+  function evaluateMatchScore(details, cfg) {
+    const sc = cfg || getActiveSeasonConfig();
+    const rules = Array.isArray(sc.scoringRules) ? sc.scoringRules : [];
+    const d = normalizeDetails(details);
+    let auto = 0;
+    let tele = 0;
+    const breakdown = [];
+    for (const rule of rules) {
+      if (!rule || !rule.field) continue;
+      const raw = readFieldVal(d, rule.field);
+      let pts = 0;
+      if (rule.type === 'option_map') {
+        const key = raw === undefined || raw === null ? '' : String(raw).trim();
+        const optMap = rule.optionPoints && typeof rule.optionPoints === 'object' ? rule.optionPoints : {};
+        if (key && Object.hasOwn(optMap, key)) {
+          const p = Number(optMap[key]);
+          pts = Number.isFinite(p) ? p : 0;
+        }
+      } else {
+        const w = Number.isFinite(Number(rule.weight)) ? Number(rule.weight) : 1;
+        pts = toFiniteNonNeg(raw) * w;
+      }
+      if (rule.phase === 'auto') auto += pts;
+      else tele += pts;
+      breakdown.push({ label: rule.label || rule.field, phase: rule.phase || 'teleop', points: pts });
+    }
+    return { auto, tele, total: auto + tele, breakdown };
+  }
+  function computeBlendWeight(officialMatches, tuning) {
+    const gt = tuning || getGlobalTuning();
+    const maxW = Math.max(0, Math.min(1, Number.isFinite(Number(gt.oprBlendMaxWeight)) ? Number(gt.oprBlendMaxWeight) : 0.5));
+    const ramp = Math.max(1, Number.isFinite(Number(gt.oprBlendRampMatches)) ? Number(gt.oprBlendRampMatches) : 6);
+    const ratio = Math.min(1, Math.max(0, officialMatches / ramp));
+    const curved = gt.oprBlendCurve === 'sqrt' ? Math.sqrt(ratio) : ratio;
+    return maxW * curved;
+  }
+
   function isPracticeMatch(matchStr) {
     return String(matchStr || '').trim().toUpperCase().startsWith('PR');
   }
@@ -283,23 +490,24 @@
   function getTeamScoutStats(teamNum) {
     const rows = getTeamOfficialMatches(teamNum);
     if (!rows.length) return { count: 0, avg: null, stdDev: null, autoAvg: null, teleAvg: null, trend: null, trendDelta: 0, series: [] };
-    const sorted = [...rows].sort((a, b) => matchSortKey(a.match) - matchSortKey(b.match));
-    const climbPts = { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 };
+    const cfg = getActiveSeasonConfig();
+    const gt = getGlobalTuning();
+    const b = cfg.bindings || {};
+    const probField = b.problemsField;
+    const probYes = b.problemsYesValue || 'Yes';
+    const sorted = [...rows].sort((a, bRow) => matchSortKey(a.match) - matchSortKey(bRow.match));
     const scores = [], autos = [], teles = [], series = [];
     sorted.forEach((m, idx) =>{
       const d = normalizeDetails(m.details);
-      const autoBalls = toFiniteNonNeg(d['Balls in auton']);
-      const teleBalls = toFiniteNonNeg(d['Balls in teleop']);
-      const autoClimb = d['Auto Climb'] === 'Level 1' ? 15 : 0;
-      const endClimbKey = d['Endgame Climb'];
-      const endClimb = (typeof endClimbKey === 'string' && Object.hasOwn(climbPts, endClimbKey)) ? climbPts[endClimbKey] : 0;
-      const a = autoBalls + autoClimb;
-      const t = teleBalls + endClimb;
-      const tot = a + t;
+      const evScore = evaluateMatchScore(d, cfg);
+      const a = evScore.auto;
+      const t = evScore.tele;
+      const tot = evScore.total;
       autos.push(a);
       teles.push(t);
       scores.push(tot);
-      series.push({ match: String(m.match || `#${idx + 1}`), auto: a, tele: t, total: tot, hadProblem: d['Had problems?'] === 'Yes' });
+      const hadProblem = probField ? String(readFieldVal(d, probField) || '') === probYes : false;
+      series.push({ match: String(m.match || `#${idx + 1}`), auto: a, tele: t, total: tot, hadProblem });
     });
     const avg = scores.reduce((s, v) =>s + v, 0) / scores.length;
     const autoAvg = autos.reduce((s, v) =>s + v, 0) / autos.length;
@@ -307,11 +515,14 @@
     const variance = scores.reduce((s, v) =>s + (v - avg) ** 2, 0) / scores.length;
     const stdDev = Math.sqrt(variance);
     let trend = null, trendDelta = 0;
-    if (scores.length >= 3) {
-      const recent = scores.slice(-3);
-      const recentAvg = (recent[0] + recent[1] + recent[2]) / 3;
+    const trendMin = Math.max(2, Number(gt.trendMinMatches) || 3);
+    const trendWin = Math.max(1, Number(gt.trendWindow) || 3);
+    const trendCut = Math.max(0, Number(cfg.picklistSeasonal?.trendDeltaThreshold ?? 2));
+    if (scores.length >= trendMin) {
+      const recent = scores.slice(-trendWin);
+      const recentAvg = recent.reduce((s, v) => s + v, 0) / recent.length;
       trendDelta = recentAvg - avg;
-      trend = trendDelta >2 ? 'up' : (trendDelta < -2 ? 'down' : 'flat');
+      trend = trendDelta > trendCut ? 'up' : (trendDelta < -trendCut ? 'down' : 'flat');
     }
     return { count: sorted.length, avg, stdDev, autoAvg, teleAvg, trend, trendDelta, series };
   }
@@ -320,20 +531,32 @@
     return { count: st.count, avg: st.avg };
   }
   function getTeamMaxClimb(teamNum) {
+    const cfg = getActiveSeasonConfig();
+    const b = cfg.bindings || {};
+    const endField = b.endClimbField;
+    const autoField = b.autoClimbField;
+    if (!endField && !autoField) return { rank: -1, label: '—' };
+    const ranks = (b.climbRanks && typeof b.climbRanks === 'object') ? b.climbRanks : {};
+    const rankToLabel = {};
+    Object.entries(ranks).forEach(([lbl, rnk]) => {
+      const n = Number(rnk);
+      if (Number.isFinite(n)) rankToLabel[n] = lbl;
+    });
     const rows = getTeamOfficialMatches(teamNum);
-    const ranks = { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 };
-    const labels = ['None', 'Level 1', 'Level 2', 'Level 3'];
     let best = -1;
+    let bestLabel = '—';
     rows.forEach(m =>{
       const d = normalizeDetails(m.details);
-      const endKey = d['Endgame Climb'];
-      const autoKey = d['Auto Climb'];
-      const rEnd = (typeof endKey === 'string' && Object.hasOwn(ranks, endKey)) ? ranks[endKey] : NaN;
-      const rAuto = (typeof autoKey === 'string' && Object.hasOwn(ranks, autoKey)) ? ranks[autoKey] : NaN;
-      if (Number.isFinite(rEnd) && rEnd > best) best = rEnd;
-      if (Number.isFinite(rAuto) && rAuto > best) best = rAuto;
+      [endField, autoField].forEach(fn => {
+        if (!fn) return;
+        const val = readFieldVal(d, fn);
+        if (typeof val === 'string' && Object.hasOwn(ranks, val)) {
+          const r = Number(ranks[val]);
+          if (Number.isFinite(r) && r > best) { best = r; bestLabel = rankToLabel[r] || val; }
+        }
+      });
     });
-    return best >= 0 ? { rank: best, label: labels[best] } : { rank: -1, label: '—' };
+    return best >= 0 ? { rank: best, label: bestLabel } : { rank: -1, label: '—' };
   }
   function matchSortKey(matchStr) {
     const s = String(matchStr || '').trim().toUpperCase();
@@ -352,29 +575,40 @@
     return tier * 100000 + num;
   }
   function getTeamReliability(teamNum) {
+    const b = getActiveSeasonConfig().bindings || {};
+    const probField = b.problemsField;
+    if (!probField) return null;
+    const probYes = b.problemsYesValue || 'Yes';
+    const gt = getGlobalTuning();
+    const recentCount = Math.max(0, Number(gt.reliabilityRecentCount) || 4);
+    const recentW = Math.max(1, Number(gt.reliabilityRecentWeight) || 2);
     const rows = getTeamOfficialMatches(teamNum);
     if (!rows.length) return null;
-    const sorted = [...rows].sort((a, b) => matchSortKey(a.match) - matchSortKey(b.match));
+    const sorted = [...rows].sort((a, bRow) => matchSortKey(a.match) - matchSortKey(bRow.match));
     let okW = 0, totW = 0;
     sorted.forEach((m, idx) =>{
-      const w = idx >= sorted.length - 4 ? 2 : 1;
+      const w = idx >= sorted.length - recentCount ? recentW : 1;
       totW += w;
-      if (normalizeDetails(m.details)['Had problems?'] !== 'Yes') okW += w;
+      if (String(readFieldVal(normalizeDetails(m.details), probField) || '') !== probYes) okW += w;
     });
     return totW ? (okW / totW) * 100 : null;
   }
   function getTeamDriverSkill(teamNum) {
+    const field = (getActiveSeasonConfig().bindings || {}).driverSkillField;
+    if (!field) return null;
     const vals = getTeamOfficialMatches(teamNum)
-      .map(m => toFiniteNonNeg(normalizeDetails(m.details)['Driver effectiveness']))
+      .map(m => toFiniteNonNeg(readFieldVal(normalizeDetails(m.details), field)))
       .filter(v => Number.isFinite(v) && v > 0);
     if (!vals.length) return null;
     return vals.reduce((a, b) => a + b, 0) / vals.length;
   }
   function getTeamSpeedAvg(teamNum) {
+    const field = (getActiveSeasonConfig().bindings || {}).speedField;
+    if (!field) return null;
     const legacy = { 'Very fast': 5, 'Fast': 4, 'Average': 3, 'Slow': 2, 'Very Slow': 1 };
     const vals = getTeamOfficialMatches(teamNum)
       .map(m =>{
-        const raw = normalizeDetails(m.details)['Speed'];
+        const raw = readFieldVal(normalizeDetails(m.details), field);
         if (typeof raw === 'string' && Object.hasOwn(legacy, raw)) return legacy[raw];
         return toFiniteNonNeg(raw);
       })
@@ -384,41 +618,71 @@
   }
   function getTeamDerivedOpr(teamNum, oprVal, ev) {
     const sc = getTeamScoutAvg(teamNum);
+    const gt = getGlobalTuning();
+    const src = gt.oprBlendSource || 'tba_or_sb';
+    if (src === 'scouting_only') return sc.avg;
     const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
     const sbEpa = tbaStatsCache[activeEv]?.statbotics?.[String(teamNum)]?.total;
-    const extVal = (oprVal !== null && Number.isFinite(oprVal)) ? oprVal : (Number.isFinite(sbEpa) ? sbEpa : null);
+    let extVal = null;
+    if (src === 'tba_only') {
+      extVal = (oprVal !== null && Number.isFinite(oprVal)) ? oprVal : null;
+    } else if (src === 'sb_only') {
+      extVal = Number.isFinite(sbEpa) ? sbEpa : null;
+    } else {
+      extVal = (oprVal !== null && Number.isFinite(oprVal)) ? oprVal : (Number.isFinite(sbEpa) ? sbEpa : null);
+    }
     if (extVal === null) return sc.avg;
     if (sc.avg === null) return extVal;
     const officialMatches = getTeamOfficialMatches(teamNum).length;
-    const w = Math.min(0.5, officialMatches / 6);
+    const w = computeBlendWeight(officialMatches, gt);
     return (1 - w) * sc.avg + w * extVal;
   }
   function getTeamDerivedSplit(teamNum, ev) {
     const st = getTeamScoutStats(teamNum);
+    const gt = getGlobalTuning();
+    const src = gt.oprBlendSource || 'tba_or_sb';
+    if (src === 'scouting_only') return { auto: st.autoAvg, tele: st.teleAvg };
+    const cfg = getActiveSeasonConfig();
+    const coprCfg = cfg.tbaCoprKeys || {};
+    const autoKeys = Array.isArray(coprCfg.auto) ? coprCfg.auto : [];
+    const teleKeys = Array.isArray(coprCfg.teleop) ? coprCfg.teleop : [];
+    const totTowerKey = coprCfg.totalTowerFallback || '';
+    const autoTowerSubKey = coprCfg.autoTowerSubtract || '';
     const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
     const coprs = tbaStatsCache[activeEv]?.coprs || {};
     const sb = tbaStatsCache[activeEv]?.statbotics?.[String(teamNum)] || null;
     const tk = 'frc' + teamNum;
-    const autoFuel = coprs['Hub Auto Fuel Count']?.[tk];
-    const autoTower = coprs['autoTowerPoints']?.[tk];
-    const teleFuel = coprs['Hub Teleop Fuel Count']?.[tk];
-    const endFuel = coprs['Hub Endgame Fuel Count']?.[tk];
-    const endTower = coprs['endgameTowerPoints']?.[tk];
-    const totTower = coprs['totalTowerPoints']?.[tk];
-    const coprAuto = Number.isFinite(autoFuel)
-      ? autoFuel + (Number.isFinite(autoTower) ? autoTower : 0)
-      : null;
-    const coprTele = Number.isFinite(teleFuel)
-      ? teleFuel +
-        (Number.isFinite(endFuel) ? endFuel : 0) +
-        (Number.isFinite(endTower)
-          ? endTower
-          : (Number.isFinite(totTower) ? Math.max(0, totTower - (Number.isFinite(autoTower) ? autoTower : 0)) : 0))
-      : null;
-    const extAuto = coprAuto !== null ? coprAuto : (Number.isFinite(sb?.auto) ? sb.auto : null);
-    const extTele = coprTele !== null ? coprTele : (Number.isFinite(sb?.teleop) ? sb.teleop + (Number.isFinite(sb?.endgame) ? sb.endgame : 0) : null);
+    let coprAuto = null;
+    if (src !== 'sb_only' && autoKeys.length) {
+      let hasAny = false, sum = 0;
+      autoKeys.forEach(k => {
+        const v = coprs[k]?.[tk];
+        if (Number.isFinite(v)) { sum += v; hasAny = true; }
+      });
+      if (hasAny) coprAuto = sum;
+    }
+    let coprTele = null;
+    if (src !== 'sb_only' && teleKeys.length) {
+      let hasAny = false, sum = 0;
+      teleKeys.forEach(k => {
+        const v = coprs[k]?.[tk];
+        if (Number.isFinite(v)) { sum += v; hasAny = true; }
+      });
+      const endTowerMissing = teleKeys.some(k => /endgame.*tower/i.test(k)) && teleKeys.every(k => !/endgame.*tower/i.test(k) || !Number.isFinite(coprs[k]?.[tk]));
+      if (hasAny) {
+        if (endTowerMissing && totTowerKey && Number.isFinite(coprs[totTowerKey]?.[tk])) {
+          const autoSub = (autoTowerSubKey && Number.isFinite(coprs[autoTowerSubKey]?.[tk])) ? coprs[autoTowerSubKey][tk] : 0;
+          sum += Math.max(0, coprs[totTowerKey][tk] - autoSub);
+        }
+        coprTele = sum;
+      }
+    }
+    const sbAuto = src !== 'tba_only' && Number.isFinite(sb?.auto) ? sb.auto : null;
+    const sbTele = src !== 'tba_only' && Number.isFinite(sb?.teleop) ? sb.teleop + (Number.isFinite(sb?.endgame) ? sb.endgame : 0) : null;
+    const extAuto = coprAuto !== null ? coprAuto : sbAuto;
+    const extTele = coprTele !== null ? coprTele : sbTele;
     const officialMatches = getTeamOfficialMatches(teamNum).length;
-    const w = Math.min(0.5, officialMatches / 6);
+    const w = computeBlendWeight(officialMatches, gt);
     const fuse = (scVal, extVal) =>{
       if (extVal === null || !Number.isFinite(extVal)) return scVal;
       if (scVal === null) return extVal;
@@ -500,60 +764,84 @@
     const pits = pitEntries.filter(e =>String(e.team) === String(teamNum));
     const matches = getTeamOfficialMatches(teamNum);
     if (!matches.length) return [];
+    const cfg = getActiveSeasonConfig();
+    const b = cfg.bindings || {};
+    const mechField = b.mechanismField || '';
+    const mechNone = b.mechanismNoneValue || 'No shooter';
+    const dtField = b.drivetrainField || '';
+    const canScoreKey = b.pitCanScoreField || '';
+    const capsKey = b.pitCapsField || '';
+    const primaryCapVal = b.pitPrimaryCapValue || '';
+    const bpsKey = b.pitThroughputField || '';
+    const bpsHigh = Number.isFinite(Number(b.pitBpsHighThreshold)) ? Number(b.pitBpsHighThreshold) : 3;
+    const bpsLow = Number.isFinite(Number(b.pitBpsLowThreshold)) ? Number(b.pitBpsLowThreshold) : 1;
+    const lowTele = Number.isFinite(Number(b.pitLowTeleopThreshold)) ? Number(b.pitLowTeleopThreshold) : 8;
+    const highTele = Number.isFinite(Number(b.pitHighTeleopThreshold)) ? Number(b.pitHighTeleopThreshold) : 25;
+    const unitRules = (Array.isArray(cfg.scoringRules) ? cfg.scoringRules : []).filter(r => r && r.type === 'per_unit' && r.field);
+    const teleUnitRules = unitRules.filter(r => r.phase === 'teleop');
     const flags = [];
 
     const shooterTypes = new Set();
     const drivetrainTypes = new Set();
     matches.forEach(m =>{
       const d = normalizeDetails(m.details);
-      if (d['Shooter type']) shooterTypes.add(String(d['Shooter type']));
-      if (d['Drivetrain Type']) drivetrainTypes.add(String(d['Drivetrain Type']));
+      if (mechField && readFieldVal(d, mechField)) shooterTypes.add(String(readFieldVal(d, mechField)));
+      if (dtField && readFieldVal(d, dtField)) drivetrainTypes.add(String(readFieldVal(d, dtField)));
     });
-    if (shooterTypes.size >1) {
-      flags.push(`Shooter type differs across matches: ${[...shooterTypes].join(', ')}`);
+    if (mechField && shooterTypes.size >1) {
+      flags.push(`${mechField} differs across matches: ${[...shooterTypes].join(', ')}`);
     }
-    if (drivetrainTypes.size >1) {
-      flags.push(`Drivetrain Type differs across matches: ${[...drivetrainTypes].join(', ')}`);
+    if (dtField && drivetrainTypes.size >1) {
+      flags.push(`${dtField} differs across matches: ${[...drivetrainTypes].join(', ')}`);
     }
 
     if (pits.length) {
       const pitD = normalizeDetails(pits[0].details);
-      if (pitD['Shooter type'] && shooterTypes.size && [...shooterTypes].some(s =>s !== String(pitD['Shooter type']))) {
-        flags.push(`Pit lists Shooter type "${pitD['Shooter type']}", but matches have ${[...shooterTypes].join(', ')}`);
+      if (mechField && readFieldVal(pitD, mechField) && shooterTypes.size && [...shooterTypes].some(s =>s !== String(readFieldVal(pitD, mechField)))) {
+        flags.push(`Pit lists ${mechField} "${readFieldVal(pitD, mechField)}", but matches have ${[...shooterTypes].join(', ')}`);
       }
-      if (pitD['Drivetrain Type'] && drivetrainTypes.size && [...drivetrainTypes].some(dt =>dt !== String(pitD['Drivetrain Type']))) {
-        flags.push(`Pit lists Drivetrain Type "${pitD['Drivetrain Type']}", but matches have ${[...drivetrainTypes].join(', ')}`);
+      if (dtField && readFieldVal(pitD, dtField) && drivetrainTypes.size && [...drivetrainTypes].some(dt =>dt !== String(readFieldVal(pitD, dtField)))) {
+        flags.push(`Pit lists ${dtField} "${readFieldVal(pitD, dtField)}", but matches have ${[...drivetrainTypes].join(', ')}`);
       }
       if (matches.length >= 2) {
-        const capRaw = pitD['Scoring Capabilities'];
-        const capList = Array.isArray(capRaw)
-          ? capRaw.map(c => String(c ?? '').trim()).filter(Boolean)
-          : String(capRaw ?? '').split(/\s*[;,]\s*/).map(c => c.trim()).filter(Boolean);
-        const canScoreField = String(pitD['Can Score?'] || '').trim().toLowerCase();
-        const hasCaps = capList.length > 0;
-        const canShoot = canScoreField !== 'no' && capList.includes('Shooting');
-        const cantShoot = canScoreField === 'no' || (hasCaps && !canShoot) || (capList.includes('None') && !canShoot);
-        const totalBalls = matches.reduce((s, m) =>{
-          const d = normalizeDetails(m.details);
-          return s + toFiniteNonNeg(d['Balls in auton']) + toFiniteNonNeg(d['Balls in teleop']);
-        }, 0);
-        if (canShoot && totalBalls === 0) {
-          flags.push('Pit lists Shooting capability, but 0 balls scored across ' + matches.length + ' matches');
+        if (canScoreKey || capsKey) {
+          const capRaw = capsKey ? readFieldVal(pitD, capsKey) : '';
+          const capList = Array.isArray(capRaw)
+            ? capRaw.map(c => String(c ?? '').trim()).filter(Boolean)
+            : String(capRaw ?? '').split(/\s*[;,]\s*/).map(c => c.trim()).filter(Boolean);
+          const canScoreField = canScoreKey ? String(readFieldVal(pitD, canScoreKey) || '').trim().toLowerCase() : '';
+          const hasCaps = capList.length > 0;
+          const canShoot = canScoreField !== 'no' && (!capsKey || !primaryCapVal || capList.includes(primaryCapVal));
+          const cantShoot = canScoreField === 'no' || (capsKey && primaryCapVal && hasCaps && !canShoot) || (capList.includes('None') && !canShoot);
+          if (unitRules.length) {
+            const totalUnits = matches.reduce((s, m) =>{
+              const d = normalizeDetails(m.details);
+              return s + unitRules.reduce((rs, r) => rs + toFiniteNonNeg(readFieldVal(d, r.field)), 0);
+            }, 0);
+            if (canShoot && totalUnits === 0 && (primaryCapVal || canScoreField === 'yes')) {
+              flags.push(`Pit lists ${primaryCapVal || 'scoring'} capability, but 0 game pieces scored across ${matches.length} matches`);
+            }
+            if (cantShoot && totalUnits > 0) {
+              const reason = canScoreField === 'no' ? `${canScoreKey} = No` : `no ${primaryCapVal || 'scoring'} capability listed`;
+              flags.push(`Pit lists ${reason}, but ${totalUnits} game pieces scored across ${matches.length} matches`);
+            }
+            if (canShoot && mechField && mechNone && shooterTypes.size === 1 && shooterTypes.has(mechNone)) {
+              flags.push(`Pit lists ${primaryCapVal || 'scoring'} capability, but match scouting lists "${mechNone}"`);
+            }
+          }
         }
-        if (cantShoot && totalBalls > 0) {
-          const reason = canScoreField === 'no' ? 'Can Score? = No' : 'no Shooting capability listed';
-          flags.push('Pit lists ' + reason + ', but ' + totalBalls + ' balls scored across ' + matches.length + ' matches');
-        }
-        if (canShoot && shooterTypes.size === 1 && shooterTypes.has('No shooter')) {
-          flags.push('Pit lists Shooting capability, but match scouting lists "No shooter"');
-        }
-        const bps = toFiniteNonNeg(pitD['Est. Balls Per Second (BPS)']);
-        if (bps > 0) {
-          const avgTeleBalls = matches.reduce((s, m) => s + toFiniteNonNeg(normalizeDetails(m.details)['Balls in teleop']), 0) / matches.length;
-          if (bps >= 3 && avgTeleBalls < 8) {
-            flags.push(`Pit lists ${bps} BPS, but avg teleop balls is ${avgTeleBalls.toFixed(1)} across ${matches.length} matches`);
-          } else if (bps <= 1 && avgTeleBalls > 25) {
-            flags.push(`Pit lists ${bps} BPS, but avg teleop balls is ${avgTeleBalls.toFixed(1)} across ${matches.length} matches`);
+        if (bpsKey && teleUnitRules.length) {
+          const bps = toFiniteNonNeg(readFieldVal(pitD, bpsKey));
+          if (bps > 0) {
+            const avgTele = matches.reduce((s, m) => {
+              const d = normalizeDetails(m.details);
+              return s + teleUnitRules.reduce((rs, r) => rs + toFiniteNonNeg(readFieldVal(d, r.field)), 0);
+            }, 0) / matches.length;
+            if (bps >= bpsHigh && avgTele < lowTele) {
+              flags.push(`Pit lists ${bps} throughput, but avg teleop pieces is ${avgTele.toFixed(1)} across ${matches.length} matches`);
+            } else if (bps <= bpsLow && avgTele > highTele) {
+              flags.push(`Pit lists ${bps} throughput, but avg teleop pieces is ${avgTele.toFixed(1)} across ${matches.length} matches`);
+            }
           }
         }
       }
@@ -774,6 +1062,7 @@
     if (id === 'admin-users' && typeof loadAdminUsers === 'function') loadAdminUsers();
     if (id === 'admin-scheduler' && typeof prefillSchedulerScouts === 'function') prefillSchedulerScouts();
     if (id === 'admin-audit' && typeof loadAuditLog === 'function') loadAuditLog();
+    if (id === 'admin-season' && typeof renderSeasonConfig === 'function') renderSeasonConfig();
     if (id === 'pitdisplay' && typeof refreshPitDisplay === 'function') refreshPitDisplay();
     if (id === 'match-schedule' && typeof renderMatchSchedule === 'function') renderMatchSchedule(false);
     if (id === 'leaderboard' && typeof renderLeaderboard === 'function') renderLeaderboard();
@@ -1603,7 +1892,7 @@ renderScoutingData();
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#94a3b8';
       ctx.font = '11px sans-serif';
-      ctx.fillText('Loading 2026 FRC REBUILT Field...', 14, h / 2);
+      ctx.fillText(`Loading ${getActiveSeasonConfig().label || 'Field'} Image...`, 14, h / 2);
     }
   }
 
@@ -2021,14 +2310,38 @@ renderScoutingData();
     return '';
   }
 
-  const PROTECTED_MATCH_METRICS = new Set([
-    'Drivetrain Type', 'Shooter type', 'Has an auton?', 'Autonomous Path Drawing',
-    'Balls in auton', 'Balls in teleop', 'Auto Climb', 'Main Role',
-    'Endgame Climb', 'Speed', 'Driver effectiveness', 'Had problems?'
-  ]);
-  const PROTECTED_PIT_METRICS = new Set(['Drivetrain Type', 'Can Score?', 'Scoring Capabilities', 'Max Climb Level', 'Est. Balls Per Second (BPS)']);
+  function getFieldBindingReasons(target, name) {
+    if (!name) return [];
+    const cfg = getActiveSeasonConfig();
+    const reasons = [];
+    if (target === 'match') {
+      (Array.isArray(cfg.scoringRules) ? cfg.scoringRules : []).forEach(r => {
+        if (r && r.field === name) reasons.push(`Scoring: ${r.label || r.field}`);
+      });
+      const b = cfg.bindings || {};
+      if (b.problemsField === name) reasons.push('Reliability / Problems');
+      if (b.mainRoleField === name) reasons.push('Primary Role');
+      if (b.endClimbField === name) reasons.push('Endgame Climb');
+      if (b.autoClimbField === name) reasons.push('Auto Climb');
+      if (b.autoPathField === name) reasons.push('Auto Path Drawing');
+      if (b.hasAutoField === name) reasons.push('Has Auto Check');
+      if (b.speedField === name) reasons.push('Speed Rating');
+      if (b.driverSkillField === name) reasons.push('Driver Skill');
+      if (b.drivetrainField === name) reasons.push('Pit vs Match: Drivetrain');
+      if (b.mechanismField === name) reasons.push('Pit vs Match: Mechanism');
+    } else if (target === 'pit') {
+      const b = cfg.bindings || {};
+      if (b.drivetrainField === name) reasons.push('Pit vs Match: Drivetrain');
+      if (b.mechanismField === name) reasons.push('Pit vs Match: Mechanism');
+      if (b.pitCanScoreField === name) reasons.push('Pit: Can Score');
+      if (b.pitCapsField === name) reasons.push('Pit: Scoring Capabilities');
+      if (b.pitMaxClimbField === name) reasons.push('Pit: Max Climb');
+      if (b.pitThroughputField === name) reasons.push('Pit: Throughput');
+    }
+    return reasons;
+  }
   function isProtectedMetric(m) {
-    return Boolean(m && ((m.target === 'match' && PROTECTED_MATCH_METRICS.has(m.name)) || (m.target === 'pit' && PROTECTED_PIT_METRICS.has(m.name))));
+    return Boolean(m && getFieldBindingReasons(m.target, m.name).length > 0);
   }
 
   function renderScoutingMetrics() {
@@ -2040,10 +2353,12 @@ renderScoutingData();
     const renderList = (target) =>{
       const items = scoutingMetrics.map((m, i) =>({ m, i })).filter(x =>x.m.target === target);
       return items.map(({ m, i }, pos) =>{
-        const locked = isProtectedMetric(m);
+        const reasons = getFieldBindingReasons(m.target, m.name);
+        const locked = reasons.length > 0;
+        const lockTitle = locked ? `Locked by Season Config (${reasons.join(', ')})` : '';
         return `
         <div id="metric-row-${i}" style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem; background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; font-size:0.82rem; flex-wrap:wrap;">
-          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${m.type})</span>${locked ? ' <span class="badge" title="Analytics-bound: title, type, and options locked">🔒</span>' : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
+          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${m.type})</span>${locked ? ` <span class="badge" title="${escHtml(lockTitle)}">🔒</span>` : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
           <div style="display:flex; gap:0.2rem;">
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, -1, '${target}')" ${pos === 0 ? 'disabled' : ''}>↑</button>
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, 1, '${target}')" ${pos === items.length - 1 ? 'disabled' : ''}>↓</button>
@@ -2488,14 +2803,27 @@ async function saveScoutingForm() {
             if (lbl && !tbaByLabel.has(lbl)) tbaByLabel.set(lbl, tmObj);
           }
         }
+        const insCfg = getActiveSeasonConfig();
+        const insB = insCfg.bindings || {};
+        const insAutoClimbF = insB.autoClimbField || '';
+        const insEndClimbF = insB.endClimbField || '';
+        const insProbF = insB.problemsField || '';
+        const insProbYes = insB.problemsYesValue || 'Yes';
+        const insDrvF = insB.driverSkillField || '';
+        const insSpdF = insB.speedField || '';
         return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th><th></th></tr></thead><tbody>' +
           tm.map(m =>{
             const globalIdx = matchEntries.indexOf(m);
             const d = normalizeDetails(m.details);
-            const autoL = d['Auto Climb'] && d['Auto Climb'] !== 'None' ? 'A:' + String(d['Auto Climb']).replace('Level ', 'L') : '';
-            const teleL = d['Endgame Climb'] && d['Endgame Climb'] !== 'None' ? 'T:' + String(d['Endgame Climb']).replace('Level ', 'L') : '';
-            const climb = [autoL, teleL].filter(Boolean).join(', ') || 'None';
-            const prob = d['Had problems?'] === 'Yes' ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || 'Yes')) : 'No';
+            const evSc = evaluateMatchScore(d, insCfg);
+            const acVal = insAutoClimbF ? readFieldVal(d, insAutoClimbF) : '';
+            const ecVal = insEndClimbF ? readFieldVal(d, insEndClimbF) : '';
+            const autoL = acVal && acVal !== 'None' ? 'A:' + String(acVal).replace('Level ', 'L') : '';
+            const teleL = ecVal && ecVal !== 'None' ? 'T:' + String(ecVal).replace('Level ', 'L') : '';
+            const climb = (insAutoClimbF || insEndClimbF) ? ([autoL, teleL].filter(Boolean).join(', ') || 'None') : '—';
+            const prob = insProbF
+              ? (String(readFieldVal(d, insProbF) || '') === insProbYes ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || insProbYes)) : 'No')
+              : '—';
             const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${globalIdx}, 'ins-det-${globalIdx}')">Edit</button>` : '';
             const mNorm = normalizeMatchLabel(m.match);
             const tbaM = tbaByLabel.get(mNorm) || null;
@@ -2506,7 +2834,9 @@ async function saveScoutingForm() {
               : `<strong>${escHtml(m.match)}</strong>`;
             const canDelM = canDeleteEntry(m);
             const delBtnM = canDelM ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button>` : '';
-            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(d['Balls in auton'] ?? '—')}</td><td>${escHtml(d['Balls in teleop'] ?? '—')}</td><td>${escHtml(climb)}</td><td>${escHtml(d['Driver effectiveness'] ?? '—')}</td><td>${escHtml(d['Speed'] ?? '—')}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
+            const drvCell = insDrvF ? (readFieldVal(d, insDrvF) ?? '—') : '—';
+            const spdCell = insSpdF ? (readFieldVal(d, insSpdF) ?? '—') : '—';
+            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(evSc.auto)}</td><td>${escHtml(evSc.tele)}</td><td>${escHtml(climb)}</td><td>${escHtml(drvCell)}</td><td>${escHtml(spdCell)}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
               `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
           }).join('') + '</tbody></table></div>';
       })()}
@@ -3085,6 +3415,25 @@ async function saveScoutingForm() {
       return;
     }
 
+    const cfg = getActiveSeasonConfig();
+    const gt = getGlobalTuning();
+    const b = cfg.bindings || {};
+    const ps = cfg.picklistSeasonal || {};
+    const roleField = b.mainRoleField || '';
+    const offRoleVal = b.offenseRoleValue || 'Shooting';
+    const defRoleVal = b.defenseRoleValue || 'Defense/Ferry';
+    const probField = b.problemsField || '';
+    const probYes = b.problemsYesValue || 'Yes';
+    const top16Cut = Math.max(1, Number(gt.top16Cutoff) || 16);
+    const top32Cut = Math.max(1, Number(gt.top32Cutoff) || 32);
+    const defCut = Number.isFinite(Number(ps.defScoreCutoff)) ? Number(ps.defScoreCutoff) : -5;
+    const climbPerRank = Number.isFinite(Number(ps.climbBonusPerRank)) ? Number(ps.climbBonusPerRank) : 10;
+    const relBonusMax = Number.isFinite(Number(gt.reliabilityBonusMax)) ? Number(gt.reliabilityBonusMax) : 20;
+    const dnpProbCut = Math.max(1, Number(gt.dnpProblemThreshold) || 2);
+    const dnpRelCut = Number.isFinite(Number(gt.dnpReliabilityThreshold)) ? Number(gt.dnpReliabilityThreshold) : 65;
+    const relRecentCount = Math.max(0, Number(gt.reliabilityRecentCount) || 4);
+    const dw = gt.defaultWeights || { opr: 1, auto: 0, climb: 0, rel: 0 };
+
     const medDpr = getMedianEventDpr(ev);
     const rankedForTop32 = teams
       .map(t => {
@@ -3092,9 +3441,9 @@ async function saveScoutingForm() {
         return { num: String(t.num), derivedVal: getTeamDerivedOpr(t.num, oprVal, ev) };
       })
       .filter(x =>x.derivedVal !== null && Number.isFinite(x.derivedVal))
-      .sort((a, b) =>b.derivedVal - a.derivedVal || (Number(a.num) - Number(b.num)));
-    const top32Set = rankedForTop32.length >32 ? new Set(rankedForTop32.slice(0, 32).map(x =>x.num)) : null;
-    const top16Set = new Set(rankedForTop32.slice(0, 16).map(x =>x.num));
+      .sort((a, bRow) =>bRow.derivedVal - a.derivedVal || (Number(a.num) - Number(bRow.num)));
+    const top32Set = rankedForTop32.length > top32Cut ? new Set(rankedForTop32.slice(0, top32Cut).map(x =>x.num)) : null;
+    const top16Set = new Set(rankedForTop32.slice(0, top16Cut).map(x =>x.num));
     const medIdx = Math.floor(rankedForTop32.length / 2);
     const medDerivedOpr = !rankedForTop32.length
       ? null
@@ -3106,10 +3455,10 @@ async function saveScoutingForm() {
       const v = parseFloat(document.getElementById(id)?.value ?? String(fallback));
       return Number.isFinite(v) ? v : fallback;
     };
-    const wOpr = safeWeight('pw-opr', 1);
-    const wAuto = safeWeight('pw-auto', 0);
-    const wClimb = safeWeight('pw-climb', 0);
-    const wRel = safeWeight('pw-rel', 0);
+    const wOpr = safeWeight('pw-opr', dw.opr);
+    const wAuto = safeWeight('pw-auto', dw.auto);
+    const wClimb = safeWeight('pw-climb', dw.climb);
+    const wRel = safeWeight('pw-rel', dw.rel);
     const setWVal = (id, v) =>{ const el = document.getElementById(id); if (el) el.textContent = v.toFixed(1); };
     setWVal('pw-opr-val', wOpr); setWVal('pw-auto-val', wAuto); setWVal('pw-climb-val', wClimb); setWVal('pw-rel-val', wRel);
     const customWeightsActive = (wOpr !== 1 || wAuto !== 0 || wClimb !== 0 || wRel !== 0);
@@ -3120,9 +3469,12 @@ async function saveScoutingForm() {
       let offCount = 0, defCount = 0, probCount = 0;
       tm.forEach(m =>{
         const d = normalizeDetails(m.details);
-        if (d['Main Role'] === 'Defense/Ferry') defCount++;
-        else if (d['Main Role'] === 'Shooting') offCount++;
-        if (d['Had problems?'] === 'Yes') probCount++;
+        if (roleField) {
+          const rVal = String(readFieldVal(d, roleField) || '');
+          if (rVal === defRoleVal) defCount++;
+          else if (rVal === offRoleVal) offCount++;
+        }
+        if (probField && String(readFieldVal(d, probField) || '') === probYes) probCount++;
       });
       const sc = getTeamScoutStats(t.num);
       const split = getTeamDerivedSplit(t.num, ev);
@@ -3133,23 +3485,25 @@ async function saveScoutingForm() {
       const defScore = getTeamDefenseScore(t.num, ev, medDpr);
       const ccwmVal = Number.isFinite(ccwmMap['frc' + t.num]) ? ccwmMap['frc' + t.num] : null;
       const derivedVal = getTeamDerivedOpr(t.num, oprVal, ev);
-      const climbPts = mc.rank >0 ? mc.rank * 10 : 0;
-      const relBonus = rel !== null ? (rel / 100) * 20 : 0;
+      const climbPts = mc.rank >0 ? mc.rank * climbPerRank : 0;
+      const relBonus = rel !== null ? (rel / 100) * relBonusMax : 0;
       const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (climbPts * wClimb) + (relBonus * wRel);
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -Infinity);
       const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, rel, derivedVal, autoVal: split.auto, teleVal: split.tele, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
 
-      const tmSorted = [...tm].sort((a, b) => matchSortKey(a.match) - matchSortKey(b.match));
-      const recentProbCount = tmSorted.slice(-4).filter(m =>normalizeDetails(m.details)['Had problems?'] === 'Yes').length;
+      const tmSorted = [...tm].sort((a, bRow) => matchSortKey(a.match) - matchSortKey(bRow.match));
+      const recentProbCount = probField
+        ? tmSorted.slice(-relRecentCount).filter(m => String(readFieldVal(normalizeDetails(m.details), probField) || '') === probYes).length
+        : 0;
       const isTop16 = top16Set.has(String(t.num));
-      const goodDefMehOpr = defScore !== null && defScore <= -5 && (derivedVal === null || medDerivedOpr === null || derivedVal <= medDerivedOpr) && !isTop16;
+      const goodDefMehOpr = defScore !== null && defScore <= defCut && (derivedVal === null || medDerivedOpr === null || derivedVal <= medDerivedOpr) && !isTop16;
       const isRoleDef = defCount >offCount;
       const isStatsDef = goodDefMehOpr && offCount <= defCount + 1;
       const isDefense = isRoleDef || isStatsDef;
       const dnpReasons = [];
-      if (recentProbCount >= 2 || (rel !== null && rel < 65)) dnpReasons.push('reliability');
+      if (probField && (recentProbCount >= dnpProbCut || (rel !== null && rel < dnpRelCut))) dnpReasons.push('reliability');
       if (oprVal !== null && oprVal < 0 && defScore !== null && defScore > 0) dnpReasons.push('neg OPR + pos def');
-      if (!isDefense && top32Set && !top32Set.has(String(t.num))) dnpReasons.push('outside top 32');
+      if (!isDefense && top32Set && !top32Set.has(String(t.num))) dnpReasons.push(`outside top ${top32Cut}`);
 
       const ov = picklistOverrides[String(t.num)] || null;
       if (ov && ov.mode === 'force-dnp') {
@@ -3237,7 +3591,13 @@ async function saveScoutingForm() {
     dnpEl.innerHTML = renderList(dnp, 'No DNP teams.', true);
   }
   function resetPicklistWeights() {
-    const defaults = { 'pw-opr': '1', 'pw-auto': '0', 'pw-climb': '0', 'pw-rel': '0' };
+    const dw = getGlobalTuning().defaultWeights || { opr: 1, auto: 0, climb: 0, rel: 0 };
+    const defaults = {
+      'pw-opr': String(dw.opr ?? 1),
+      'pw-auto': String(dw.auto ?? 0),
+      'pw-climb': String(dw.climb ?? 0),
+      'pw-rel': String(dw.rel ?? 0)
+    };
     Object.entries(defaults).forEach(([id, v]) =>{ const el = document.getElementById(id); if (el) el.value = v; });
     renderPicklist();
   }
@@ -4427,6 +4787,10 @@ setInterval(() =>{
       included.push('Schedule');
     }
     if (inc('bk-picklist')) { data.picklist = { picked: [...pickedTeamsSet], notes: picklistNotes, overrides: picklistOverrides }; included.push('Picklist'); }
+    if (inc('bk-season')) {
+      data.seasonConfig = { activeSeason: activeSeasonKey, seasonConfigs, globalTuning };
+      included.push('Season Config');
+    }
     if (inc('bk-theme')) {
       let color = '#ffffff', mode = 'dark';
       try {
@@ -4502,9 +4866,11 @@ setInterval(() =>{
         const hasMatchOrPit = (Array.isArray(d.matchEntries) && d.matchEntries.length > 0) || (Array.isArray(d.pitEntries) && d.pitEntries.length > 0);
         const hasSched = (Array.isArray(d.rawScheduleRows) && d.rawScheduleRows.length > 0) || (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length > 0);
         const hasPicklist = Boolean(d.picklist && typeof d.picklist === 'object' && !Array.isArray(d.picklist) && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object') || (d.picklist.overrides && typeof d.picklist.overrides === 'object')));
+        const hasSeasonConfig = Boolean(d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig));
         const found = [];
         if (hasEvents) found.push(`Events (${d.events.length})`);
         if (hasLocks) found.push(`Locks (${d.lockedEvents.length})`);
+        if (hasSeasonConfig) found.push('Season Config');
         if (Array.isArray(d.teams) && d.teams.length) found.push(`Teams (${d.teams.length})`);
         if (Array.isArray(d.matchEntries)) found.push(`Match Entries (${d.matchEntries.length})`);
         if (Array.isArray(d.pitEntries)) found.push(`Pit Reports (${d.pitEntries.length})`);
@@ -4682,6 +5048,39 @@ setInterval(() =>{
             sectionErrors.push('Locks: ' + (err?.message || 'Error'));
           }
         }
+        if (d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig)) {
+          try {
+            const scObj = d.seasonConfig;
+            if (scObj.seasonConfigs && typeof scObj.seasonConfigs === 'object' && !Array.isArray(scObj.seasonConfigs) && Object.keys(scObj.seasonConfigs).length) {
+              const nextCfgs = {};
+              Object.entries(scObj.seasonConfigs).forEach(([k, v]) => {
+                if (typeof k === 'string' && k.trim()) nextCfgs[k.trim()] = mergeSeasonConfig(v);
+              });
+              if (Object.keys(nextCfgs).length) seasonConfigs = nextCfgs;
+            }
+            if (typeof scObj.activeSeason === 'string' && seasonConfigs[scObj.activeSeason.trim()]) {
+              activeSeasonKey = scObj.activeSeason.trim();
+            } else if (!seasonConfigs[activeSeasonKey]) {
+              activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
+            }
+            if (scObj.globalTuning && typeof scObj.globalTuning === 'object' && !Array.isArray(scObj.globalTuning)) {
+              globalTuning = mergeGlobalTuning(scObj.globalTuning);
+            }
+            persistSeasonCache();
+            await apiFetch('/api/settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ active_season: activeSeasonKey, season_configs: seasonConfigs, global_tuning: globalTuning }),
+              silent: true
+            });
+            if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+            if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
+            refreshDependentViews();
+            notesParts.push('Season Config restored');
+          } catch (err) {
+            sectionErrors.push('Season Config: ' + (err?.message || 'Error'));
+          }
+        }
         if (hasAudit) {
           notesParts.push(`${d.auditLog.length} archived audit entry(s) preserved in file`);
         }
@@ -4834,7 +5233,8 @@ setInterval(() =>{
       const tm = getTeamOfficialMatches(t);
       let probCount = 0;
       tm.forEach(m => {
-        if (normalizeDetails(m.details)['Had problems?'] === 'Yes') probCount++;
+        const cmpB = getActiveSeasonConfig().bindings || {};
+        if (cmpB.problemsField && String(readFieldVal(normalizeDetails(m.details), cmpB.problemsField) || '') === (cmpB.problemsYesValue || 'Yes')) probCount++;
       });
       const trendHtml = sc.trend !== null && typeof formatTrendBadge === 'function' ? formatTrendBadge(sc.trend, sc.trendDelta, false) : '—';
       const pitCount = pitEntries.filter(e =>String(e.team) === String(t)).length;
@@ -5331,6 +5731,33 @@ setInterval(() =>{
       if (Array.isArray(settings.locked_events)) {
         lockedEventsSet.clear();
         settings.locked_events.forEach(k =>{ if (k) lockedEventsSet.add(String(k)); });
+      }
+      let seasonChanged = false;
+      if (settings.season_configs && typeof settings.season_configs === 'object' && !Array.isArray(settings.season_configs) && Object.keys(settings.season_configs).length) {
+        const nextCfgs = {};
+        Object.entries(settings.season_configs).forEach(([k, v]) => {
+          if (typeof k === 'string' && k.trim()) nextCfgs[k.trim()] = mergeSeasonConfig(v);
+        });
+        if (Object.keys(nextCfgs).length) {
+          seasonConfigs = nextCfgs;
+          seasonChanged = true;
+        }
+      }
+      if (typeof settings.active_season === 'string' && settings.active_season.trim() && seasonConfigs[settings.active_season.trim()]) {
+        activeSeasonKey = settings.active_season.trim();
+        seasonChanged = true;
+      } else if (!seasonConfigs[activeSeasonKey]) {
+        activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
+        seasonChanged = true;
+      }
+      if (settings.global_tuning && typeof settings.global_tuning === 'object' && !Array.isArray(settings.global_tuning)) {
+        globalTuning = mergeGlobalTuning(settings.global_tuning);
+        seasonChanged = true;
+      }
+      if (seasonChanged) {
+        persistSeasonCache();
+        if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+        if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
       }
       if (Array.isArray(settings.events)) {
         const validKeys = new Set();
@@ -6822,7 +7249,7 @@ setInterval(() =>{
         'Drivetrain Type': drives[tIdx % drives.length],
         'Shooter type': isDef ? shooters[3] : shooters[tIdx % 3],
         'Has an auton?': hasAuton ? 'Yes' : 'No',
-        'Auto Climb': (maxClimb !== 'None' && hasAuton && Math.random() < 0.25) ? autoClimbs[1] : autoClimbs[0],
+        'Auto Climb': (maxClimb !== 'None' && hasAuton && Math.random() < (Number.isFinite(Number(getActiveSeasonConfig().sim?.autoClimbChance)) ? Number(getActiveSeasonConfig().sim.autoClimbChance) : 0.25)) ? autoClimbs[1] : autoClimbs[0],
         'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
         'Balls in teleop': teleBalls,
         'Endgame Climb': endgameClimb,
@@ -6894,7 +7321,8 @@ setInterval(() =>{
       if (maxClimb !== 'None') pitObj['Max Climb Level'] = maxClimb;
       if (pitCaps.includes('Shooting')) {
         const baseOpr = opr !== null ? Math.max(4, opr) : 28;
-        pitObj['Est. Balls Per Second (BPS)'] = Math.max(1, Math.min(5, Math.round(baseOpr / 14)));
+        const _simDiv = Math.max(0.1, Number(getActiveSeasonConfig().sim?.pitThroughputDivisor) || 14);
+        pitObj['Est. Balls Per Second (BPS)'] = Math.max(1, Math.min(5, Math.round(baseOpr / _simDiv)));
       }
       pitEntries.push({
         id: null,
@@ -7137,3 +7565,469 @@ setInterval(() =>{
       }
     }, { passive: true });
   })();
+
+  // --- Admin Season Config UI ---
+  let seasonActiveTab = 'scoring';
+  let seasonTestSample = {};
+
+  function parseKvMap(str, asInt = false) {
+    const out = {};
+    String(str || '').split(',').forEach(pair => {
+      const idx = pair.indexOf('=');
+      if (idx === -1) return;
+      const k = pair.slice(0, idx).trim();
+      const rawV = pair.slice(idx + 1).trim();
+      if (!k) return;
+      const n = asInt ? parseInt(rawV, 10) : parseFloat(rawV);
+      if (Number.isFinite(n)) out[k] = n;
+    });
+    return out;
+  }
+  function formatKvMap(obj) {
+    if (!obj || typeof obj !== 'object') return '';
+    return Object.entries(obj).map(([k, v]) => `${k}=${v}`).join(', ');
+  }
+  function buildMetricOptionsHtml(target, selectedVal) {
+    const names = [...new Set(scoutingMetrics.filter(m => m && m.target === target).map(m => m.name).filter(Boolean))];
+    if (selectedVal && !names.includes(selectedVal)) names.unshift(selectedVal);
+    return `<option value="">None (Disabled)</option>` + names.map(n =>
+      `<option value="${escHtml(n)}" ${n === selectedVal ? 'selected' : ''}>${escHtml(n)}</option>`
+    ).join('');
+  }
+  function setSeasonConfigTab(tab) {
+    seasonActiveTab = (tab === 'tuning' || tab === 'sim') ? tab : 'scoring';
+    renderSeasonConfig();
+  }
+  function switchActiveSeason(newKey) {
+    if (!newKey || !seasonConfigs[newKey]) return;
+    activeSeasonKey = newKey;
+    persistSeasonCache();
+    seasonTestSample = {};
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    renderSeasonConfig();
+    refreshDependentViews();
+    const msg = document.getElementById('season-save-msg');
+    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = `Switched to "${newKey}" (click Save Season Config to persist in D1).`; }
+  }
+  function createNewSeasonPreset() {
+    const raw = prompt('New season key (e.g. 2027, 2028-offseason):', '');
+    if (raw === null) return;
+    const key = raw.trim();
+    if (!key || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(key)) {
+      showGlobalError('Invalid season key. Use letters, numbers, spaces, _ or - (max 64 chars).');
+      return;
+    }
+    if (seasonConfigs[key]) {
+      showGlobalError(`Season "${key}" already exists.`);
+      return;
+    }
+    const base = deepClone(DEFAULT_SEASON_2026);
+    base.label = key;
+    seasonConfigs[key] = base;
+    activeSeasonKey = key;
+    persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function cloneCurrentSeasonPreset() {
+    const raw = prompt(`Clone "${activeSeasonKey}" as new season key:`, `${activeSeasonKey}-copy`);
+    if (raw === null) return;
+    const key = raw.trim();
+    if (!key || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(key)) {
+      showGlobalError('Invalid season key. Use letters, numbers, spaces, _ or - (max 64 chars).');
+      return;
+    }
+    if (seasonConfigs[key]) {
+      showGlobalError(`Season "${key}" already exists.`);
+      return;
+    }
+    const cloned = deepClone(getActiveSeasonConfig());
+    cloned.label = `${cloned.label || activeSeasonKey} (Copy)`;
+    seasonConfigs[key] = cloned;
+    activeSeasonKey = key;
+    persistSeasonCache();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function deleteCurrentSeasonPreset() {
+    const keys = Object.keys(seasonConfigs);
+    if (keys.length <= 1) return;
+    if (!confirm(`Delete season preset "${activeSeasonKey}"?`)) return;
+    delete seasonConfigs[activeSeasonKey];
+    activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
+    persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function resetCurrentSeasonTo2026() {
+    if (!confirm(`Reset "${activeSeasonKey}" to 2026 REBUILT defaults?`)) return;
+    seasonConfigs[activeSeasonKey] = deepClone(DEFAULT_SEASON_2026);
+    globalTuning = deepClone(DEFAULT_GLOBAL_TUNING);
+    persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function updateSeasonLabel(val) {
+    getActiveSeasonConfig().label = String(val || '').trim() || activeSeasonKey;
+    persistSeasonCache();
+  }
+  function addSeasonScoringRule() {
+    const cfg = getActiveSeasonConfig();
+    if (!Array.isArray(cfg.scoringRules)) cfg.scoringRules = [];
+    const matchNames = scoutingMetrics.filter(m => m && m.target === 'match').map(m => m.name);
+    cfg.scoringRules.push({
+      id: `rule_${Date.now()}`,
+      label: 'New Scoring Rule',
+      phase: 'teleop',
+      field: matchNames[0] || '',
+      type: 'per_unit',
+      weight: 1,
+      optionPoints: {}
+    });
+    persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function removeSeasonScoringRule(idx) {
+    const cfg = getActiveSeasonConfig();
+    if (!Array.isArray(cfg.scoringRules)) return;
+    cfg.scoringRules.splice(idx, 1);
+    persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function updateSeasonScoringRule(idx, prop, val) {
+    const cfg = getActiveSeasonConfig();
+    const rule = cfg.scoringRules?.[idx];
+    if (!rule) return;
+    if (prop === 'weight') {
+      const n = Number(val);
+      rule.weight = Number.isFinite(n) ? n : 0;
+    } else if (prop === 'optionPoints') {
+      rule.optionPoints = parseKvMap(val, false);
+    } else {
+      rule[prop] = val;
+    }
+    persistSeasonCache();
+    if (prop === 'type') renderSeasonConfig();
+    else updateSeasonTestPreview();
+    if (prop === 'field' && typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    refreshDependentViews();
+  }
+  function updateSeasonBinding(prop, val) {
+    const cfg = getActiveSeasonConfig();
+    if (!cfg.bindings) cfg.bindings = {};
+    if (prop === 'climbRanks') {
+      cfg.bindings.climbRanks = parseKvMap(val, true);
+    } else if (['pitBpsHighThreshold', 'pitBpsLowThreshold', 'pitLowTeleopThreshold', 'pitHighTeleopThreshold'].includes(prop)) {
+      const n = Number(val);
+      if (Number.isFinite(n)) cfg.bindings[prop] = n;
+    } else {
+      cfg.bindings[prop] = val;
+    }
+    persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    refreshDependentViews();
+  }
+  function updateSeasonCoprKey(prop, val) {
+    const cfg = getActiveSeasonConfig();
+    if (!cfg.tbaCoprKeys) cfg.tbaCoprKeys = { auto: [], teleop: [], totalTowerFallback: '', autoTowerSubtract: '' };
+    if (prop === 'auto' || prop === 'teleop') {
+      cfg.tbaCoprKeys[prop] = String(val || '').split(',').map(s => s.trim()).filter(Boolean);
+    } else {
+      cfg.tbaCoprKeys[prop] = String(val || '').trim();
+    }
+    persistSeasonCache();
+    refreshDependentViews();
+  }
+  function updateSeasonPicklistVal(prop, val) {
+    const cfg = getActiveSeasonConfig();
+    if (!cfg.picklistSeasonal) cfg.picklistSeasonal = {};
+    const n = Number(val);
+    if (Number.isFinite(n)) cfg.picklistSeasonal[prop] = n;
+    persistSeasonCache();
+    refreshDependentViews();
+  }
+  function updateGlobalTuningVal(prop, val) {
+    const gt = getGlobalTuning();
+    if (prop.startsWith('defaultWeights.')) {
+      const wk = prop.split('.')[1];
+      const n = Number(val);
+      if (Number.isFinite(n)) gt.defaultWeights[wk] = n;
+    } else if (prop === 'oprBlendSource' || prop === 'oprBlendCurve') {
+      gt[prop] = String(val || '');
+    } else {
+      const n = Number(val);
+      if (Number.isFinite(n)) gt[prop] = n;
+    }
+    persistSeasonCache();
+    updateSeasonBlendPreview();
+    refreshDependentViews();
+  }
+  function updateSeasonSimVal(prop, val) {
+    const cfg = getActiveSeasonConfig();
+    if (!cfg.sim) cfg.sim = {};
+    const n = Number(val);
+    if (Number.isFinite(n)) cfg.sim[prop] = n;
+    persistSeasonCache();
+  }
+  function updateSeasonTestSample(field, val) {
+    seasonTestSample[field] = val;
+    updateSeasonTestPreview();
+  }
+  function updateSeasonTestPreview() {
+    const el = document.getElementById('season-test-preview');
+    if (!el) return;
+    const cfg = getActiveSeasonConfig();
+    const res = evaluateMatchScore(seasonTestSample, cfg);
+    el.innerHTML = `Auto: <strong>${res.auto.toFixed(1)}</strong> pts · Teleop: <strong>${res.tele.toFixed(1)}</strong> pts · Total: <strong>${res.total.toFixed(1)}</strong> pts`;
+  }
+  function updateSeasonBlendPreview() {
+    const el = document.getElementById('season-blend-preview');
+    if (!el) return;
+    const gt = getGlobalTuning();
+    if (gt.oprBlendSource === 'scouting_only') {
+      el.innerHTML = 'External blending disabled — <strong>100% Scouting / 0% External</strong> for all match counts.';
+      return;
+    }
+    const counts = [1, 2, 3, 4, 6, 8];
+    const chips = counts.map(n => {
+      const w = computeBlendWeight(n, gt);
+      const extPct = Math.round(w * 100);
+      const scPct = 100 - extPct;
+      return `<span class="badge" style="background:var(--surface); border:1px solid var(--border); padding:0.2rem 0.45rem;">${n}m: <strong>${scPct}%</strong> sc / <strong>${extPct}%</strong> ext</span>`;
+    }).join(' ');
+    el.innerHTML = chips;
+  }
+  async function saveSeasonConfigToD1() {
+    const msg = document.getElementById('season-save-msg');
+    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = 'Saving season config to D1...'; }
+    persistSeasonCache();
+    try {
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          active_season: activeSeasonKey,
+          season_configs: seasonConfigs,
+          global_tuning: globalTuning
+        })
+      });
+      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Saved "${activeSeasonKey}" and global tuning to D1.`; }
+      if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+      refreshDependentViews();
+    } catch (err) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = err?.message || 'Failed to save season config.'; }
+    }
+  }
+
+  function renderSeasonConfig() {
+    const root = document.getElementById('admin-season-content');
+    if (!root) return;
+    const cfg = getActiveSeasonConfig();
+    const b = cfg.bindings || {};
+    const copr = cfg.tbaCoprKeys || { auto: [], teleop: [], totalTowerFallback: '', autoTowerSubtract: '' };
+    const ps = cfg.picklistSeasonal || {};
+    const sim = cfg.sim || {};
+    const gt = getGlobalTuning();
+    const keys = Object.keys(seasonConfigs);
+    const rules = Array.isArray(cfg.scoringRules) ? cfg.scoringRules : [];
+
+    // Seed sample inputs cleanly if missing
+    rules.forEach(r => {
+      if (!r || !r.field || Object.hasOwn(seasonTestSample, r.field)) return;
+      if (r.type === 'option_map') {
+        const firstOpt = Object.keys(r.optionPoints || {})[0] || '';
+        seasonTestSample[r.field] = firstOpt;
+      } else {
+        seasonTestSample[r.field] = 10;
+      }
+    });
+
+    const tabBtnStyle = (t) => seasonActiveTab === t
+      ? 'background:var(--accent); color:#000; font-weight:700;'
+      : '';
+
+    const seasonOpts = keys.map(k =>
+      `<option value="${escHtml(k)}" ${k === activeSeasonKey ? 'selected' : ''}>${escHtml(k)} — ${escHtml(seasonConfigs[k]?.label || k)}</option>`
+    ).join('');
+
+    let bodyHtml = '';
+    if (seasonActiveTab === 'scoring') {
+      const rulesHtml = rules.map((r, i) => `
+        <div class="season-rule-row" data-rule-idx="${i}" style="display:flex; flex-wrap:wrap; gap:0.45rem; align-items:center; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.55rem;">
+          <input type="text" value="${escHtml(r.label || '')}" placeholder="Rule label" oninput="updateSeasonScoringRule(${i}, 'label', this.value)" style="width:140px; margin:0;" />
+          <select onchange="updateSeasonScoringRule(${i}, 'phase', this.value)" style="width:auto; margin:0;">
+            <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
+            <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
+          </select>
+          <select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:200px; margin:0;">${buildMetricOptionsHtml('match', r.field || '')}</select>
+          <select onchange="updateSeasonScoringRule(${i}, 'type', this.value)" style="width:auto; margin:0;">
+            <option value="per_unit" ${r.type !== 'option_map' ? 'selected' : ''}>Per Unit</option>
+            <option value="option_map" ${r.type === 'option_map' ? 'selected' : ''}>Option Map</option>
+          </select>
+          ${r.type === 'option_map'
+            ? `<input type="text" class="season-rule-opts" value="${escHtml(formatKvMap(r.optionPoints))}" placeholder="Level 1=10, Level 2=20" oninput="updateSeasonScoringRule(${i}, 'optionPoints', this.value)" style="flex:1 1 200px; margin:0;" />`
+            : `<label style="display:inline-flex; align-items:center; gap:0.3rem; margin:0; font-size:0.82rem;">Weight <input type="number" step="0.1" class="season-rule-weight" value="${escHtml(r.weight ?? 1)}" oninput="updateSeasonScoringRule(${i}, 'weight', this.value)" style="width:76px; margin:0;" /></label>`}
+          <button type="button" class="btn btn-secondary btn-sm" onclick="removeSeasonScoringRule(${i})">Remove</button>
+        </div>
+      `).join('') || '<p class="muted" style="font-size:0.85rem;">No scoring rules configured.</p>';
+
+      const sampleInputsHtml = rules.filter(r => r && r.field).map(r => `
+        <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.8rem; margin:0;">
+          <span>${escHtml(r.label || r.field)} <span class="muted">(${r.phase})</span></span>
+          <input type="${r.type === 'option_map' ? 'text' : 'number'}" value="${escHtml(seasonTestSample[r.field] ?? '')}" oninput="updateSeasonTestSample('${escHtml(r.field).replace(/'/g, '&#39;')}', this.value)" style="margin:0; padding:0.3rem 0.5rem;" />
+        </label>
+      `).join('');
+
+      bodyHtml = `
+        <div class="card" style="margin-bottom:1rem;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+            <h3 style="margin:0;">Scouting OPR Scoring Rules</h3>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonScoringRule()">+ Add Rule</button>
+          </div>
+          <div style="display:flex; flex-direction:column; gap:0.5rem; margin-bottom:0.85rem;">${rulesHtml}</div>
+          <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
+            <strong style="font-size:0.88rem;">Test Calculation Preview</strong>
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:0.5rem; margin:0.5rem 0;">${sampleInputsHtml}</div>
+            <div id="season-test-preview" style="font-size:0.9rem;"></div>
+          </div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">Analytics Field Bindings</h3>
+          <p class="muted" style="font-size:0.83rem; margin-bottom:0.75rem;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that calculation gracefully.</p>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
+            <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value)">${buildMetricOptionsHtml('match', b.problemsField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value<input type="text" value="${escHtml(b.problemsYesValue || 'Yes')}" oninput="updateSeasonBinding('problemsYesValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Primary Role (Match)<select id="bind-mainRoleField" onchange="updateSeasonBinding('mainRoleField', this.value)">${buildMetricOptionsHtml('match', b.mainRoleField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Offense Role Value<input type="text" value="${escHtml(b.offenseRoleValue || '')}" oninput="updateSeasonBinding('offenseRoleValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Defense Role Value<input type="text" value="${escHtml(b.defenseRoleValue || '')}" oninput="updateSeasonBinding('defenseRoleValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Endgame Climb (Match)<select id="bind-endClimbField" onchange="updateSeasonBinding('endClimbField', this.value)">${buildMetricOptionsHtml('match', b.endClimbField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Auto Climb (Match)<select id="bind-autoClimbField" onchange="updateSeasonBinding('autoClimbField', this.value)">${buildMetricOptionsHtml('match', b.autoClimbField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Climb Ranks (Option=Rank)<input type="text" value="${escHtml(formatKvMap(b.climbRanks))}" oninput="updateSeasonBinding('climbRanks', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Auto Path Drawing (Match)<select id="bind-autoPathField" onchange="updateSeasonBinding('autoPathField', this.value)">${buildMetricOptionsHtml('match', b.autoPathField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Has Auto Check (Match)<select id="bind-hasAutoField" onchange="updateSeasonBinding('hasAutoField', this.value)">${buildMetricOptionsHtml('match', b.hasAutoField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Speed Rating (Match)<select id="bind-speedField" onchange="updateSeasonBinding('speedField', this.value)">${buildMetricOptionsHtml('match', b.speedField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Driver Skill (Match)<select id="bind-driverSkillField" onchange="updateSeasonBinding('driverSkillField', this.value)">${buildMetricOptionsHtml('match', b.driverSkillField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Drivetrain Type (Match/Pit)<select id="bind-drivetrainField" onchange="updateSeasonBinding('drivetrainField', this.value)">${buildMetricOptionsHtml('match', b.drivetrainField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Mechanism / Shooter (Match/Pit)<select id="bind-mechanismField" onchange="updateSeasonBinding('mechanismField', this.value)">${buildMetricOptionsHtml('match', b.mechanismField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Mechanism "None" Value<input type="text" value="${escHtml(b.mechanismNoneValue || '')}" oninput="updateSeasonBinding('mechanismNoneValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Can Score<select id="bind-pitCanScoreField" onchange="updateSeasonBinding('pitCanScoreField', this.value)">${buildMetricOptionsHtml('pit', b.pitCanScoreField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value)">${buildMetricOptionsHtml('pit', b.pitCapsField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value<input type="text" value="${escHtml(b.pitPrimaryCapValue || '')}" oninput="updateSeasonBinding('pitPrimaryCapValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Max Climb<select id="bind-pitMaxClimbField" onchange="updateSeasonBinding('pitMaxClimbField', this.value)">${buildMetricOptionsHtml('pit', b.pitMaxClimbField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Throughput<select id="bind-pitThroughputField" onchange="updateSeasonBinding('pitThroughputField', this.value)">${buildMetricOptionsHtml('pit', b.pitThroughputField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">BPS High Threshold<input type="number" step="0.5" value="${escHtml(b.pitBpsHighThreshold ?? 3)}" oninput="updateSeasonBinding('pitBpsHighThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">BPS Low Threshold<input type="number" step="0.5" value="${escHtml(b.pitBpsLowThreshold ?? 1)}" oninput="updateSeasonBinding('pitBpsLowThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Low Teleop Threshold<input type="number" value="${escHtml(b.pitLowTeleopThreshold ?? 8)}" oninput="updateSeasonBinding('pitLowTeleopThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">High Teleop Threshold<input type="number" value="${escHtml(b.pitHighTeleopThreshold ?? 25)}" oninput="updateSeasonBinding('pitHighTeleopThreshold', this.value)" /></label>
+          </div>
+        </div>
+      `;
+    } else if (seasonActiveTab === 'tuning') {
+      bodyHtml = `
+        <div class="card" style="margin-bottom:1rem;">
+          <h3 style="margin-top:0;">Global OPR Blend Tuning</h3>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.65rem; margin-bottom:0.75rem;">
+            <label style="font-size:0.82rem; margin:0;">Max External Weight (0–1)<input id="gt-oprBlendMaxWeight" type="number" min="0" max="1" step="0.05" value="${escHtml(gt.oprBlendMaxWeight)}" oninput="updateGlobalTuningVal('oprBlendMaxWeight', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Ramp Matches<input id="gt-oprBlendRampMatches" type="number" min="1" step="1" value="${escHtml(gt.oprBlendRampMatches)}" oninput="updateGlobalTuningVal('oprBlendRampMatches', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">External Source<select id="gt-oprBlendSource" onchange="updateGlobalTuningVal('oprBlendSource', this.value)">
+              <option value="tba_or_sb" ${gt.oprBlendSource === 'tba_or_sb' ? 'selected' : ''}>TBA or Statbotics</option>
+              <option value="tba_only" ${gt.oprBlendSource === 'tba_only' ? 'selected' : ''}>TBA Only</option>
+              <option value="sb_only" ${gt.oprBlendSource === 'sb_only' ? 'selected' : ''}>Statbotics Only</option>
+              <option value="scouting_only" ${gt.oprBlendSource === 'scouting_only' ? 'selected' : ''}>Scouting Only</option>
+            </select></label>
+            <label style="font-size:0.82rem; margin:0;">Blend Curve<select id="gt-oprBlendCurve" onchange="updateGlobalTuningVal('oprBlendCurve', this.value)">
+              <option value="linear" ${gt.oprBlendCurve !== 'sqrt' ? 'selected' : ''}>Linear</option>
+              <option value="sqrt" ${gt.oprBlendCurve === 'sqrt' ? 'selected' : ''}>Square Root</option>
+            </select></label>
+          </div>
+          <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.65rem;">
+            <strong style="font-size:0.85rem; display:block; margin-bottom:0.35rem;">OPR Blend Preview</strong>
+            <div id="season-blend-preview" style="display:flex; flex-wrap:wrap; gap:0.35rem; font-size:0.82rem;"></div>
+          </div>
+        </div>
+        <div class="card" style="margin-bottom:1rem;">
+          <h3 style="margin-top:0;">Seasonal TBA COPR Keys</h3>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:0.65rem;">
+            <label style="font-size:0.82rem; margin:0;">Auto COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.auto || []).join(', '))}" oninput="updateSeasonCoprKey('auto', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Teleop COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.teleop || []).join(', '))}" oninput="updateSeasonCoprKey('teleop', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Total Tower Fallback Key<input type="text" value="${escHtml(copr.totalTowerFallback || '')}" oninput="updateSeasonCoprKey('totalTowerFallback', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Auto Tower Subtract Key<input type="text" value="${escHtml(copr.autoTowerSubtract || '')}" oninput="updateSeasonCoprKey('autoTowerSubtract', this.value)" /></label>
+          </div>
+        </div>
+        <div class="card">
+          <h3 style="margin-top:0;">Picklist &amp; Analytics Constants</h3>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
+            <label style="font-size:0.82rem; margin:0;">Defense Score Cutoff<input type="number" step="0.5" value="${escHtml(ps.defScoreCutoff ?? -5)}" oninput="updateSeasonPicklistVal('defScoreCutoff', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Trend Delta Threshold<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Climb Bonus Per Rank<input type="number" step="1" value="${escHtml(ps.climbBonusPerRank ?? 10)}" oninput="updateSeasonPicklistVal('climbBonusPerRank', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Trend Min Matches<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Trend Window<input type="number" min="1" value="${escHtml(gt.trendWindow)}" oninput="updateGlobalTuningVal('trendWindow', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Reliability Recent Count<input type="number" min="0" value="${escHtml(gt.reliabilityRecentCount)}" oninput="updateGlobalTuningVal('reliabilityRecentCount', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Reliability Recent Weight<input type="number" min="1" value="${escHtml(gt.reliabilityRecentWeight)}" oninput="updateGlobalTuningVal('reliabilityRecentWeight', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">DNP Problem Threshold<input type="number" min="1" value="${escHtml(gt.dnpProblemThreshold)}" oninput="updateGlobalTuningVal('dnpProblemThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">DNP Reliability %<input type="number" min="0" max="100" value="${escHtml(gt.dnpReliabilityThreshold)}" oninput="updateGlobalTuningVal('dnpReliabilityThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Top-16 Cutoff<input type="number" min="1" value="${escHtml(gt.top16Cutoff)}" oninput="updateGlobalTuningVal('top16Cutoff', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Top-32 Cutoff<input type="number" min="1" value="${escHtml(gt.top32Cutoff)}" oninput="updateGlobalTuningVal('top32Cutoff', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Reliability Bonus Max<input type="number" min="0" value="${escHtml(gt.reliabilityBonusMax)}" oninput="updateGlobalTuningVal('reliabilityBonusMax', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Weight: OPR<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Weight: Auto<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.auto ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.auto', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Weight: Climb<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.climb ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.climb', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Weight: Rel<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.rel ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.rel', this.value)" /></label>
+          </div>
+        </div>
+      `;
+    } else {
+      bodyHtml = `
+        <div class="card">
+          <h3 style="margin-top:0;">Simulation Mode Tuning</h3>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
+            <label style="font-size:0.82rem; margin:0;">Auto Climb Chance (0–1)<input type="number" min="0" max="1" step="0.05" value="${escHtml(sim.autoClimbChance ?? 0.25)}" oninput="updateSeasonSimVal('autoClimbChance', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Throughput Divisor<input type="number" min="0.1" step="0.5" value="${escHtml(sim.pitThroughputDivisor ?? 14)}" oninput="updateSeasonSimVal('pitThroughputDivisor', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Auto Primary Min<input type="number" min="0" value="${escHtml(sim.autoPrimaryMin ?? 0)}" oninput="updateSeasonSimVal('autoPrimaryMin', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Auto Primary Max<input type="number" min="0" value="${escHtml(sim.autoPrimaryMax ?? 30)}" oninput="updateSeasonSimVal('autoPrimaryMax', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Teleop Primary Min<input type="number" min="0" value="${escHtml(sim.telePrimaryMin ?? 0)}" oninput="updateSeasonSimVal('telePrimaryMin', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Teleop Primary Max<input type="number" min="0" value="${escHtml(sim.telePrimaryMax ?? 120)}" oninput="updateSeasonSimVal('telePrimaryMax', this.value)" /></label>
+          </div>
+        </div>
+      `;
+    }
+
+    root.innerHTML = `
+      <div class="card" style="margin-bottom:1rem;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.75rem;">
+          <div>
+            <h2 style="margin:0 0 0.25rem 0;">Season Config</h2>
+            <p class="muted" style="font-size:0.86rem; margin:0;">Customize scoring rules, analytics field bindings, OPR blending, picklist cutoffs, and simulation defaults per season.</p>
+          </div>
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="btn btn-sm" onclick="saveSeasonConfigToD1()">Save Season Config</button>
+          </div>
+        </div>
+        <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center; margin-bottom:0.75rem;">
+          <select id="season-select" onchange="switchActiveSeason(this.value)" style="width:auto; min-width:200px; margin:0;">${seasonOpts}</select>
+          <input type="text" id="season-label-input" value="${escHtml(cfg.label || activeSeasonKey)}" placeholder="Season label" oninput="updateSeasonLabel(this.value)" style="width:180px; margin:0;" />
+          <button type="button" class="btn btn-secondary btn-sm" onclick="createNewSeasonPreset()">+ New Season</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="cloneCurrentSeasonPreset()">Clone Current</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="deleteCurrentSeasonPreset()" ${keys.length <= 1 ? 'disabled' : ''}>Delete Season</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="resetCurrentSeasonTo2026()">Reset to 2026 Default</button>
+        </div>
+        <div id="season-save-msg" class="muted" style="font-size:0.84rem; margin-bottom:0.65rem;"></div>
+        <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('scoring')}" onclick="setSeasonConfigTab('scoring')">Scoring &amp; Bindings</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('tuning')}" onclick="setSeasonConfigTab('tuning')">OPR &amp; Picklist Tuning</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('sim')}" onclick="setSeasonConfigTab('sim')">Simulation Tuning</button>
+        </div>
+      </div>
+      ${bodyHtml}
+    `;
+    updateSeasonTestPreview();
+    updateSeasonBlendPreview();
+  }
+

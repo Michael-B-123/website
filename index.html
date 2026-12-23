@@ -73,6 +73,7 @@
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-theme', this)">Theme</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-backup', this)">Backup</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-apis', this)">APIs</button>
+        <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-season', this)">Season Config</button>
       </div>
     </div>
   </nav>
@@ -561,6 +562,7 @@
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-lb" checked style="width:auto; margin:0;" />Leaderboard Column Order</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-sched" checked style="width:auto; margin:0;" />Scouting Shift Schedule</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-picklist" checked style="width:auto; margin:0;" />Picklist (Picked, Notes &amp; Overrides)</label>
+      <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-season" checked style="width:auto; margin:0;" />Season Config &amp; Tuning</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-theme" checked style="width:auto; margin:0;" />Theme &amp; Accent Color</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-users" checked style="width:auto; margin:0;" />Users List</label>
       <label style="display:flex; align-items:center; gap:0.4rem; cursor:pointer; margin:0;"><input type="checkbox" id="bk-audit" checked style="width:auto; margin:0;" />Audit Log (Archive)</label>
@@ -571,6 +573,9 @@
       <span id="backup-msg" class="muted" style="font-size:0.85rem;"></span>
     </div>
   </div></section>
+
+  <!-- ==================== ADMIN SEASON CONFIG ==================== -->
+  <section id="view-admin-season" class="view"><div id="admin-season-content"></div></section>
 
   <!-- ==================== ADMIN USER MANAGEMENT ==================== -->
   <section id="view-admin-users" class="view">
