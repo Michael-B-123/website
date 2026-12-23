@@ -7587,8 +7587,14 @@ setInterval(() =>{
     if (!obj || typeof obj !== 'object') return '';
     return Object.entries(obj).map(([k, v]) => `${k}=${v}`).join(', ');
   }
-  function buildMetricOptionsHtml(target, selectedVal) {
-    const names = [...new Set(scoutingMetrics.filter(m => m && m.target === target).map(m => m.name).filter(Boolean))];
+  function buildMetricOptionsHtml(target, selectedVal, allowedTypes = null) {
+    const typeSet = Array.isArray(allowedTypes) && allowedTypes.length ? new Set(allowedTypes) : null;
+    const names = [...new Set(
+      scoutingMetrics
+        .filter(m => m && m.target === target && (!typeSet || typeSet.has(m.type)))
+        .map(m => m.name)
+        .filter(Boolean)
+    )];
     if (selectedVal && !names.includes(selectedVal)) names.unshift(selectedVal);
     return `<option value="">None (Disabled)</option>` + names.map(n =>
       `<option value="${escHtml(n)}" ${n === selectedVal ? 'selected' : ''}>${escHtml(n)}</option>`
@@ -7866,7 +7872,7 @@ setInterval(() =>{
             <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
             <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
           </select>
-          <select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:200px; margin:0;">${buildMetricOptionsHtml('match', r.field || '')}</select>
+          <select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:200px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : ['pos_int', 'int', 'num', 'number', 'double', 'float', 'slider'])}</select>
           <select onchange="updateSeasonScoringRule(${i}, 'type', this.value)" style="width:auto; margin:0;">
             <option value="per_unit" ${r.type !== 'option_map' ? 'selected' : ''}>Per Unit</option>
             <option value="option_map" ${r.type === 'option_map' ? 'selected' : ''}>Option Map</option>
@@ -7902,26 +7908,26 @@ setInterval(() =>{
           <h3 style="margin-top:0;">Analytics Field Bindings</h3>
           <p class="muted" style="font-size:0.83rem; margin-bottom:0.75rem;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that calculation gracefully.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value)">${buildMetricOptionsHtml('match', b.problemsField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value)">${buildMetricOptionsHtml('match', b.problemsField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value<input type="text" value="${escHtml(b.problemsYesValue || 'Yes')}" oninput="updateSeasonBinding('problemsYesValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Primary Role (Match)<select id="bind-mainRoleField" onchange="updateSeasonBinding('mainRoleField', this.value)">${buildMetricOptionsHtml('match', b.mainRoleField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Primary Role (Match)<select id="bind-mainRoleField" onchange="updateSeasonBinding('mainRoleField', this.value)">${buildMetricOptionsHtml('match', b.mainRoleField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Offense Role Value<input type="text" value="${escHtml(b.offenseRoleValue || '')}" oninput="updateSeasonBinding('offenseRoleValue', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Defense Role Value<input type="text" value="${escHtml(b.defenseRoleValue || '')}" oninput="updateSeasonBinding('defenseRoleValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Endgame Climb (Match)<select id="bind-endClimbField" onchange="updateSeasonBinding('endClimbField', this.value)">${buildMetricOptionsHtml('match', b.endClimbField || '')}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Auto Climb (Match)<select id="bind-autoClimbField" onchange="updateSeasonBinding('autoClimbField', this.value)">${buildMetricOptionsHtml('match', b.autoClimbField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Endgame Climb (Match)<select id="bind-endClimbField" onchange="updateSeasonBinding('endClimbField', this.value)">${buildMetricOptionsHtml('match', b.endClimbField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Auto Climb (Match)<select id="bind-autoClimbField" onchange="updateSeasonBinding('autoClimbField', this.value)">${buildMetricOptionsHtml('match', b.autoClimbField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Climb Ranks (Option=Rank)<input type="text" value="${escHtml(formatKvMap(b.climbRanks))}" oninput="updateSeasonBinding('climbRanks', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Auto Path Drawing (Match)<select id="bind-autoPathField" onchange="updateSeasonBinding('autoPathField', this.value)">${buildMetricOptionsHtml('match', b.autoPathField || '')}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Has Auto Check (Match)<select id="bind-hasAutoField" onchange="updateSeasonBinding('hasAutoField', this.value)">${buildMetricOptionsHtml('match', b.hasAutoField || '')}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Speed Rating (Match)<select id="bind-speedField" onchange="updateSeasonBinding('speedField', this.value)">${buildMetricOptionsHtml('match', b.speedField || '')}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Driver Skill (Match)<select id="bind-driverSkillField" onchange="updateSeasonBinding('driverSkillField', this.value)">${buildMetricOptionsHtml('match', b.driverSkillField || '')}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Drivetrain Type (Match/Pit)<select id="bind-drivetrainField" onchange="updateSeasonBinding('drivetrainField', this.value)">${buildMetricOptionsHtml('match', b.drivetrainField || '')}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Mechanism / Shooter (Match/Pit)<select id="bind-mechanismField" onchange="updateSeasonBinding('mechanismField', this.value)">${buildMetricOptionsHtml('match', b.mechanismField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Auto Path Drawing (Match)<select id="bind-autoPathField" onchange="updateSeasonBinding('autoPathField', this.value)">${buildMetricOptionsHtml('match', b.autoPathField || '', ['field'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Has Auto Check (Match)<select id="bind-hasAutoField" onchange="updateSeasonBinding('hasAutoField', this.value)">${buildMetricOptionsHtml('match', b.hasAutoField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Speed Rating (Match)<select id="bind-speedField" onchange="updateSeasonBinding('speedField', this.value)">${buildMetricOptionsHtml('match', b.speedField || '', ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float', 'single'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Driver Skill (Match)<select id="bind-driverSkillField" onchange="updateSeasonBinding('driverSkillField', this.value)">${buildMetricOptionsHtml('match', b.driverSkillField || '', ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Drivetrain Type (Match/Pit)<select id="bind-drivetrainField" onchange="updateSeasonBinding('drivetrainField', this.value)">${buildMetricOptionsHtml('match', b.drivetrainField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Mechanism / Shooter (Match/Pit)<select id="bind-mechanismField" onchange="updateSeasonBinding('mechanismField', this.value)">${buildMetricOptionsHtml('match', b.mechanismField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Mechanism "None" Value<input type="text" value="${escHtml(b.mechanismNoneValue || '')}" oninput="updateSeasonBinding('mechanismNoneValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Can Score<select id="bind-pitCanScoreField" onchange="updateSeasonBinding('pitCanScoreField', this.value)">${buildMetricOptionsHtml('pit', b.pitCanScoreField || '')}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value)">${buildMetricOptionsHtml('pit', b.pitCapsField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Can Score<select id="bind-pitCanScoreField" onchange="updateSeasonBinding('pitCanScoreField', this.value)">${buildMetricOptionsHtml('pit', b.pitCanScoreField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value)">${buildMetricOptionsHtml('pit', b.pitCapsField || '', ['multi', 'single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value<input type="text" value="${escHtml(b.pitPrimaryCapValue || '')}" oninput="updateSeasonBinding('pitPrimaryCapValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Max Climb<select id="bind-pitMaxClimbField" onchange="updateSeasonBinding('pitMaxClimbField', this.value)">${buildMetricOptionsHtml('pit', b.pitMaxClimbField || '')}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Throughput<select id="bind-pitThroughputField" onchange="updateSeasonBinding('pitThroughputField', this.value)">${buildMetricOptionsHtml('pit', b.pitThroughputField || '')}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Max Climb<select id="bind-pitMaxClimbField" onchange="updateSeasonBinding('pitMaxClimbField', this.value)">${buildMetricOptionsHtml('pit', b.pitMaxClimbField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Throughput<select id="bind-pitThroughputField" onchange="updateSeasonBinding('pitThroughputField', this.value)">${buildMetricOptionsHtml('pit', b.pitThroughputField || '', ['pos_int', 'int', 'num', 'number', 'double', 'float', 'slider'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">BPS High Threshold<input type="number" step="0.5" value="${escHtml(b.pitBpsHighThreshold ?? 3)}" oninput="updateSeasonBinding('pitBpsHighThreshold', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">BPS Low Threshold<input type="number" step="0.5" value="${escHtml(b.pitBpsLowThreshold ?? 1)}" oninput="updateSeasonBinding('pitBpsLowThreshold', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Low Teleop Threshold<input type="number" value="${escHtml(b.pitLowTeleopThreshold ?? 8)}" oninput="updateSeasonBinding('pitLowTeleopThreshold', this.value)" /></label>
