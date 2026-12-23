@@ -277,10 +277,10 @@
   const DEFAULT_SEASON_2026 = {
     label: '2026 REBUILT',
     scoringRules: [
-      { id: 'auto_fuel', label: 'Auto Fuel', phase: 'auto', field: 'Balls in auton', type: 'per_unit', weight: 1 },
-      { id: 'tele_fuel', label: 'Teleop Fuel', phase: 'teleop', field: 'Balls in teleop', type: 'per_unit', weight: 1 },
-      { id: 'auto_climb', label: 'Auto Climb', phase: 'auto', field: 'Auto Climb', type: 'option_map', optionPoints: { 'Level 1': 15 } },
-      { id: 'end_climb', label: 'Endgame Climb', phase: 'teleop', field: 'Endgame Climb', type: 'option_map', optionPoints: { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 } }
+      { id: 'auto_fuel', label: 'Auto Fuel', group: 'Fuel', phase: 'auto', field: 'Balls in auton', type: 'per_unit', weight: 1 },
+      { id: 'tele_fuel', label: 'Teleop Fuel', group: 'Fuel', phase: 'teleop', field: 'Balls in teleop', type: 'per_unit', weight: 1 },
+      { id: 'auto_climb', label: 'Auto Climb', group: 'Climb', phase: 'auto', field: 'Auto Climb', type: 'option_map', optionPoints: { 'Level 1': 15 } },
+      { id: 'end_climb', label: 'Endgame Climb', group: 'Climb', phase: 'teleop', field: 'Endgame Climb', type: 'option_map', optionPoints: { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 } }
     ],
     bindings: {
       problemsField: 'Had problems?',
@@ -288,6 +288,7 @@
       mainRoleField: 'Main Role',
       offenseRoleValue: 'Shooting',
       defenseRoleValue: 'Defense/Ferry',
+      endgameLabel: 'Climb',
       endClimbField: 'Endgame Climb',
       autoClimbField: 'Auto Climb',
       climbRanks: { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 },
@@ -355,6 +356,7 @@
       base.scoringRules = raw.scoringRules.map((r, i) => ({
         id: String(r?.id || `rule_${i + 1}`),
         label: String(r?.label || r?.field || `Rule ${i + 1}`),
+        group: String(r?.group || 'General').trim() || 'General',
         phase: r?.phase === 'auto' ? 'auto' : 'teleop',
         field: String(r?.field || ''),
         type: r?.type === 'option_map' ? 'option_map' : 'per_unit',
@@ -443,6 +445,19 @@
     if (!fieldName) return undefined;
     return details && typeof details === 'object' ? details[fieldName] : undefined;
   }
+  function isEndgameBound(cfg) {
+    const b = (cfg || getActiveSeasonConfig()).bindings || {};
+    return Boolean(String(b.endClimbField || '').trim() || String(b.autoClimbField || '').trim());
+  }
+  function getEndgameLabel(cfg) {
+    const b = (cfg || getActiveSeasonConfig()).bindings || {};
+    return String(b.endgameLabel || '').trim() || 'Climb';
+  }
+  function matchesRoleList(val, listStr) {
+    const v = String(val || '').trim();
+    if (!v || !listStr) return false;
+    return String(listStr).split(',').map(s => s.trim()).filter(Boolean).includes(v);
+  }
   function evaluateMatchScore(details, cfg) {
     const sc = cfg || getActiveSeasonConfig();
     const rules = Array.isArray(sc.scoringRules) ? sc.scoringRules : [];
@@ -455,11 +470,28 @@
       const raw = readFieldVal(d, rule.field);
       let pts = 0;
       if (rule.type === 'option_map') {
-        const key = raw === undefined || raw === null ? '' : String(raw).trim();
         const optMap = rule.optionPoints && typeof rule.optionPoints === 'object' ? rule.optionPoints : {};
-        if (key && Object.hasOwn(optMap, key)) {
-          const p = Number(optMap[key]);
-          pts = Number.isFinite(p) ? p : 0;
+        if (Array.isArray(raw)) {
+          raw.forEach(item => {
+            const k = item === undefined || item === null ? '' : String(item).trim();
+            if (k && Object.hasOwn(optMap, k)) {
+              const p = Number(optMap[k]);
+              if (Number.isFinite(p)) pts += p;
+            }
+          });
+        } else {
+          const key = raw === undefined || raw === null ? '' : String(raw).trim();
+          if (key && Object.hasOwn(optMap, key)) {
+            const p = Number(optMap[key]);
+            pts = Number.isFinite(p) ? p : 0;
+          } else if (key && /[;,]/.test(key)) {
+            key.split(/\s*[;,]\s*/).map(s => s.trim()).filter(Boolean).forEach(k => {
+              if (Object.hasOwn(optMap, k)) {
+                const p = Number(optMap[k]);
+                if (Number.isFinite(p)) pts += p;
+              }
+            });
+          }
         }
       } else {
         const w = Number.isFinite(Number(rule.weight)) ? Number(rule.weight) : 1;
@@ -467,7 +499,7 @@
       }
       if (rule.phase === 'auto') auto += pts;
       else tele += pts;
-      breakdown.push({ label: rule.label || rule.field, phase: rule.phase || 'teleop', points: pts });
+      breakdown.push({ label: rule.label || rule.field, group: rule.group || 'General', phase: rule.phase || 'teleop', points: pts });
     }
     return { auto, tele, total: auto + tele, breakdown };
   }
@@ -2715,7 +2747,7 @@ async function saveScoutingForm() {
           ${trendHtml ? `<span>${trendHtml}</span>` : ''}
         </div>
         <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
-          <span><strong>Max Climb:</strong> ${escHtml(mc.label)}</span>
+          ${isEndgameBound() ? `<span><strong>Max ${escHtml(getEndgameLabel())}:</strong> ${escHtml(mc.label)}</span>` : ''}
           <span><strong>Reliability:</strong> ${rel !== null ? Math.round(rel) + '%' : '—'}</span>
           <span><strong>Drive Skill:</strong> ${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
           <span><strong>Speed:</strong> ${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</span>
@@ -2806,11 +2838,14 @@ async function saveScoutingForm() {
         const insB = insCfg.bindings || {};
         const insAutoClimbF = insB.autoClimbField || '';
         const insEndClimbF = insB.endClimbField || '';
+        const insShowEndgame = isEndgameBound(insCfg);
+        const insEndLabel = getEndgameLabel(insCfg);
+        const insColSpan = insShowEndgame ? 9 : 8;
         const insProbF = insB.problemsField || '';
         const insProbYes = insB.problemsYesValue || 'Yes';
         const insDrvF = insB.driverSkillField || '';
         const insSpdF = insB.speedField || '';
-        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th><th>Climb</th><th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th><th></th></tr></thead><tbody>' +
+        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th>' + (insShowEndgame ? `<th>${escHtml(insEndLabel)}</th>` : '') + '<th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th><th></th></tr></thead><tbody>' +
           tm.map(m =>{
             const globalIdx = matchEntries.indexOf(m);
             const d = normalizeDetails(m.details);
@@ -2835,8 +2870,8 @@ async function saveScoutingForm() {
             const delBtnM = canDelM ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button>` : '';
             const drvCell = insDrvF ? (readFieldVal(d, insDrvF) ?? '—') : '—';
             const spdCell = insSpdF ? (readFieldVal(d, insSpdF) ?? '—') : '—';
-            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(evSc.auto)}</td><td>${escHtml(evSc.tele)}</td><td>${escHtml(climb)}</td><td>${escHtml(drvCell)}</td><td>${escHtml(spdCell)}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
-              `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="9" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
+            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(evSc.auto)}</td><td>${escHtml(evSc.tele)}</td>${insShowEndgame ? `<td>${escHtml(climb)}</td>` : ''}<td>${escHtml(drvCell)}</td><td>${escHtml(spdCell)}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
+              `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="${insColSpan}" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
           }).join('') + '</tbody></table></div>';
       })()}
     </div>`;
@@ -3576,7 +3611,7 @@ async function saveScoutingForm() {
           </div>
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
-          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Auto: <strong>${f(item.autoVal)}</strong> · Teleop: <strong>${f(item.teleVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong> · Climb: <strong>${escHtml(item.mcLabel)}</strong><br/>
+          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Auto: <strong>${f(item.autoVal)}</strong> · Teleop: <strong>${f(item.teleVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong>${isEndgameBound(cfg) ? ` · ${escHtml(getEndgameLabel(cfg))}: <strong>${escHtml(item.mcLabel)}</strong>` : ''}<br/>
           OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · Def Score: <strong>${f(item.defScore)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Rel: <strong>${item.rel !== null ? Math.round(item.rel) + '%' : '—'}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
         ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">${escHtml(note)}</div>` : ''}
@@ -5245,7 +5280,7 @@ setInterval(() =>{
         <strong>Team ${escHtml(t)}</strong>
         <p class="muted" style="font-size:0.85rem; margin-top:0.3rem; line-height:1.55;">
           Derived: <strong>${fmt(derived)}</strong> · Auto: <strong>${fmt(split.auto)}</strong> · Teleop: <strong>${fmt(split.tele)}</strong> · SB EPA: <strong>${fmt(sbEpa)}</strong><br/>
-          Scout Avg: <strong>${fmt(sc.avg)}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'}) · Trend: <strong>${trendHtml || '—'}</strong> · Climb: <strong>${escHtml(mc.label)}</strong><br/>
+          Scout Avg: <strong>${fmt(sc.avg)}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'}) · Trend: <strong>${trendHtml || '—'}</strong>${isEndgameBound() ? ` · ${escHtml(getEndgameLabel())}: <strong>${escHtml(mc.label)}</strong>` : ''}<br/>
           TBA OPR: <strong>${fmt(oprVal)}</strong> · DPR: <strong>${fmt(dprVal)}</strong> · Def Score: <strong>${fmt(defScore)}</strong> · CCWM: <strong>${fmt(ccwmVal)}</strong><br/>
           Rel: <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> · Problems: <strong>${probCount}</strong> · Pit Reports: <strong>${pitCount}</strong>
         </p>
@@ -7241,19 +7276,29 @@ setInterval(() =>{
         ? (pCount < 1 && Math.random() < 0.02)
         : ((opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12));
       if (hadProb) simProbCounts[String(teamNum)] = pCount + 1;
+      const _simCfg = getActiveSeasonConfig();
+      const _simB = _simCfg.bindings || {};
+      const _simSet = _simCfg.sim || {};
+      const _autoClimbF = String(_simB.autoClimbField || '').trim();
+      const _endClimbF = String(_simB.endClimbField || '').trim();
       const endgameClimb = (maxClimb !== 'None' && Math.random() < 0.75) ? maxClimb : 'None';
       const matchObj = {
         'Drivetrain Type': drives[tIdx % drives.length],
         'Shooter type': isDef ? shooters[3] : shooters[tIdx % 3],
         'Has an auton?': hasAuton ? 'Yes' : 'No',
-        'Auto Climb': (maxClimb !== 'None' && hasAuton && Math.random() < (Number.isFinite(Number(getActiveSeasonConfig().sim?.autoClimbChance)) ? Number(getActiveSeasonConfig().sim.autoClimbChance) : 0.25)) ? autoClimbs[1] : autoClimbs[0],
         'Main Role': isDef ? 'Defense/Ferry' : 'Shooting',
         'Balls in teleop': teleBalls,
-        'Endgame Climb': endgameClimb,
         'Speed': Math.min(5, Math.max(1, Math.round(2 + Math.random() * 3))),
         'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
         'Had problems?': hadProb ? 'Yes' : 'No'
       };
+      if (_autoClimbF) {
+        const acChance = Number.isFinite(Number(_simSet.autoClimbChance)) ? Number(_simSet.autoClimbChance) : 0.25;
+        matchObj[_autoClimbF] = (maxClimb !== 'None' && hasAuton && Math.random() < acChance) ? autoClimbs[1] : autoClimbs[0];
+      }
+      if (_endClimbF) {
+        matchObj[_endClimbF] = endgameClimb;
+      }
       if (hasAuton) {
         const laneY = 0.2 + (tIdx % 4) * 0.2;
         const midY = Math.min(0.88, Math.max(0.12, laneY + ((tIdx % 2 === 0 ? 1 : -1) * 0.08)));
@@ -7263,6 +7308,20 @@ setInterval(() =>{
         matchObj['Balls in auton'] = autoBalls;
         matchObj._autoStrokes = [isBluePos ? basePts.map(([x, y]) => [1 - x, 1 - y]) : basePts];
       }
+      // Multi-game-piece support: populate any extra per_unit scoring rules not already filled
+      const autoMin = Number.isFinite(Number(_simSet.autoPrimaryMin)) ? Number(_simSet.autoPrimaryMin) : 0;
+      const autoMax = Number.isFinite(Number(_simSet.autoPrimaryMax)) ? Number(_simSet.autoPrimaryMax) : 30;
+      const teleMin = Number.isFinite(Number(_simSet.telePrimaryMin)) ? Number(_simSet.telePrimaryMin) : 0;
+      const teleMax = Number.isFinite(Number(_simSet.telePrimaryMax)) ? Number(_simSet.telePrimaryMax) : 120;
+      (Array.isArray(_simCfg.scoringRules) ? _simCfg.scoringRules : []).forEach(r => {
+        if (!r || r.type !== 'per_unit' || !r.field || Object.hasOwn(matchObj, r.field)) return;
+        if (isDef || (r.phase === 'auto' && !hasAuton)) { matchObj[r.field] = 0; return; }
+        const w = Math.max(0.5, Number(r.weight) || 1);
+        const lo = r.phase === 'auto' ? autoMin : teleMin;
+        const hi = r.phase === 'auto' ? autoMax : teleMax;
+        const rawEst = Math.round(((r.phase === 'auto' ? total * 0.25 : total * 0.7) / w) * (0.4 + Math.random() * 0.5));
+        matchObj[r.field] = Math.max(lo, Math.min(hi, rawEst));
+      });
       if (hadProb) {
         matchObj['Problems'] = [problemOpts[(tIdx + mSeed) % problemOpts.length]];
       }
@@ -7692,6 +7751,7 @@ setInterval(() =>{
     cfg.scoringRules.push({
       id: `rule_${Date.now()}`,
       label: 'New Scoring Rule',
+      group: 'General',
       phase: 'teleop',
       field: matchNames[0] || '',
       type: 'per_unit',
@@ -7870,31 +7930,46 @@ setInterval(() =>{
 
     let bodyHtml = '';
     if (seasonActiveTab === 'scoring') {
-      const rulesHtml = rules.map((r, i) => `
-        <div class="season-rule-row" data-rule-idx="${i}" style="display:flex; flex-wrap:wrap; gap:0.45rem; align-items:center; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.55rem;">
-          <input type="text" value="${escHtml(r.label || '')}" placeholder="Rule label" oninput="updateSeasonScoringRule(${i}, 'label', this.value)" style="width:140px; margin:0;" />
-          <select onchange="updateSeasonScoringRule(${i}, 'phase', this.value)" style="width:auto; margin:0;">
-            <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
-            <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
-          </select>
-          <select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:200px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : ['pos_int', 'int', 'num', 'number', 'double', 'float', 'slider'])}</select>
-          <select onchange="updateSeasonScoringRule(${i}, 'type', this.value)" style="width:auto; margin:0;">
-            <option value="per_unit" ${r.type !== 'option_map' ? 'selected' : ''}>Per Unit</option>
-            <option value="option_map" ${r.type === 'option_map' ? 'selected' : ''}>Option Map</option>
-          </select>
-          ${r.type === 'option_map'
-            ? `<input type="text" class="season-rule-opts" value="${escHtml(formatKvMap(r.optionPoints))}" placeholder="Level 1=10, Level 2=20" oninput="updateSeasonScoringRule(${i}, 'optionPoints', this.value)" style="flex:1 1 200px; margin:0;" />`
-            : `<label style="display:inline-flex; align-items:center; gap:0.3rem; margin:0; font-size:0.82rem;">Weight <input type="number" step="0.1" class="season-rule-weight" value="${escHtml(r.weight ?? 1)}" oninput="updateSeasonScoringRule(${i}, 'weight', this.value)" style="width:76px; margin:0;" /></label>`}
-          <button type="button" class="btn btn-secondary btn-sm" onclick="removeSeasonScoringRule(${i})">Remove</button>
+      const grouped = new Map();
+      rules.forEach((r, i) => {
+        const g = String(r?.group || 'General').trim() || 'General';
+        if (!grouped.has(g)) grouped.set(g, []);
+        grouped.get(g).push({ r, i });
+      });
+      const rulesHtml = rules.length ? [...grouped.entries()].map(([gName, items]) => `
+        <div style="margin-bottom:0.65rem;">
+          <div class="muted" style="font-size:0.78rem; font-weight:700; text-transform:uppercase; letter-spacing:0.04em; margin:0 0 0.35rem 0.1rem;">${escHtml(gName)}</div>
+          <div style="display:flex; flex-direction:column; gap:0.45rem;">
+            ${items.map(({ r, i }) => `
+              <div class="season-rule-row" data-rule-idx="${i}" style="display:flex; flex-wrap:wrap; gap:0.45rem; align-items:center; background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.55rem;">
+                <input type="text" value="${escHtml(r.label || '')}" placeholder="Rule label" oninput="updateSeasonScoringRule(${i}, 'label', this.value)" style="width:135px; margin:0;" />
+                <input type="text" value="${escHtml(r.group || 'General')}" placeholder="Group (e.g. Coral)" onchange="updateSeasonScoringRule(${i}, 'group', this.value); renderSeasonConfig();" style="width:110px; margin:0;" title="Game piece / category group" />
+                <select onchange="updateSeasonScoringRule(${i}, 'phase', this.value)" style="width:auto; margin:0;">
+                  <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
+                  <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
+                </select>
+                <select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:200px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : ['pos_int', 'int', 'num', 'number', 'double', 'float', 'slider'])}</select>
+                <select onchange="updateSeasonScoringRule(${i}, 'type', this.value)" style="width:auto; margin:0;">
+                  <option value="per_unit" ${r.type !== 'option_map' ? 'selected' : ''}>Per Unit</option>
+                  <option value="option_map" ${r.type === 'option_map' ? 'selected' : ''}>Option Map</option>
+                </select>
+                ${r.type === 'option_map'
+                  ? `<input type="text" class="season-rule-opts" value="${escHtml(formatKvMap(r.optionPoints))}" placeholder="Level 1=10, Level 2=20" oninput="updateSeasonScoringRule(${i}, 'optionPoints', this.value)" style="flex:1 1 200px; margin:0;" />`
+                  : `<label style="display:inline-flex; align-items:center; gap:0.3rem; margin:0; font-size:0.82rem;">Weight <input type="number" step="0.1" class="season-rule-weight" value="${escHtml(r.weight ?? 1)}" oninput="updateSeasonScoringRule(${i}, 'weight', this.value)" style="width:76px; margin:0;" /></label>`}
+                <button type="button" class="btn btn-secondary btn-sm" onclick="removeSeasonScoringRule(${i})">Remove</button>
+              </div>
+            `).join('')}
+          </div>
         </div>
-      `).join('') || '<p class="muted" style="font-size:0.85rem;">No scoring rules configured.</p>';
+      `).join('') : '<p class="muted" style="font-size:0.85rem;">No scoring rules configured.</p>';
 
       const sampleInputsHtml = rules.filter(r => r && r.field).map(r => `
         <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.8rem; margin:0;">
           <span>${escHtml(r.label || r.field)} <span class="muted">(${r.phase})</span></span>
-          <input type="${r.type === 'option_map' ? 'text' : 'number'}" value="${escHtml(seasonTestSample[r.field] ?? '')}" oninput="updateSeasonTestSample('${escHtml(r.field).replace(/'/g, '&#39;')}', this.value)" style="margin:0; padding:0.3rem 0.5rem;" />
+          <input type="${r.type === 'option_map' ? 'text' : 'number'}" value="${escHtml(seasonTestSample[r.field] ?? '')}" placeholder="${r.type === 'option_map' ? 'e.g. Level 1 or Park, Trap' : ''}" oninput="updateSeasonTestSample('${escHtml(r.field).replace(/'/g, '&#39;')}', this.value)" style="margin:0; padding:0.3rem 0.5rem;" />
         </label>
       `).join('');
+      const endLbl = getEndgameLabel(cfg);
 
       bodyHtml = `
         <div class="card" style="margin-bottom:1rem;">
@@ -7902,7 +7977,8 @@ setInterval(() =>{
             <h3 style="margin:0;">Scouting OPR Scoring Rules</h3>
             <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonScoringRule()">+ Add Rule</button>
           </div>
-          <div style="display:flex; flex-direction:column; gap:0.5rem; margin-bottom:0.85rem;">${rulesHtml}</div>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.65rem 0;">Group rules by game piece (e.g. <code>Coral</code>, <code>Algae</code>, <code>Endgame</code>). Option Map supports both single-choice and multi-select checkboxes (sums all selected options).</p>
+          <div style="margin-bottom:0.85rem;">${rulesHtml}</div>
           <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
             <strong style="font-size:0.88rem;">Test Calculation Preview</strong>
             <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:0.5rem; margin:0.5rem 0;">${sampleInputsHtml}</div>
@@ -7911,16 +7987,17 @@ setInterval(() =>{
         </div>
         <div class="card">
           <h3 style="margin-top:0;">Analytics Field Bindings</h3>
-          <p class="muted" style="font-size:0.83rem; margin-bottom:0.75rem;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that calculation gracefully.</p>
+          <p class="muted" style="font-size:0.83rem; margin-bottom:0.75rem;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that calculation gracefully. Leaving both Endgame fields disabled hides that column and badge across the app.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value)">${buildMetricOptionsHtml('match', b.problemsField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value<input type="text" value="${escHtml(b.problemsYesValue || 'Yes')}" oninput="updateSeasonBinding('problemsYesValue', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Primary Role (Match)<select id="bind-mainRoleField" onchange="updateSeasonBinding('mainRoleField', this.value)">${buildMetricOptionsHtml('match', b.mainRoleField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Offense Role Value<input type="text" value="${escHtml(b.offenseRoleValue || '')}" oninput="updateSeasonBinding('offenseRoleValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Defense Role Value<input type="text" value="${escHtml(b.defenseRoleValue || '')}" oninput="updateSeasonBinding('defenseRoleValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Endgame Climb (Match)<select id="bind-endClimbField" onchange="updateSeasonBinding('endClimbField', this.value)">${buildMetricOptionsHtml('match', b.endClimbField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Auto Climb (Match)<select id="bind-autoClimbField" onchange="updateSeasonBinding('autoClimbField', this.value)">${buildMetricOptionsHtml('match', b.autoClimbField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Climb Ranks (Option=Rank)<input type="text" value="${escHtml(formatKvMap(b.climbRanks))}" oninput="updateSeasonBinding('climbRanks', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Offense Role Values (comma-sep)<input type="text" value="${escHtml(b.offenseRoleValue || '')}" placeholder="Shooting, Coral, Algae" oninput="updateSeasonBinding('offenseRoleValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Defense Role Values (comma-sep)<input type="text" value="${escHtml(b.defenseRoleValue || '')}" placeholder="Defense/Ferry" oninput="updateSeasonBinding('defenseRoleValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Endgame Task Label<input id="bind-endgameLabel" type="text" value="${escHtml(b.endgameLabel || 'Climb')}" placeholder="Climb, Hang, Barge" onchange="updateSeasonBinding('endgameLabel', this.value); renderSeasonConfig();" /></label>
+            <label style="font-size:0.82rem; margin:0;">Endgame ${escHtml(endLbl)} (Match)<select id="bind-endClimbField" onchange="updateSeasonBinding('endClimbField', this.value)">${buildMetricOptionsHtml('match', b.endClimbField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Auto ${escHtml(endLbl)} (Match)<select id="bind-autoClimbField" onchange="updateSeasonBinding('autoClimbField', this.value)">${buildMetricOptionsHtml('match', b.autoClimbField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">${escHtml(endLbl)} Ranks (Option=Rank)<input type="text" value="${escHtml(formatKvMap(b.climbRanks))}" oninput="updateSeasonBinding('climbRanks', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Auto Path Drawing (Match)<select id="bind-autoPathField" onchange="updateSeasonBinding('autoPathField', this.value)">${buildMetricOptionsHtml('match', b.autoPathField || '', ['field'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Has Auto Check (Match)<select id="bind-hasAutoField" onchange="updateSeasonBinding('hasAutoField', this.value)">${buildMetricOptionsHtml('match', b.hasAutoField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Speed Rating (Match)<select id="bind-speedField" onchange="updateSeasonBinding('speedField', this.value)">${buildMetricOptionsHtml('match', b.speedField || '', ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float', 'single'])}</select></label>
@@ -7931,7 +8008,7 @@ setInterval(() =>{
             <label style="font-size:0.82rem; margin:0;">Pit Can Score<select id="bind-pitCanScoreField" onchange="updateSeasonBinding('pitCanScoreField', this.value)">${buildMetricOptionsHtml('pit', b.pitCanScoreField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value)">${buildMetricOptionsHtml('pit', b.pitCapsField || '', ['multi', 'single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value<input type="text" value="${escHtml(b.pitPrimaryCapValue || '')}" oninput="updateSeasonBinding('pitPrimaryCapValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Max Climb<select id="bind-pitMaxClimbField" onchange="updateSeasonBinding('pitMaxClimbField', this.value)">${buildMetricOptionsHtml('pit', b.pitMaxClimbField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Max ${escHtml(endLbl)}<select id="bind-pitMaxClimbField" onchange="updateSeasonBinding('pitMaxClimbField', this.value)">${buildMetricOptionsHtml('pit', b.pitMaxClimbField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Pit Throughput<select id="bind-pitThroughputField" onchange="updateSeasonBinding('pitThroughputField', this.value)">${buildMetricOptionsHtml('pit', b.pitThroughputField || '', ['pos_int', 'int', 'num', 'number', 'double', 'float', 'slider'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">BPS High Threshold<input type="number" step="0.5" value="${escHtml(b.pitBpsHighThreshold ?? 3)}" oninput="updateSeasonBinding('pitBpsHighThreshold', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">BPS Low Threshold<input type="number" step="0.5" value="${escHtml(b.pitBpsLowThreshold ?? 1)}" oninput="updateSeasonBinding('pitBpsLowThreshold', this.value)" /></label>
