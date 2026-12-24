@@ -8018,13 +8018,20 @@ setInterval(() =>{
         </div>
 
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Optional Endgame &amp; Auto</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Optional Endgame</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Leaving both Endgame fields set to <code>None (Disabled)</code> hides that column and badge across Insights, Picklist, Compare, and Alliances.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Endgame Task Label<input id="bind-endgameLabel" type="text" value="${escHtml(b.endgameLabel || 'Climb')}" placeholder="Climb, Hang, Barge" onchange="updateSeasonBinding('endgameLabel', this.value); renderSeasonConfig();" /></label>
             <label style="font-size:0.82rem; margin:0;">Endgame ${escHtml(endLbl)} (Match)<select id="bind-endClimbField" onchange="updateSeasonBinding('endClimbField', this.value)">${buildMetricOptionsHtml('match', b.endClimbField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Auto ${escHtml(endLbl)} (Match)<select id="bind-autoClimbField" onchange="updateSeasonBinding('autoClimbField', this.value)">${buildMetricOptionsHtml('match', b.autoClimbField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">${escHtml(endLbl)} Ranks (Option=Rank)<input type="text" value="${escHtml(formatKvMap(b.climbRanks))}" oninput="updateSeasonBinding('climbRanks', this.value)" /></label>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:1rem;">
+          <h3 style="margin:0 0 0.25rem 0;">Auto Path &amp; Check</h3>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Bindings for autonomous field path drawing and checking whether a team ran an auto.</p>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Auto Path Drawing (Match)<select id="bind-autoPathField" onchange="updateSeasonBinding('autoPathField', this.value)">${buildMetricOptionsHtml('match', b.autoPathField || '', ['field'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Has Auto Check (Match)<select id="bind-hasAutoField" onchange="updateSeasonBinding('hasAutoField', this.value)">${buildMetricOptionsHtml('match', b.hasAutoField || '', ['single', 'text'])}</select></label>
           </div>
