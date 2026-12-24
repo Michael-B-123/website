@@ -1213,10 +1213,27 @@
       }
       if (statusEl) statusEl.textContent = 'Unable to verify Cloudflare Access session.';
       if (errEl) {
-        errEl.textContent = 'Auth check error: ' + (err && err.message ? err.message : 'Unknown error');
+        const rawMsg = err && err.message ? err.message : 'Unknown error';
+        const isNetOrRedirect = !isHttpStatus && /load failed|failed to fetch|networkerror/i.test(rawMsg);
+        if (isNetOrRedirect) {
+          errEl.innerHTML = 'Your Cloudflare Access session may have expired (or you are offline).<br/>' +
+            '<button type="button" class="btn btn-sm" style="margin-top:0.5rem;" onclick="reloadToSignIn()">Reload to Sign In with Cloudflare Access</button>';
+        } else {
+          errEl.textContent = 'Auth check error: ' + rawMsg;
+        }
         errEl.style.display = 'block';
       }
     }
+  }
+
+  async function reloadToSignIn() {
+    try {
+      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister().catch(() => {})));
+      }
+    } catch (_) {}
+    window.location.replace('/');
   }
 
   async function logout() {
