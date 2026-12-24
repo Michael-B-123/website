@@ -1261,6 +1261,12 @@
     clearAllScoutingEventCaches();
     isLoggedIn = false;
     lsRemove('frc806_cached_user');
+    try {
+      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister().catch(() => {})));
+      }
+    } catch (_) {}
     window.location.href = '/cdn-cgi/access/logout';
   }
 
