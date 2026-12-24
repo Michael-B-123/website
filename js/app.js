@@ -327,7 +327,8 @@
       telePrimaryMin: 0,
       telePrimaryMax: 120
     },
-    hiddenLeaderboardCols: []
+    hiddenLeaderboardCols: [],
+    customLeaderboardCols: []
   };
   const DEFAULT_GLOBAL_TUNING = {
     oprBlendMaxWeight: 0.5,
@@ -384,6 +385,17 @@
     }
     if (Array.isArray(raw.hiddenLeaderboardCols)) {
       base.hiddenLeaderboardCols = [...new Set(raw.hiddenLeaderboardCols.map(k => String(k || '').trim()).filter(Boolean))];
+    }
+    if (Array.isArray(raw.customLeaderboardCols)) {
+      base.customLeaderboardCols = raw.customLeaderboardCols
+        .filter(c => c && typeof c === 'object' && typeof c.key === 'string' && c.key.trim())
+        .map(c => ({
+          key: c.key.trim(),
+          label: String(c.label || c.field || 'Custom').trim(),
+          field: String(c.field || '').trim(),
+          agg: ['avg', 'max', 'sum', 'pct'].includes(c.agg) ? c.agg : 'avg',
+          matchValue: String(c.matchValue || '').trim()
+        }));
     }
     return base;
   }
@@ -3266,7 +3278,7 @@ async function saveScoutingForm() {
       const tk = 'frc' + t.num;
       const tbaOpr = getTeamTbaOpr(ev, t.num);
       const sbTot = tbaStatsCache[ev]?.statbotics?.[String(t.num)]?.total;
-      return {
+      const rowObj = {
         num: Number(t.num) || 0,
         name: t.name || '',
         rp: Number.isFinite(rankData[tk]) ? rankData[tk] : null,
@@ -3291,6 +3303,10 @@ async function saveScoutingForm() {
         defScore: getTeamDefenseScore(t.num, ev, medDpr),
         tbaCcwm: Number.isFinite(oprData.ccwms?.[tk]) ? oprData.ccwms[tk] : null
       };
+      cols.forEach(c => {
+        if (c.isCustom) rowObj[c.key] = computeCustomColValue(t.num, c);
+      });
+      return rowObj;
     });
 
     const { col, dir } = leaderboardSort;
@@ -3341,7 +3357,15 @@ async function saveScoutingForm() {
         case 'tbaDpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaDpr)}</td>`;
         case 'defScore': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.defScore)}</td>`;
         case 'tbaCcwm': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaCcwm)}</td>`;
-        default: return '<td></td>';
+        default: {
+          const cDef = cols.find(x => x.key === key && x.isCustom);
+          if (cDef) {
+            const v = r[key];
+            if (v === null || v === undefined || !Number.isFinite(v)) return '<td style="padding:0.45rem 0.6rem;"><span class="muted">—</span></td>';
+            return `<td style="padding:0.45rem 0.6rem;">${cDef.agg === 'pct' ? Math.round(v) + '%' : v.toFixed(1)}</td>`;
+          }
+          return '<td></td>';
+        }
       }
     };
     tbody.innerHTML = rows.map(r =>
@@ -3356,12 +3380,14 @@ async function saveScoutingForm() {
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
     const cols = getActiveLeaderboardCols();
     const headers = cols.map(c => c.label);
-    const f = v => v === null ? '' : v.toFixed(1);
+    const f = v => (v === null || v === undefined) ? '' : v.toFixed(1);
     const csvVal = (r, key) => {
       if (key === 'maxClimb') return r.maxClimbLabel;
       if (key === 'reliability') return r.reliability === null ? '' : Math.round(r.reliability);
       if (key === 'rp') return r.rp === null ? '' : (Number.isInteger(r.rp) ? r.rp : r.rp.toFixed(2));
       if (['num', 'name', 'matches', 'pitCount'].includes(key)) return r[key] ?? '';
+      const cDef = cols.find(x => x.key === key && x.isCustom);
+      if (cDef && cDef.agg === 'pct') return (r[key] === null || r[key] === undefined) ? '' : Math.round(r[key]);
       return f(r[key]);
     };
     downloadCsv(headers, rows.map(r => cols.map(c => csvVal(r, c.key))), `frc806_${ev}_leaderboard.csv`);
@@ -7778,6 +7804,43 @@ setInterval(() =>{
     renderSeasonConfig();
     refreshDependentViews();
   }
+  function addSeasonCustomLeaderboardCol() {
+    const cfg = getActiveSeasonConfig();
+    if (!Array.isArray(cfg.customLeaderboardCols)) cfg.customLeaderboardCols = [];
+    const matchNames = scoutingMetrics.filter(m => m && m.target === 'match').map(m => m.name).filter(Boolean);
+    const key = 'custom_' + Date.now().toString(36);
+    cfg.customLeaderboardCols.push({
+      key,
+      label: 'Custom Col',
+      field: matchNames[0] || '',
+      agg: 'avg',
+      matchValue: ''
+    });
+    persistSeasonCache();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function updateSeasonCustomLeaderboardCol(key, prop, val) {
+    const cfg = getActiveSeasonConfig();
+    const col = (Array.isArray(cfg.customLeaderboardCols) ? cfg.customLeaderboardCols : []).find(c => c && c.key === key);
+    if (!col) return;
+    col[prop] = String(val ?? '');
+    persistSeasonCache();
+    if (prop === 'agg' || prop === 'field') renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function deleteSeasonCustomLeaderboardCol(key) {
+    const cfg = getActiveSeasonConfig();
+    if (Array.isArray(cfg.customLeaderboardCols)) {
+      cfg.customLeaderboardCols = cfg.customLeaderboardCols.filter(c => c && c.key !== key);
+    }
+    if (Array.isArray(cfg.hiddenLeaderboardCols)) {
+      cfg.hiddenLeaderboardCols = cfg.hiddenLeaderboardCols.filter(k => k !== key);
+    }
+    persistSeasonCache();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
   function switchActiveSeason(newKey) {
     if (!newKey || !seasonConfigs[newKey]) return;
     activeSeasonKey = newKey;
@@ -8266,18 +8329,35 @@ setInterval(() =>{
             ? '<span class="badge badge-ok">Active</span>'
             : '<span class="badge badge-warn">Unbound</span>');
         const bindSpec = bMap[c.key];
-        const bindingCellHtml = bindSpec
-          ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" onchange="updateSeasonBinding('${bindSpec.prop}', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
-          : escHtml(info.sourceLabel);
+        const isCustom = Boolean(c.isCustom);
+        const bindingCellHtml = isCustom
+          ? `<div style="display:flex; flex-wrap:wrap; gap:0.3rem; align-items:center;">
+              <select onchange="updateSeasonCustomLeaderboardCol('${escHtml(c.key)}', 'field', this.value)" style="width:auto; max-width:170px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.field || '')}</select>
+              <select onchange="updateSeasonCustomLeaderboardCol('${escHtml(c.key)}', 'agg', this.value)" style="width:auto; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;">
+                <option value="avg" ${c.agg === 'avg' ? 'selected' : ''}>Avg</option>
+                <option value="max" ${c.agg === 'max' ? 'selected' : ''}>Max</option>
+                <option value="sum" ${c.agg === 'sum' ? 'selected' : ''}>Sum</option>
+                <option value="pct" ${c.agg === 'pct' ? 'selected' : ''}>% Match</option>
+              </select>
+              ${c.agg === 'pct' ? `<input type="text" value="${escHtml(c.matchValue || '')}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol('${escHtml(c.key)}', 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />` : ''}
+            </div>`
+          : (bindSpec
+            ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" onchange="updateSeasonBinding('${bindSpec.prop}', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
+            : escHtml(info.sourceLabel));
+        const labelCellHtml = isCustom
+          ? `<input type="text" value="${escHtml(c.label || '')}" placeholder="Column name" oninput="updateSeasonCustomLeaderboardCol('${escHtml(c.key)}', 'label', this.value)" style="width:130px; margin:0; padding:0.25rem 0.4rem; font-size:0.82rem;" /> <span class="badge" style="font-size:0.68rem;">Custom</span>`
+          : `<strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span>`;
         const isCore = c.key === 'num' || c.key === 'name';
         const actionBtn = isCore
           ? '<span class="muted" style="font-size:0.75rem;">Core</span>'
-          : (isVisible
-            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleSeasonLeaderboardCol('${escHtml(c.key)}', false)">Remove</button>`
-            : `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleSeasonLeaderboardCol('${escHtml(c.key)}', true)">Restore</button>`);
+          : (isCustom
+            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="deleteSeasonCustomLeaderboardCol('${escHtml(c.key)}')">Delete</button>`
+            : (isVisible
+              ? `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleSeasonLeaderboardCol('${escHtml(c.key)}', false)">Remove</button>`
+              : `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleSeasonLeaderboardCol('${escHtml(c.key)}', true)">Restore</button>`));
         return `
           <tr style="border-bottom:1px solid var(--border); ${isVisible ? '' : 'opacity:0.65;'}">
-            <td style="padding:0.45rem 0.5rem;"><strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span></td>
+            <td style="padding:0.45rem 0.5rem;">${labelCellHtml}</td>
             <td style="padding:0.45rem 0.5rem; font-size:0.82rem;">${bindingCellHtml}</td>
             <td style="padding:0.45rem 0.5rem;">${statusHtml}</td>
             <td style="padding:0.45rem 0.5rem; text-align:center;">
@@ -8292,9 +8372,10 @@ setInterval(() =>{
           <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
             <div>
               <h3 style="margin:0 0 0.2rem 0;">Leaderboard Columns &amp; Bindings</h3>
-              <p class="muted" style="font-size:0.82rem; margin:0;">Bind scouting/optional columns directly to Form Builder questions or remove them for this season. Changes also apply to Leaderboard CSV export.</p>
+              <p class="muted" style="font-size:0.82rem; margin:0;">Bind scouting/optional columns directly to Form Builder questions, add custom columns (appended last by default), or remove them for this season.</p>
             </div>
             <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+              <button type="button" class="btn btn-sm" onclick="addSeasonCustomLeaderboardCol()">+ Add Column</button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="autoHideUnboundLeaderboardCols()">Auto-Hide Unbound Columns</button>
               <button type="button" class="btn btn-secondary btn-sm" onclick="showAllSeasonLeaderboardCols()">Show All Columns</button>
             </div>
@@ -8427,4 +8508,5 @@ setInterval(() =>{
     };
     reader.readAsText(file);
   }
+
 
