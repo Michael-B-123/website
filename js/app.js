@@ -8361,7 +8361,7 @@ setInterval(() =>{
             <td style="padding:0.45rem 0.5rem; font-size:0.82rem;">${bindingCellHtml}</td>
             <td style="padding:0.45rem 0.5rem;">${statusHtml}</td>
             <td style="padding:0.45rem 0.5rem; text-align:center;">
-              <input type="checkbox" class="season-lb-toggle" data-col-key="${escHtml(c.key)}" ${isVisible ? 'checked' : ''} ${isCore ? 'disabled' : ''} onchange="toggleSeasonLeaderboardCol('${escHtml(c.key)}', this.checked)" style="width:auto; margin:0; cursor:pointer;" />
+              <input type="checkbox" class="season-lb-toggle" data-col-key="${escHtml(c.key)}" ${(isVisible && info.isBound) ? 'checked' : ''} ${(isCore || !info.isBound) ? 'disabled' : ''} onchange="toggleSeasonLeaderboardCol('${escHtml(c.key)}', this.checked)" style="width:auto; margin:0; cursor:${(isCore || !info.isBound) ? 'not-allowed' : 'pointer'};" />
             </td>
             <td style="padding:0.45rem 0.5rem; text-align:right;">${actionBtn}</td>
           </tr>
