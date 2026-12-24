@@ -3160,8 +3160,8 @@ async function saveScoutingForm() {
   function getActiveLeaderboardCols(cfg) {
     const sc = cfg || getActiveSeasonConfig();
     const hidden = new Set(Array.isArray(sc.hiddenLeaderboardCols) ? sc.hiddenLeaderboardCols : []);
-    return getOrderedLeaderboardCols()
-      .filter(c => !hidden.has(c.key))
+    return getOrderedLeaderboardCols(sc)
+      .filter(c => !hidden.has(c.key) && getLeaderboardColBindingInfo(c.key, sc).isBound)
       .map(c => ({ ...c, label: getLeaderboardColDisplayLabel(c, sc) }));
   }
   function renderCustomizeLeaderboard() {
