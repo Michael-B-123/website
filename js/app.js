@@ -8250,6 +8250,12 @@ setInterval(() =>{
       `;
     } else if (seasonActiveTab === 'leaderboard') {
       const hidden = new Set(Array.isArray(cfg.hiddenLeaderboardCols) ? cfg.hiddenLeaderboardCols : []);
+      const bMap = {
+        maxClimb: { prop: 'endClimbField', types: ['single', 'text'] },
+        reliability: { prop: 'problemsField', types: ['single', 'text'] },
+        driveSkill: { prop: 'driverSkillField', types: ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float'] },
+        speedAvg: { prop: 'speedField', types: ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float', 'single'] }
+      };
       const lbRows = getOrderedLeaderboardCols().map(c => {
         const info = getLeaderboardColBindingInfo(c.key, cfg);
         const lbl = getLeaderboardColDisplayLabel(c, cfg);
@@ -8259,14 +8265,25 @@ setInterval(() =>{
           : (info.isBound
             ? '<span class="badge badge-ok">Active</span>'
             : '<span class="badge badge-warn">Unbound</span>');
+        const bindSpec = bMap[c.key];
+        const bindingCellHtml = bindSpec
+          ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" onchange="updateSeasonBinding('${bindSpec.prop}', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
+          : escHtml(info.sourceLabel);
+        const isCore = c.key === 'num' || c.key === 'name';
+        const actionBtn = isCore
+          ? '<span class="muted" style="font-size:0.75rem;">Core</span>'
+          : (isVisible
+            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleSeasonLeaderboardCol('${escHtml(c.key)}', false)">Remove</button>`
+            : `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleSeasonLeaderboardCol('${escHtml(c.key)}', true)">Restore</button>`);
         return `
-          <tr style="border-bottom:1px solid var(--border);">
+          <tr style="border-bottom:1px solid var(--border); ${isVisible ? '' : 'opacity:0.65;'}">
             <td style="padding:0.45rem 0.5rem;"><strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span></td>
-            <td style="padding:0.45rem 0.5rem; font-size:0.82rem;">${escHtml(info.sourceLabel)}</td>
+            <td style="padding:0.45rem 0.5rem; font-size:0.82rem;">${bindingCellHtml}</td>
             <td style="padding:0.45rem 0.5rem;">${statusHtml}</td>
             <td style="padding:0.45rem 0.5rem; text-align:center;">
-              <input type="checkbox" class="season-lb-toggle" data-col-key="${escHtml(c.key)}" ${isVisible ? 'checked' : ''} onchange="toggleSeasonLeaderboardCol('${escHtml(c.key)}', this.checked)" style="width:auto; margin:0; cursor:pointer;" />
+              <input type="checkbox" class="season-lb-toggle" data-col-key="${escHtml(c.key)}" ${isVisible ? 'checked' : ''} ${isCore ? 'disabled' : ''} onchange="toggleSeasonLeaderboardCol('${escHtml(c.key)}', this.checked)" style="width:auto; margin:0; cursor:pointer;" />
             </td>
+            <td style="padding:0.45rem 0.5rem; text-align:right;">${actionBtn}</td>
           </tr>
         `;
       }).join('');
@@ -8275,7 +8292,7 @@ setInterval(() =>{
           <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
             <div>
               <h3 style="margin:0 0 0.2rem 0;">Leaderboard Columns &amp; Bindings</h3>
-              <p class="muted" style="font-size:0.82rem; margin:0;">Check which columns appear in the Leaderboard and CSV export for this season. Columns marked <strong>Unbound</strong> depend on disabled Season Config fields.</p>
+              <p class="muted" style="font-size:0.82rem; margin:0;">Bind scouting/optional columns directly to Form Builder questions or remove them for this season. Changes also apply to Leaderboard CSV export.</p>
             </div>
             <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
               <button type="button" class="btn btn-secondary btn-sm" onclick="autoHideUnboundLeaderboardCols()">Auto-Hide Unbound Columns</button>
@@ -8283,13 +8300,14 @@ setInterval(() =>{
             </div>
           </div>
           <div style="overflow-x:auto;">
-            <table style="width:100%; border-collapse:collapse; font-size:0.84rem; min-width:520px;">
+            <table style="width:100%; border-collapse:collapse; font-size:0.84rem; min-width:600px;">
               <thead>
                 <tr class="muted" style="text-align:left; border-bottom:1px solid var(--border); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.04em;">
                   <th style="padding:0.4rem 0.5rem;">Column</th>
                   <th style="padding:0.4rem 0.5rem;">Data Source / Binding</th>
                   <th style="padding:0.4rem 0.5rem;">Status</th>
                   <th style="padding:0.4rem 0.5rem; text-align:center;">Visible</th>
+                  <th style="padding:0.4rem 0.5rem; text-align:right;">Action</th>
                 </tr>
               </thead>
               <tbody>${lbRows}</tbody>
