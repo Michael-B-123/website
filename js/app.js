@@ -326,7 +326,8 @@
       autoPrimaryMax: 30,
       telePrimaryMin: 0,
       telePrimaryMax: 120
-    }
+    },
+    hiddenLeaderboardCols: []
   };
   const DEFAULT_GLOBAL_TUNING = {
     oprBlendMaxWeight: 0.5,
@@ -380,6 +381,9 @@
     }
     if (raw.sim && typeof raw.sim === 'object') {
       base.sim = { ...base.sim, ...raw.sim };
+    }
+    if (Array.isArray(raw.hiddenLeaderboardCols)) {
+      base.hiddenLeaderboardCols = [...new Set(raw.hiddenLeaderboardCols.map(k => String(k || '').trim()).filter(Boolean))];
     }
     return base;
   }
@@ -3077,20 +3081,72 @@ async function saveScoutingForm() {
     LEADERBOARD_COLS_META.forEach(c => { if (!seen.has(c.key)) { seen.add(c.key); next.push(c.key); } });
     leaderboardColOrder = next;
   }
+  function getLeaderboardColBindingInfo(key, cfg) {
+    const sc = cfg || getActiveSeasonConfig();
+    const b = sc.bindings || {};
+    const hasScoring = Array.isArray(sc.scoringRules) && sc.scoringRules.some(r => r && r.field);
+    switch (key) {
+      case 'num':
+      case 'name':
+      case 'matches':
+      case 'pitCount':
+        return { sourceLabel: 'Core Data', isBound: true };
+      case 'rp':
+      case 'tbaOpr':
+      case 'tbaDpr':
+      case 'defScore':
+      case 'tbaCcwm':
+        return { sourceLabel: 'TBA API', isBound: true };
+      case 'sbEpa':
+        return { sourceLabel: 'Statbotics API', isBound: true };
+      case 'scoutAvg':
+      case 'stdDev':
+      case 'trendDelta':
+        return { sourceLabel: 'Scoring Rules', isBound: hasScoring };
+      case 'derivedAuto':
+      case 'derivedTele':
+      case 'derivedOpr':
+        return { sourceLabel: 'Scoring Rules + TBA/SB', isBound: true };
+      case 'maxClimb':
+        return { sourceLabel: `Endgame Binding (${b.endClimbField || b.autoClimbField || 'Unbound'})`, isBound: isEndgameBound(sc) };
+      case 'reliability':
+        return { sourceLabel: `Problems Binding (${b.problemsField || 'Unbound'})`, isBound: Boolean(String(b.problemsField || '').trim()) };
+      case 'driveSkill':
+        return { sourceLabel: `Driver Skill Binding (${b.driverSkillField || 'Unbound'})`, isBound: Boolean(String(b.driverSkillField || '').trim()) };
+      case 'speedAvg':
+        return { sourceLabel: `Speed Binding (${b.speedField || 'Unbound'})`, isBound: Boolean(String(b.speedField || '').trim()) };
+      default:
+        return { sourceLabel: 'Core Data', isBound: true };
+    }
+  }
+  function getLeaderboardColDisplayLabel(c, cfg) {
+    if (!c) return '';
+    if (c.key === 'maxClimb') return `Max ${getEndgameLabel(cfg)}`;
+    return c.label;
+  }
   function getOrderedLeaderboardCols() {
     const byKey = Object.fromEntries(LEADERBOARD_COLS_META.map(c =>[c.key, c]));
     return leaderboardColOrder.map(k =>byKey[k]).filter(Boolean);
   }
+  function getActiveLeaderboardCols(cfg) {
+    const sc = cfg || getActiveSeasonConfig();
+    const hidden = new Set(Array.isArray(sc.hiddenLeaderboardCols) ? sc.hiddenLeaderboardCols : []);
+    return getOrderedLeaderboardCols()
+      .filter(c => !hidden.has(c.key))
+      .map(c => ({ ...c, label: getLeaderboardColDisplayLabel(c, sc) }));
+  }
   function renderCustomizeLeaderboard() {
     const container = document.getElementById('customize-leaderboard-content');
     if (!container) return;
+    const sc = getActiveSeasonConfig();
+    const hidden = new Set(Array.isArray(sc.hiddenLeaderboardCols) ? sc.hiddenLeaderboardCols : []);
     const cols = getOrderedLeaderboardCols();
     container.innerHTML = `
       <div class="card" style="max-width:600px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
           <div>
             <h2>Customize Leaderboard</h2>
-            <p class="muted" style="font-size:0.85rem;">Reorder Leaderboard columns. Columns cannot be renamed or deleted.</p>
+            <p class="muted" style="font-size:0.85rem;">Reorder Leaderboard columns. Use Season Config &rarr; Leaderboard Columns to show/hide columns for the active season.</p>
           </div>
           <div style="display:flex; gap:0.5rem; align-items:center;">
             <span id="lb-order-msg" class="muted" style="font-size:0.82rem;"></span>
@@ -3098,15 +3154,21 @@ async function saveScoutingForm() {
           </div>
         </div>
         <div style="display:flex; flex-direction:column; gap:0.4rem;">
-          ${cols.map((c, idx) =>`
-            <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.45rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.88rem;">
-              <span><strong>${idx + 1}.</strong> ${escHtml(c.label)}</span>
+          ${cols.map((c, idx) =>{
+            const info = getLeaderboardColBindingInfo(c.key, sc);
+            const lbl = getLeaderboardColDisplayLabel(c, sc);
+            const isHidden = hidden.has(c.key);
+            const tag = isHidden ? ' <span class="badge muted" style="font-size:0.72rem;">Hidden</span>' : (!info.isBound ? ' <span class="badge badge-warn" style="font-size:0.72rem;">Unbound</span>' : '');
+            return `
+            <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.45rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.88rem; ${isHidden ? 'opacity:0.6;' : ''}">
+              <span><strong>${idx + 1}.</strong> ${escHtml(lbl)}${tag}</span>
               <div style="display:flex; gap:0.25rem;">
                 <button class="btn btn-secondary btn-sm" onclick="moveLeaderboardCol(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
                 <button class="btn btn-secondary btn-sm" onclick="moveLeaderboardCol(${idx}, 1)" ${idx === cols.length - 1 ? 'disabled' : ''}>↓</button>
               </div>
             </div>
-          `).join('')}
+          `;
+          }).join('')}
         </div>
       </div>`;
   }
@@ -3156,7 +3218,7 @@ async function saveScoutingForm() {
     const oprData = tbaStatsCache[ev]?.oprs || {};
     const rankData = tbaStatsCache[ev]?.rankings || {};
     ensureTbaStats(ev, 'lb', () => renderLeaderboard());
-    const cols = getOrderedLeaderboardCols();
+    const cols = getActiveLeaderboardCols();
     thead.innerHTML = '<tr>' + cols.map(c => {
       const active = leaderboardSort.col === c.key;
       const arrow = active ? (leaderboardSort.dir === 'asc' ? '▲' : '▼') : '⇅';
@@ -3275,7 +3337,7 @@ async function saveScoutingForm() {
     const rows = renderLeaderboard._lastRows || [];
     if (!rows.length) { showGlobalError('No leaderboard data to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
-    const cols = getOrderedLeaderboardCols();
+    const cols = getActiveLeaderboardCols();
     const headers = cols.map(c => c.label);
     const f = v => v === null ? '' : v.toFixed(1);
     const csvVal = (r, key) => {
@@ -7657,8 +7719,47 @@ setInterval(() =>{
     ).join('');
   }
   function setSeasonConfigTab(tab) {
-    seasonActiveTab = (tab === 'tuning' || tab === 'sim') ? tab : 'scoring';
+    seasonActiveTab = (tab === 'tuning' || tab === 'leaderboard' || tab === 'sim') ? tab : 'scoring';
     renderSeasonConfig();
+  }
+  function toggleSeasonLeaderboardCol(key, visible) {
+    const cfg = getActiveSeasonConfig();
+    if (!Array.isArray(cfg.hiddenLeaderboardCols)) cfg.hiddenLeaderboardCols = [];
+    const set = new Set(cfg.hiddenLeaderboardCols);
+    if (visible) set.delete(key);
+    else set.add(key);
+    cfg.hiddenLeaderboardCols = [...set];
+    persistSeasonCache();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function autoHideUnboundLeaderboardCols() {
+    const cfg = getActiveSeasonConfig();
+    const set = new Set(Array.isArray(cfg.hiddenLeaderboardCols) ? cfg.hiddenLeaderboardCols : []);
+    let added = 0;
+    LEADERBOARD_COLS_META.forEach(c => {
+      if (!getLeaderboardColBindingInfo(c.key, cfg).isBound && !set.has(c.key)) {
+        set.add(c.key);
+        added++;
+      }
+    });
+    cfg.hiddenLeaderboardCols = [...set];
+    persistSeasonCache();
+    renderSeasonConfig();
+    refreshDependentViews();
+    const msg = document.getElementById('season-save-msg');
+    if (msg) {
+      msg.style.color = 'var(--muted)';
+      msg.textContent = added
+        ? `Hid ${added} unbound column(s). Click Save Season Config to persist in D1.`
+        : 'All visible columns are currently bound.';
+    }
+  }
+  function showAllSeasonLeaderboardCols() {
+    getActiveSeasonConfig().hiddenLeaderboardCols = [];
+    persistSeasonCache();
+    renderSeasonConfig();
+    refreshDependentViews();
   }
   function switchActiveSeason(newKey) {
     if (!newKey || !seasonConfigs[newKey]) return;
@@ -8130,6 +8231,55 @@ setInterval(() =>{
           </div>
         </div>
       `;
+    } else if (seasonActiveTab === 'leaderboard') {
+      const hidden = new Set(Array.isArray(cfg.hiddenLeaderboardCols) ? cfg.hiddenLeaderboardCols : []);
+      const lbRows = getOrderedLeaderboardCols().map(c => {
+        const info = getLeaderboardColBindingInfo(c.key, cfg);
+        const lbl = getLeaderboardColDisplayLabel(c, cfg);
+        const isVisible = !hidden.has(c.key);
+        const statusHtml = !isVisible
+          ? '<span class="badge muted">Hidden</span>'
+          : (info.isBound
+            ? '<span class="badge badge-ok">Active</span>'
+            : '<span class="badge badge-warn">Unbound</span>');
+        return `
+          <tr style="border-bottom:1px solid var(--border);">
+            <td style="padding:0.45rem 0.5rem;"><strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span></td>
+            <td style="padding:0.45rem 0.5rem; font-size:0.82rem;">${escHtml(info.sourceLabel)}</td>
+            <td style="padding:0.45rem 0.5rem;">${statusHtml}</td>
+            <td style="padding:0.45rem 0.5rem; text-align:center;">
+              <input type="checkbox" class="season-lb-toggle" data-col-key="${escHtml(c.key)}" ${isVisible ? 'checked' : ''} onchange="toggleSeasonLeaderboardCol('${escHtml(c.key)}', this.checked)" style="width:auto; margin:0; cursor:pointer;" />
+            </td>
+          </tr>
+        `;
+      }).join('');
+      bodyHtml = `
+        <div class="card">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
+            <div>
+              <h3 style="margin:0 0 0.2rem 0;">Leaderboard Columns &amp; Bindings</h3>
+              <p class="muted" style="font-size:0.82rem; margin:0;">Check which columns appear in the Leaderboard and CSV export for this season. Columns marked <strong>Unbound</strong> depend on disabled Season Config fields.</p>
+            </div>
+            <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
+              <button type="button" class="btn btn-secondary btn-sm" onclick="autoHideUnboundLeaderboardCols()">Auto-Hide Unbound Columns</button>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="showAllSeasonLeaderboardCols()">Show All Columns</button>
+            </div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table style="width:100%; border-collapse:collapse; font-size:0.84rem; min-width:520px;">
+              <thead>
+                <tr class="muted" style="text-align:left; border-bottom:1px solid var(--border); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.04em;">
+                  <th style="padding:0.4rem 0.5rem;">Column</th>
+                  <th style="padding:0.4rem 0.5rem;">Data Source / Binding</th>
+                  <th style="padding:0.4rem 0.5rem;">Status</th>
+                  <th style="padding:0.4rem 0.5rem; text-align:center;">Visible</th>
+                </tr>
+              </thead>
+              <tbody>${lbRows}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
     } else {
       bodyHtml = `
         <div class="card">
@@ -8170,6 +8320,7 @@ setInterval(() =>{
         <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('scoring')}" onclick="setSeasonConfigTab('scoring')">Scoring &amp; Bindings</button>
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('tuning')}" onclick="setSeasonConfigTab('tuning')">OPR &amp; Picklist Tuning</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('leaderboard')}" onclick="setSeasonConfigTab('leaderboard')">Leaderboard Columns</button>
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('sim')}" onclick="setSeasonConfigTab('sim')">Simulation Tuning</button>
         </div>
       </div>
