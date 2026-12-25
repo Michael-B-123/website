@@ -302,12 +302,7 @@
       pitCanScoreField: 'Can Score?',
       pitCapsField: 'Scoring Capabilities',
       pitPrimaryCapValue: 'Shooting',
-      pitThroughputField: 'Est. Balls Per Second (BPS)',
-      pitMaxClimbField: 'Max Climb Level',
-      pitBpsHighThreshold: 3,
-      pitBpsLowThreshold: 1,
-      pitLowTeleopThreshold: 8,
-      pitHighTeleopThreshold: 25
+      pitMaxClimbField: 'Max Climb Level'
     },
     tbaCoprKeys: {
       auto: ['Hub Auto Fuel Count', 'autoTowerPoints'],
@@ -819,13 +814,7 @@
     const canScoreKey = b.pitCanScoreField || '';
     const capsKey = b.pitCapsField || '';
     const primaryCapVal = b.pitPrimaryCapValue || '';
-    const bpsKey = b.pitThroughputField || '';
-    const bpsHigh = Number.isFinite(Number(b.pitBpsHighThreshold)) ? Number(b.pitBpsHighThreshold) : 3;
-    const bpsLow = Number.isFinite(Number(b.pitBpsLowThreshold)) ? Number(b.pitBpsLowThreshold) : 1;
-    const lowTele = Number.isFinite(Number(b.pitLowTeleopThreshold)) ? Number(b.pitLowTeleopThreshold) : 8;
-    const highTele = Number.isFinite(Number(b.pitHighTeleopThreshold)) ? Number(b.pitHighTeleopThreshold) : 25;
     const unitRules = (Array.isArray(cfg.scoringRules) ? cfg.scoringRules : []).filter(r => r && r.type === 'per_unit' && r.field);
-    const teleUnitRules = unitRules.filter(r => r.phase === 'teleop');
     const flags = [];
 
     const shooterTypes = new Set();
@@ -874,20 +863,6 @@
             }
             if (canShoot && mechField && mechNone && shooterTypes.size === 1 && shooterTypes.has(mechNone)) {
               flags.push(`Pit lists ${primaryCapVal || 'scoring'} capability, but match scouting lists "${mechNone}"`);
-            }
-          }
-        }
-        if (bpsKey && teleUnitRules.length) {
-          const bps = toFiniteNonNeg(readFieldVal(pitD, bpsKey));
-          if (bps > 0) {
-            const avgTele = matches.reduce((s, m) => {
-              const d = normalizeDetails(m.details);
-              return s + teleUnitRules.reduce((rs, r) => rs + toFiniteNonNeg(readFieldVal(d, r.field)), 0);
-            }, 0) / matches.length;
-            if (bps >= bpsHigh && avgTele < lowTele) {
-              flags.push(`Pit lists ${bps} throughput, but avg teleop pieces is ${avgTele.toFixed(1)} across ${matches.length} matches`);
-            } else if (bps <= bpsLow && avgTele > highTele) {
-              flags.push(`Pit lists ${bps} throughput, but avg teleop pieces is ${avgTele.toFixed(1)} across ${matches.length} matches`);
             }
           }
         }
@@ -2406,7 +2381,6 @@ renderScoutingData();
       if (b.pitCanScoreField === name) reasons.push('Pit: Can Score');
       if (b.pitCapsField === name) reasons.push('Pit: Scoring Capabilities');
       if (b.pitMaxClimbField === name) reasons.push('Pit: Max Climb');
-      if (b.pitThroughputField === name) reasons.push('Pit: Throughput');
     }
     return reasons;
   }
@@ -7982,9 +7956,6 @@ setInterval(() =>{
     if (!cfg.bindings) cfg.bindings = {};
     if (prop === 'climbRanks') {
       cfg.bindings.climbRanks = parseKvMap(val, true);
-    } else if (['pitBpsHighThreshold', 'pitBpsLowThreshold', 'pitLowTeleopThreshold', 'pitHighTeleopThreshold'].includes(prop)) {
-      const n = Number(val);
-      if (Number.isFinite(n)) cfg.bindings[prop] = n;
     } else {
       cfg.bindings[prop] = val;
     }
@@ -8235,18 +8206,6 @@ setInterval(() =>{
             <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value)">${buildMetricOptionsHtml('pit', b.pitCapsField || '', ['multi', 'single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value<input type="text" value="${escHtml(b.pitPrimaryCapValue || '')}" oninput="updateSeasonBinding('pitPrimaryCapValue', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Pit Max ${escHtml(endLbl)}<select id="bind-pitMaxClimbField" onchange="updateSeasonBinding('pitMaxClimbField', this.value)">${buildMetricOptionsHtml('pit', b.pitMaxClimbField || '', ['single', 'text'])}</select></label>
-          </div>
-        </div>
-
-        <div class="card">
-          <h3 style="margin:0 0 0.25rem 0;">Pit Throughput Mismatch Thresholds</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Flag teams whose claimed pit throughput (e.g. BPS) doesn't match their actual teleop scoring average.</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Pit Throughput<select id="bind-pitThroughputField" onchange="updateSeasonBinding('pitThroughputField', this.value)">${buildMetricOptionsHtml('pit', b.pitThroughputField || '', ['pos_int', 'int', 'num', 'number', 'double', 'float', 'slider'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">BPS High Threshold<input type="number" step="0.5" value="${escHtml(b.pitBpsHighThreshold ?? 3)}" oninput="updateSeasonBinding('pitBpsHighThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">BPS Low Threshold<input type="number" step="0.5" value="${escHtml(b.pitBpsLowThreshold ?? 1)}" oninput="updateSeasonBinding('pitBpsLowThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Low Teleop Threshold<input type="number" value="${escHtml(b.pitLowTeleopThreshold ?? 8)}" oninput="updateSeasonBinding('pitLowTeleopThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">High Teleop Threshold<input type="number" value="${escHtml(b.pitHighTeleopThreshold ?? 25)}" oninput="updateSeasonBinding('pitHighTeleopThreshold', this.value)" /></label>
           </div>
         </div>
       `;
