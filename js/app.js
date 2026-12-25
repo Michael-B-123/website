@@ -8215,15 +8215,15 @@ setInterval(() =>{
           <h3 style="margin:0 0 0.25rem 0;">Global OPR Blend Tuning</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Controls how scouted scores blend with external metrics (TBA takes priority over Statbotics by default).</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.65rem; margin-bottom:0.75rem;">
-            <label style="font-size:0.82rem; margin:0;">Max External Weight (0–1)<input id="gt-oprBlendMaxWeight" type="number" min="0" max="1" step="0.05" value="${escHtml(gt.oprBlendMaxWeight)}" oninput="updateGlobalTuningVal('oprBlendMaxWeight', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Ramp Matches<input id="gt-oprBlendRampMatches" type="number" min="1" step="1" value="${escHtml(gt.oprBlendRampMatches)}" oninput="updateGlobalTuningVal('oprBlendRampMatches', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">External Source<select id="gt-oprBlendSource" onchange="updateGlobalTuningVal('oprBlendSource', this.value)">
+            <label style="font-size:0.82rem; margin:0;" title="Maximum fraction (0 to 1) of Derived OPR that comes from TBA/Statbotics instead of scouting.">Max TBA/SB Blend Share (0–1)<input id="gt-oprBlendMaxWeight" type="number" min="0" max="1" step="0.05" value="${escHtml(gt.oprBlendMaxWeight)}" oninput="updateGlobalTuningVal('oprBlendMaxWeight', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Number of official scouted matches before external blending reaches its max share.">Matches Until Max Blend<input id="gt-oprBlendRampMatches" type="number" min="1" step="1" value="${escHtml(gt.oprBlendRampMatches)}" oninput="updateGlobalTuningVal('oprBlendRampMatches', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Which external source to blend with scouting scores.">External Stats Priority<select id="gt-oprBlendSource" onchange="updateGlobalTuningVal('oprBlendSource', this.value)">
               <option value="tba_or_sb" ${gt.oprBlendSource === 'tba_or_sb' ? 'selected' : ''}>TBA or Statbotics</option>
               <option value="tba_only" ${gt.oprBlendSource === 'tba_only' ? 'selected' : ''}>TBA Only</option>
               <option value="sb_only" ${gt.oprBlendSource === 'sb_only' ? 'selected' : ''}>Statbotics Only</option>
               <option value="scouting_only" ${gt.oprBlendSource === 'scouting_only' ? 'selected' : ''}>Scouting Only</option>
             </select></label>
-            <label style="font-size:0.82rem; margin:0;">Blend Curve<select id="gt-oprBlendCurve" onchange="updateGlobalTuningVal('oprBlendCurve', this.value)">
+            <label style="font-size:0.82rem; margin:0;" title="Linear ramps evenly; Square Root ramps faster in early matches.">Blend Ramp Curve<select id="gt-oprBlendCurve" onchange="updateGlobalTuningVal('oprBlendCurve', this.value)">
               <option value="linear" ${gt.oprBlendCurve !== 'sqrt' ? 'selected' : ''}>Linear</option>
               <option value="sqrt" ${gt.oprBlendCurve === 'sqrt' ? 'selected' : ''}>Square Root</option>
             </select></label>
@@ -8247,32 +8247,32 @@ setInterval(() =>{
           <h3 style="margin:0 0 0.25rem 0;">Trend &amp; Reliability</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">How recent matches are weighted for trend arrows and reliability percentage.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Trend Delta Threshold<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Trend Min Matches<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Trend Window<input type="number" min="1" value="${escHtml(gt.trendWindow)}" oninput="updateGlobalTuningVal('trendWindow', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Reliability Recent Count<input type="number" min="0" value="${escHtml(gt.reliabilityRecentCount)}" oninput="updateGlobalTuningVal('reliabilityRecentCount', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Reliability Recent Weight<input type="number" min="1" value="${escHtml(gt.reliabilityRecentWeight)}" oninput="updateGlobalTuningVal('reliabilityRecentWeight', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Reliability Bonus Max<input type="number" min="0" value="${escHtml(gt.reliabilityBonusMax)}" oninput="updateGlobalTuningVal('reliabilityBonusMax', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Point difference between recent matches and overall average required to show an up/down arrow.">Trend Arrow Threshold (pts)<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Minimum official matches scouted before a trend arrow appears.">Min Matches for Trend<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="How many of the most recent matches are averaged for the trend comparison.">Recent Matches in Trend<input type="number" min="1" value="${escHtml(gt.trendWindow)}" oninput="updateGlobalTuningVal('trendWindow', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="How many recent matches receive extra weight in Reliability % and are checked for Auto-DNP problems.">Recent Matches Window<input type="number" min="0" value="${escHtml(gt.reliabilityRecentCount)}" oninput="updateGlobalTuningVal('reliabilityRecentCount', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Weight multiplier for matches inside the Recent Matches Window (e.g. 2 = count twice as much).">Recent Match Multiplier<input type="number" min="1" value="${escHtml(gt.reliabilityRecentWeight)}" oninput="updateGlobalTuningVal('reliabilityRecentWeight', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Maximum bonus points a 100% reliable team earns when using the Reliability slider on Picklist.">Max Reliability Slider Bonus<input type="number" min="0" value="${escHtml(gt.reliabilityBonusMax)}" oninput="updateGlobalTuningVal('reliabilityBonusMax', this.value)" /></label>
           </div>
         </div>
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; DNP Rules</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Thresholds for auto-sorting teams into Defense and flagging Do Not Pick.</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Defense Score Cutoff<input type="number" step="0.5" value="${escHtml(ps.defScoreCutoff ?? -5)}" oninput="updateSeasonPicklistVal('defScoreCutoff', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">DNP Problem Threshold<input type="number" min="1" value="${escHtml(gt.dnpProblemThreshold)}" oninput="updateGlobalTuningVal('dnpProblemThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">DNP Reliability %<input type="number" min="0" max="100" value="${escHtml(gt.dnpReliabilityThreshold)}" oninput="updateGlobalTuningVal('dnpReliabilityThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Top-16 Cutoff<input type="number" min="1" value="${escHtml(gt.top16Cutoff)}" oninput="updateGlobalTuningVal('top16Cutoff', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Top-32 Cutoff<input type="number" min="1" value="${escHtml(gt.top32Cutoff)}" oninput="updateGlobalTuningVal('top32Cutoff', this.value)" /></label>
+          <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; Auto-DNP Rules</h3>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Thresholds for auto-sorting teams into Defense and flagging Do Not Pick (hover any label for details).</p>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(195px, 1fr)); gap:0.65rem;">
+            <label style="font-size:0.82rem; margin:0;" title="Teams with a defense score at or below this value (negative = fewer points allowed than median) can auto-sort into Defense.">Defense Auto-Sort Cutoff<input type="number" step="0.5" value="${escHtml(ps.defScoreCutoff ?? -5)}" oninput="updateSeasonPicklistVal('defScoreCutoff', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Number of problem matches inside the Recent Matches Window that triggers Auto-DNP.">Recent Problems for Auto-DNP<input type="number" min="1" value="${escHtml(gt.dnpProblemThreshold)}" oninput="updateGlobalTuningVal('dnpProblemThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Teams with weighted Reliability % below this value are flagged Auto-DNP.">Min Reliability % (Auto-DNP)<input type="number" min="0" max="100" value="${escHtml(gt.dnpReliabilityThreshold)}" oninput="updateGlobalTuningVal('dnpReliabilityThreshold', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Teams ranked at or above this Derived OPR rank are protected from being auto-sorted into Defense from stats alone.">Defense-Exempt Top Rank<input type="number" min="1" value="${escHtml(gt.top16Cutoff)}" oninput="updateGlobalTuningVal('top16Cutoff', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;" title="Non-defense teams ranked below this Derived OPR rank are automatically flagged DNP.">Auto-DNP Rank Cutoff<input type="number" min="1" value="${escHtml(gt.top32Cutoff)}" oninput="updateGlobalTuningVal('top32Cutoff', this.value)" /></label>
           </div>
         </div>
         <div class="card">
           <h3 style="margin:0 0 0.25rem 0;">Default Picklist Slider Weights</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Starting values for the Picklist sliders and Reset button.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Default Weight: OPR<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Default Weight: Auto<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.auto ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.auto', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Default Weight: Rel<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.rel ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.rel', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Scoring Weight<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Auto Weight<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.auto ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.auto', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Reliability Weight<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.rel ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.rel', this.value)" /></label>
           </div>
         </div>
       `;
