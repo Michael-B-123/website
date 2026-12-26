@@ -379,6 +379,8 @@
     }
     const badge = document.getElementById('global-dirty-badge');
     if (badge) badge.style.display = globalConfigDirty ? 'inline-block' : 'none';
+    const undoBtn = document.getElementById('global-undo-btn');
+    if (undoBtn) undoBtn.style.display = globalConfigDirty ? 'inline-block' : 'none';
     syncDirtyBorders('global');
   }
   captureSeasonSnapshot();
@@ -1306,6 +1308,7 @@
             <button type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap;" onclick="exportGlobalConfigJSON()">Export JSON</button>
             <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0; white-space:nowrap;">Import JSON <input type="file" id="global-import-file" accept=".json,application/json" onchange="importGlobalConfigJSON(this)" class="sr-only" /></label>
             <button type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap;" onclick="resetGlobalConfigToDefault()">Reset Defaults</button>
+            <button type="button" id="global-undo-btn" class="btn btn-secondary btn-sm" style="white-space:nowrap; display:${globalConfigDirty ? 'inline-block' : 'none'};" onclick="undoGlobalConfigChanges()">Undo Changes</button>
             <button type="button" class="btn btn-sm" style="white-space:nowrap;" onclick="saveGlobalConfigToD1()">Save Global Config</button>
           </div>
         </div>
@@ -1381,6 +1384,18 @@
     refreshDependentViews();
     const msg = document.getElementById('global-save-msg');
     if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = 'Reset to defaults. Click Save Global Config to persist in D1.'; }
+  }
+
+  function undoGlobalConfigChanges() {
+    if (!_savedGlobalSnap) return;
+    globalTuning = deepClone(_savedGlobalSnap);
+    markGlobalConfigDirty(false);
+    persistSeasonCache();
+    if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
+    renderGlobalConfig();
+    refreshDependentViews();
+    const msg = document.getElementById('global-save-msg');
+    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = 'Reverted unsaved changes.'; }
   }
 
   function exportGlobalConfigJSON() {
