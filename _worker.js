@@ -1945,6 +1945,36 @@ export default {
       if (url.pathname === '/api/reset') return await handleReset(request, url, env);
       if (isApiPath) return jsonErr('API endpoint not found.', 404);
 
+      if (url.pathname === '/assets/field.png' && (request.method === 'GET' || request.method === 'HEAD')) {
+        if (env.FIELD_BUCKET && typeof env.FIELD_BUCKET.get === 'function') {
+          try {
+            const obj = await env.FIELD_BUCKET.get('field.png');
+            if (obj) {
+              const etag = obj.httpEtag || '';
+              const inm = request.headers.get('If-None-Match') || '';
+              const headers = {
+                ...SECURITY_HEADERS,
+                'Content-Type': obj.httpMetadata?.contentType || 'image/png',
+                'Cache-Control': 'no-cache',
+                'X-Field-Source': 'r2'
+              };
+              if (etag) headers['ETag'] = etag;
+              if (etag && inm && inm.split(',').map(s => s.trim()).includes(etag)) {
+                return new Response(null, { status: 304, headers });
+              }
+              return new Response(request.method === 'HEAD' ? null : obj.body, { status: 200, headers });
+            }
+          } catch (r2Err) {
+            console.warn('FIELD_BUCKET read failed, falling back to assets:', r2Err);
+          }
+        }
+        const fallbackRes = await env.ASSETS.fetch(request);
+        if (fallbackRes.status === 200 || fallbackRes.status === 304) {
+          return withResponseHeaders(fallbackRes, { 'Cache-Control': 'no-cache', 'X-Field-Source': 'assets' });
+        }
+        return withResponseHeaders(fallbackRes);
+      }
+
       const assetRes = await env.ASSETS.fetch(request);
       if (url.pathname === '/sw.js' && (assetRes.status === 200 || assetRes.status === 304)) {
         return withResponseHeaders(assetRes, { 'Cache-Control': 'no-cache, no-store, must-revalidate' });

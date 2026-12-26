@@ -2087,9 +2087,36 @@ function switchDataTab(tab) {
 renderScoutingData();
 
 
-// --- 2026 FRC REBUILT Field Map Helper ---
+// --- Field Map Helper (R2 primary via /assets/field.png, Pages asset fallback) ---
+  const FIELD_GOAL_RATIO = 770 / 370;
   const rebuiltFieldImg = new Image();
-  rebuiltFieldImg.src = '/assets/rebuilt_field.png';
+  rebuiltFieldImg.src = '/assets/field.png';
+
+  function fitFieldCanvasToImage(c) {
+    if (!c || !rebuiltFieldImg.complete || !(rebuiltFieldImg.naturalWidth > 0) || !(rebuiltFieldImg.naturalHeight > 0)) return;
+    if (!c.dataset.goalW) c.dataset.goalW = String(c.width || 770);
+    if (!c.dataset.goalH) c.dataset.goalH = String(c.height || 370);
+    const goalW = Number(c.dataset.goalW) || 770;
+    const goalH = Number(c.dataset.goalH) || 370;
+    const natW = rebuiltFieldImg.naturalWidth;
+    const natH = rebuiltFieldImg.naturalHeight;
+    // Scale up or down proportionally to fit inside the goal box.
+    const scale = Math.min(goalW / natW, goalH / natH);
+    const fitW = Math.max(1, Math.round(natW * scale));
+    const fitH = Math.max(1, Math.round(natH * scale));
+    if (c.width !== fitW || c.height !== fitH) {
+      c.width = fitW;
+      c.height = fitH;
+    }
+    const desiredRatio = `${natW} / ${natH}`;
+    if (c.style.aspectRatio !== desiredRatio) {
+      c.style.aspectRatio = desiredRatio;
+    }
+    if (c.style.height && c.style.height !== 'auto') {
+      c.style.height = 'auto';
+    }
+  }
+
   rebuiltFieldImg.onload = () =>{
     document.querySelectorAll('#custom-scouting-metrics canvas, #custom-pit-metrics canvas').forEach(c => {
       drawRebuiltField(c);
@@ -2104,6 +2131,7 @@ renderScoutingData();
   };
 
   function drawRebuiltField(c) {
+    fitFieldCanvasToImage(c);
     const ctx = c.getContext('2d');
     const w = c.width, h = c.height;
     ctx.clearRect(0, 0, w, h);

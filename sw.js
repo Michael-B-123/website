@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v61';
+const CACHE = 'frc806-v62';
 const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js'];
 const NON_CORE_ASSETS = [
@@ -7,7 +7,7 @@ const NON_CORE_ASSETS = [
   '/assets/icon-192.png',
   '/assets/icon-512.png',
   '/assets/icon-maskable-512.png',
-  '/assets/rebuilt_field.png'
+  '/assets/field.png'
 ];
 const IMAGE_RE = /\.(png|svg|ico|webp)$/i;
 const CODE_RE = /\.(html|js|css|json)$/i;
