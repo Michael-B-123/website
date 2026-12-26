@@ -345,7 +345,7 @@ async function extractAccessEmail(request, env) {
   return (await resolveAccessAuth(request, env)).email;
 }
 
-const D1_SCHEMA_VERSION = 2; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
+const D1_SCHEMA_VERSION = 3; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
 const schemaReady = new WeakSet();
 
 async function runD1MigrationsIfNeeded(db) {
@@ -513,6 +513,34 @@ async function runD1MigrationsIfNeeded(db) {
             .filter(Boolean);
           await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('leaderboard_cols', ?)")
             .bind(JSON.stringify([...new Set(mapped)])).run();
+        }
+      } catch (_) {}
+    }
+  }
+
+  if (currentVer < 3) {
+    // Strip unused 'group' property from app_settings.season_configs[*].scoringRules.
+    const scRow = await db.prepare("SELECT value FROM app_settings WHERE key = 'season_configs'").first();
+    if (scRow && typeof scRow.value === 'string' && scRow.value.trim()) {
+      try {
+        const scObj = JSON.parse(scRow.value);
+        if (scObj && typeof scObj === 'object' && !Array.isArray(scObj)) {
+          let changed = false;
+          for (const cfg of Object.values(scObj)) {
+            if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+            if (Array.isArray(cfg.scoringRules)) {
+              for (const rule of cfg.scoringRules) {
+                if (rule && typeof rule === 'object' && Object.prototype.hasOwnProperty.call(rule, 'group')) {
+                  delete rule.group;
+                  changed = true;
+                }
+              }
+            }
+          }
+          if (changed) {
+            await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('season_configs', ?)")
+              .bind(JSON.stringify(scObj)).run();
+          }
         }
       } catch (_) {}
     }

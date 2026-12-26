@@ -277,10 +277,10 @@
   const DEFAULT_SEASON_2026 = {
     label: '2026 REBUILT',
     scoringRules: [
-      { id: 'auto_fuel', label: 'Auto Fuel', group: 'Fuel', phase: 'auto', field: 'Balls in auton', type: 'per_unit', weight: 1 },
-      { id: 'tele_fuel', label: 'Teleop Fuel', group: 'Fuel', phase: 'teleop', field: 'Balls in teleop', type: 'per_unit', weight: 1 },
-      { id: 'auto_climb', label: 'Auto Climb', group: 'Climb', phase: 'auto', field: 'Auto Climb', type: 'option_map', optionPoints: { 'Level 1': 15 } },
-      { id: 'end_climb', label: 'Endgame Climb', group: 'Climb', phase: 'teleop', field: 'Endgame Climb', type: 'option_map', optionPoints: { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 } }
+      { id: 'auto_fuel', label: 'Auto Fuel', phase: 'auto', field: 'Balls in auton', type: 'per_unit', weight: 1 },
+      { id: 'tele_fuel', label: 'Teleop Fuel', phase: 'teleop', field: 'Balls in teleop', type: 'per_unit', weight: 1 },
+      { id: 'auto_climb', label: 'Auto Climb', phase: 'auto', field: 'Auto Climb', type: 'option_map', optionPoints: { 'Level 1': 15 } },
+      { id: 'end_climb', label: 'Endgame Climb', phase: 'teleop', field: 'Endgame Climb', type: 'option_map', optionPoints: { 'Level 1': 10, 'Level 2': 20, 'Level 3': 30 } }
     ],
     bindings: {
       problemsField: 'Had problems?',
@@ -383,7 +383,6 @@
       base.scoringRules = raw.scoringRules.map((r, i) => ({
         id: String(r?.id || `rule_${i + 1}`),
         label: String(r?.label || r?.field || `Rule ${i + 1}`),
-        group: String(r?.group || 'General').trim() || 'General',
         phase: r?.phase === 'auto' ? 'auto' : 'teleop',
         field: String(r?.field || ''),
         type: r?.type === 'option_map' ? 'option_map' : 'per_unit',
@@ -586,7 +585,7 @@
       }
       if (rule.phase === 'auto') auto += pts;
       else tele += pts;
-      breakdown.push({ label: rule.label || rule.field, group: rule.group || 'General', phase: rule.phase || 'teleop', points: pts });
+      breakdown.push({ label: rule.label || rule.field, phase: rule.phase || 'teleop', points: pts });
     }
     return { auto, tele, total: auto + tele, breakdown };
   }
@@ -8622,7 +8621,6 @@ setInterval(() =>{
     cfg.scoringRules.push({
       id: `rule_${Date.now()}`,
       label: 'New Scoring Rule',
-      group: 'General',
       phase: 'teleop',
       field: getFirstNumericMatchMetric(),
       type: 'per_unit',
@@ -8899,7 +8897,6 @@ setInterval(() =>{
             <thead>
               <tr class="muted" style="text-align:left; border-bottom:1px solid var(--border); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.04em;">
                 <th style="padding:0.4rem 0.35rem;">Rule Label</th>
-                <th style="padding:0.4rem 0.35rem;">Group</th>
                 <th style="padding:0.4rem 0.35rem;">Phase</th>
                 <th style="padding:0.4rem 0.35rem;">Form Question</th>
                 <th style="padding:0.4rem 0.35rem;">Type</th>
@@ -8911,7 +8908,6 @@ setInterval(() =>{
               ${rules.map((r, i) => `
                 <tr class="season-rule-row" data-rule-idx="${i}" style="border-bottom:1px solid var(--border);">
                   <td style="padding:0.4rem 0.3rem;"><input type="text" value="${escHtml(r.label || '')}" placeholder="Rule label" oninput="updateSeasonScoringRule(${i}, 'label', this.value)" style="width:130px; margin:0;" /></td>
-                  <td style="padding:0.4rem 0.3rem;"><input type="text" value="${escHtml(r.group || 'General')}" placeholder="e.g. Coral" onchange="updateSeasonScoringRule(${i}, 'group', this.value); renderSeasonConfig();" style="width:95px; margin:0;" title="Game piece / category group" /></td>
                   <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'phase', this.value)" style="width:auto; margin:0;">
                     <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
                     <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
