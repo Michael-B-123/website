@@ -5350,6 +5350,8 @@ setInterval(() =>{
               silent: true
             });
             persistSeasonCache();
+            if (typeof markSeasonConfigDirty === 'function') markSeasonConfigDirty(false);
+            if (typeof markGlobalConfigDirty === 'function') markGlobalConfigDirty(false);
             if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
             if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
             if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
@@ -6178,6 +6180,8 @@ setInterval(() =>{
       }
       if (seasonChanged) {
         persistSeasonCache();
+        if (typeof markSeasonConfigDirty === 'function') markSeasonConfigDirty(false);
+        if (typeof markGlobalConfigDirty === 'function') markGlobalConfigDirty(false);
         if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
         if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
         if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
@@ -8933,8 +8937,8 @@ setInterval(() =>{
           seasonConfigs = next;
           if (activeKey && seasonConfigs[activeKey]) activeSeasonKey = activeKey;
           else if (!seasonConfigs[activeSeasonKey]) activeSeasonKey = Object.keys(seasonConfigs)[0];
-          if (gtObj) globalTuning = mergeGlobalTuning(gtObj);
-          summary = `Imported ${Object.keys(next).length} season preset(s) (active: "${activeSeasonKey}"). Click Save Season Config to persist in D1.`;
+          const gtNote = gtObj ? ' (Global Config unchanged — import in Global Config if needed.)' : '';
+          summary = `Imported ${Object.keys(next).length} season preset(s) (active: "${activeSeasonKey}"). Click Save Season Config to persist in D1.${gtNote}`;
         } else if (Array.isArray(wrapper.scoringRules) || wrapper.bindings || wrapper.tbaCoprKeys || wrapper.picklistSeasonal || wrapper.sim) {
           const rawTargetKey = (typeof wrapper.key === 'string' && wrapper.key.trim()) ? wrapper.key.trim() : activeSeasonKey;
           if (_SEASON_FORBIDDEN_KEYS.has(rawTargetKey) || !validSeasonKeyRe.test(rawTargetKey)) {
@@ -8942,19 +8946,17 @@ setInterval(() =>{
           }
           seasonConfigs[rawTargetKey] = mergeSeasonConfig(wrapper);
           activeSeasonKey = rawTargetKey;
-          if (gtObj) globalTuning = mergeGlobalTuning(gtObj);
-          summary = `Imported season preset into "${rawTargetKey}". Click Save Season Config to persist in D1.`;
+          const gtNote = gtObj ? ' (Global Config unchanged — import in Global Config if needed.)' : '';
+          summary = `Imported season preset into "${rawTargetKey}". Click Save Season Config to persist in D1.${gtNote}`;
         } else if (gtObj) {
-          globalTuning = mergeGlobalTuning(gtObj);
-          summary = 'Imported global tuning settings. Click Save Season Config to persist in D1.';
+          throw new Error('This file contains Global Config only. Import it in Admin → Global Config.');
         } else {
-          throw new Error('Unrecognized JSON format. Expected seasonConfigs, scoringRules/bindings, or globalTuning.');
+          throw new Error('Unrecognized JSON format. Expected seasonConfigs or a season preset (scoringRules/bindings).');
         }
         seasonTestSample = {};
         applyLeaderboardColOrder();
         markSeasonConfigDirty(true);
         persistSeasonCache();
-        if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
         if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
         renderSeasonConfig();
         refreshDependentViews();
@@ -9088,11 +9090,16 @@ setInterval(() =>{
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
           throw new Error('Config JSON must be an object.');
         }
-        const gtObj = (raw.globalTuning && typeof raw.globalTuning === 'object' && !Array.isArray(raw.globalTuning))
-          ? raw.globalTuning
-          : ((raw.global_tuning && typeof raw.global_tuning === 'object' && !Array.isArray(raw.global_tuning)) ? raw.global_tuning : raw);
-        if (!gtObj || typeof gtObj !== 'object' || Array.isArray(gtObj)) {
-          throw new Error('Unrecognized JSON format. Expected globalTuning object.');
+        const isPlainObj = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+        const scWrap = isPlainObj(raw.seasonConfig) ? raw.seasonConfig : null;
+        let gtObj = null;
+        if (isPlainObj(raw.globalTuning)) gtObj = raw.globalTuning;
+        else if (isPlainObj(raw.global_tuning)) gtObj = raw.global_tuning;
+        else if (scWrap && isPlainObj(scWrap.globalTuning)) gtObj = scWrap.globalTuning;
+        else if (scWrap && isPlainObj(scWrap.global_tuning)) gtObj = scWrap.global_tuning;
+        else if (Object.keys(DEFAULT_GLOBAL_TUNING).some(k => Object.prototype.hasOwnProperty.call(raw, k))) gtObj = raw;
+        if (!gtObj) {
+          throw new Error('Unrecognized JSON format. Expected a Global Config JSON object.');
         }
         globalTuning = mergeGlobalTuning(gtObj);
         markGlobalConfigDirty(true);
