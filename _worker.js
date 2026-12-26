@@ -1946,9 +1946,9 @@ export default {
       if (isApiPath) return jsonErr('API endpoint not found.', 404);
 
       if (url.pathname === '/assets/field.png' && (request.method === 'GET' || request.method === 'HEAD')) {
-        if (env.FIELD_BUCKET && typeof env.FIELD_BUCKET.get === 'function') {
+        if (env.ASSET_BUCKET && typeof env.ASSET_BUCKET.get === 'function') {
           try {
-            const obj = await env.FIELD_BUCKET.get('field.png');
+            const obj = await env.ASSET_BUCKET.get('field.png');
             if (obj) {
               const etag = obj.httpEtag || '';
               const inm = request.headers.get('If-None-Match') || '';
@@ -1965,7 +1965,7 @@ export default {
               return new Response(request.method === 'HEAD' ? null : obj.body, { status: 200, headers });
             }
           } catch (r2Err) {
-            console.warn('FIELD_BUCKET read failed, falling back to assets:', r2Err);
+            console.warn('ASSET_BUCKET read failed, falling back to assets:', r2Err);
           }
         }
         const fallbackRes = await env.ASSETS.fetch(request);
