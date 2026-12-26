@@ -1,6 +1,6 @@
-const CACHE = 'frc806-v62';
+const CACHE = 'frc806-v63';
 const FETCH_TIMEOUT_MS = 4000;
-const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js'];
+const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js', '/js/config.js', '/js/analytics.js', '/js/admin.js'];
 const NON_CORE_ASSETS = [
   '/manifest.json',
   '/assets/frc806_logo.png',
