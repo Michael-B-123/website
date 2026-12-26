@@ -8246,19 +8246,115 @@ setInterval(() =>{
   let seasonTestSample = {};
   let seasonConfigDirty = false;
   let globalConfigDirty = false;
+  let _savedSeasonSnap = null;
+  let _savedSeasonSnapJson = '';
+  let _savedGlobalSnap = null;
+  let _savedGlobalSnapJson = '';
   const _SEASON_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const _NUMERIC_METRIC_TYPES = ['pos_int', 'pos_dec', 'int', 'num', 'number', 'double', 'float', 'slider', 'range'];
 
+  function _stableJson(val) {
+    try { return JSON.stringify(val); } catch (_) { return ''; }
+  }
+  function captureSeasonSnapshot() {
+    _savedSeasonSnap = deepClone({ activeSeasonKey, seasonConfigs });
+    _savedSeasonSnapJson = _stableJson(_savedSeasonSnap);
+  }
+  function captureGlobalSnapshot() {
+    _savedGlobalSnap = deepClone(getGlobalTuning());
+    _savedGlobalSnapJson = _stableJson(_savedGlobalSnap);
+  }
+  function _pickFields(obj, fields) {
+    const out = {};
+    const src = (obj && typeof obj === 'object') ? obj : {};
+    fields.forEach(f => { out[f] = src[f] ?? ''; });
+    return out;
+  }
+  function getSeasonSectionDirtyMap() {
+    if (!_savedSeasonSnap) captureSeasonSnapshot();
+    const curCfg = getActiveSeasonConfig();
+    const savedCfg = _savedSeasonSnap?.seasonConfigs?.[activeSeasonKey] || null;
+    const curKeys = Object.keys(seasonConfigs || {});
+    const savedKeys = Object.keys(_savedSeasonSnap?.seasonConfigs || {});
+    const curB = curCfg.bindings || {};
+    const savedB = savedCfg?.bindings || {};
+    const curTasks = getRankedTasks(curCfg);
+    const savedTasks = Array.isArray(savedCfg?.rankedTasks) ? savedCfg.rankedTasks : [];
+    const curTaskChances = curTasks.map(t => ({ id: t?.id, simAutoChance: t?.simAutoChance ?? 0.25 }));
+    const savedTaskChances = savedTasks.map(t => ({ id: t?.id, simAutoChance: t?.simAutoChance ?? 0.25 }));
+    return {
+      header: activeSeasonKey !== _savedSeasonSnap.activeSeasonKey
+        || _stableJson(curKeys) !== _stableJson(savedKeys)
+        || (curCfg.label || '') !== (savedCfg?.label || ''),
+      scoring: _stableJson(curCfg.scoringRules || []) !== _stableJson(savedCfg?.scoringRules || []),
+      roles: _stableJson(_pickFields(curB, ['problemsField', 'problemsYesValue', 'mainRoleField', 'offenseRoleValue', 'defenseRoleValue', 'speedField', 'driverSkillField']))
+        !== _stableJson(_pickFields(savedB, ['problemsField', 'problemsYesValue', 'mainRoleField', 'offenseRoleValue', 'defenseRoleValue', 'speedField', 'driverSkillField'])),
+      tasks: _stableJson(curTasks) !== _stableJson(savedTasks),
+      auto: _stableJson(_pickFields(curB, ['autoPathField', 'hasAutoField']))
+        !== _stableJson(_pickFields(savedB, ['autoPathField', 'hasAutoField'])),
+      pit: _stableJson(_pickFields(curB, ['drivetrainField', 'mechanismField', 'mechanismNoneValue', 'pitCanScoreField', 'pitCapsField', 'pitPrimaryCapValue']))
+        !== _stableJson(_pickFields(savedB, ['drivetrainField', 'mechanismField', 'mechanismNoneValue', 'pitCanScoreField', 'pitCapsField', 'pitPrimaryCapValue'])),
+      copr: _stableJson(curCfg.tbaCoprKeys || {}) !== _stableJson(savedCfg?.tbaCoprKeys || {}),
+      thresholds: _stableJson(curCfg.picklistSeasonal || {}) !== _stableJson(savedCfg?.picklistSeasonal || {}),
+      leaderboard: _stableJson(curCfg.hiddenLeaderboardCols || []) !== _stableJson(savedCfg?.hiddenLeaderboardCols || [])
+        || _stableJson(curCfg.customLeaderboardCols || []) !== _stableJson(savedCfg?.customLeaderboardCols || []),
+      sim: _stableJson(curCfg.sim || {}) !== _stableJson(savedCfg?.sim || {})
+        || _stableJson(curTaskChances) !== _stableJson(savedTaskChances)
+    };
+  }
+  function getGlobalSectionDirtyMap() {
+    if (!_savedGlobalSnap) captureGlobalSnapshot();
+    const cur = getGlobalTuning();
+    const sv = _savedGlobalSnap || {};
+    return {
+      blend: _stableJson(_pickFields(cur, ['oprBlendMaxWeight', 'oprBlendRampMatches', 'oprBlendSource', 'oprBlendCurve']))
+        !== _stableJson(_pickFields(sv, ['oprBlendMaxWeight', 'oprBlendRampMatches', 'oprBlendSource', 'oprBlendCurve'])),
+      trend: _stableJson(_pickFields(cur, ['trendMinMatches', 'trendWindow', 'reliabilityRecentCount', 'reliabilityRecentWeight', 'reliabilityBonusMax']))
+        !== _stableJson(_pickFields(sv, ['trendMinMatches', 'trendWindow', 'reliabilityRecentCount', 'reliabilityRecentWeight', 'reliabilityBonusMax'])),
+      cutoffs: _stableJson(_pickFields(cur, ['dnpProblemThreshold', 'dnpReliabilityThreshold', 'top16Cutoff', 'top32Cutoff']))
+        !== _stableJson(_pickFields(sv, ['dnpProblemThreshold', 'dnpReliabilityThreshold', 'top16Cutoff', 'top32Cutoff'])),
+      weights: _stableJson(cur.defaultWeights || {}) !== _stableJson(sv.defaultWeights || {})
+    };
+  }
+  function syncDirtyBorders(scope) {
+    if (scope === 'season') {
+      const map = getSeasonSectionDirtyMap();
+      document.querySelectorAll('[data-season-section]').forEach(el => {
+        el.classList.toggle('section-dirty', Boolean(map[el.getAttribute('data-season-section')]));
+      });
+    } else if (scope === 'global') {
+      const map = getGlobalSectionDirtyMap();
+      document.querySelectorAll('[data-global-section]').forEach(el => {
+        el.classList.toggle('section-dirty', Boolean(map[el.getAttribute('data-global-section')]));
+      });
+    }
+  }
   function markSeasonConfigDirty(dirty = true) {
-    seasonConfigDirty = Boolean(dirty);
+    if (!dirty) {
+      captureSeasonSnapshot();
+      seasonConfigDirty = false;
+    } else {
+      if (!_savedSeasonSnap) captureSeasonSnapshot();
+      seasonConfigDirty = _stableJson({ activeSeasonKey, seasonConfigs }) !== _savedSeasonSnapJson;
+    }
     const badge = document.getElementById('season-dirty-badge');
     if (badge) badge.style.display = seasonConfigDirty ? 'inline-block' : 'none';
+    syncDirtyBorders('season');
   }
   function markGlobalConfigDirty(dirty = true) {
-    globalConfigDirty = Boolean(dirty);
+    if (!dirty) {
+      captureGlobalSnapshot();
+      globalConfigDirty = false;
+    } else {
+      if (!_savedGlobalSnap) captureGlobalSnapshot();
+      globalConfigDirty = _stableJson(getGlobalTuning()) !== _savedGlobalSnapJson;
+    }
     const badge = document.getElementById('global-dirty-badge');
     if (badge) badge.style.display = globalConfigDirty ? 'inline-block' : 'none';
+    syncDirtyBorders('global');
   }
+  captureSeasonSnapshot();
+  captureGlobalSnapshot();
   function getFirstNumericMatchMetric() {
     const numSet = new Set(_NUMERIC_METRIC_TYPES);
     const found = scoutingMetrics.find(m => m && m.target === 'match' && numSet.has(m.type) && m.name);
@@ -8886,7 +8982,7 @@ setInterval(() =>{
 
       bodyHtml = `
         ${probDl}${roleDl}${mechDl}${pitCapsDl}
-        <div class="card" style="margin-bottom:1rem;">
+        <div class="card" data-season-section="scoring" style="margin-bottom:1rem;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
             <h3 style="margin:0;">Scouting OPR Scoring Rules${scopeBadge('Season', false)}</h3>
             <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonScoringRule()">+ Add Rule</button>
@@ -8900,7 +8996,7 @@ setInterval(() =>{
           </div>
         </div>
 
-        <div class="card" style="margin-bottom:1rem;">
+        <div class="card" data-season-section="roles" style="margin-bottom:1rem;">
           <h3 style="margin:0 0 0.25rem 0;">Match Analytics &amp; Roles${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that metric gracefully.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
@@ -8914,7 +9010,7 @@ setInterval(() =>{
           </div>
         </div>
 
-        <div class="card" style="margin-bottom:1rem;">
+        <div class="card" data-season-section="tasks" style="margin-bottom:1rem;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
             <h3 style="margin:0;">Optional Ranked Tasks${scopeBadge('Season', false)}</h3>
             <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonRankedTask()">+ Add Ranked Task</button>
@@ -8923,7 +9019,7 @@ setInterval(() =>{
           ${rankedTasksHtml}
         </div>
 
-        <div class="card" style="margin-bottom:1rem;">
+        <div class="card" data-season-section="auto" style="margin-bottom:1rem;">
           <h3 style="margin:0 0 0.25rem 0;">Auto Path &amp; Check${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Bindings for autonomous field path drawing and checking whether a team ran an auto.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
@@ -8932,7 +9028,7 @@ setInterval(() =>{
           </div>
         </div>
 
-        <div class="card" style="margin-bottom:1rem;">
+        <div class="card" data-season-section="pit" style="margin-bottom:1rem;">
           <h3 style="margin:0 0 0.25rem 0;">Pit vs. Match Consistency${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Fields compared between Pit Scouting and Match Scouting to flag mismatches in Insights.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
@@ -8947,7 +9043,7 @@ setInterval(() =>{
       `;
     } else if (seasonActiveTab === 'tuning') {
       bodyHtml = `
-        <div class="card" style="margin-bottom:1rem;">
+        <div class="card" data-season-section="copr" style="margin-bottom:1rem;">
           <h3 style="margin:0 0 0.25rem 0;">Seasonal TBA COPR Keys${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Component OPR keys returned by The Blue Alliance for this game's Auto and Teleop split.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:0.65rem;">
@@ -8957,7 +9053,7 @@ setInterval(() =>{
             <label style="font-size:0.82rem; margin:0;">Auto Tower Subtract Key<input type="text" value="${escHtml(copr.autoTowerSubtract || '')}" oninput="updateSeasonCoprKey('autoTowerSubtract', this.value)" /></label>
           </div>
         </div>
-        <div class="card">
+        <div class="card" data-season-section="thresholds">
           <h3 style="margin:0 0 0.25rem 0;">Seasonal Picklist Thresholds${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Point thresholds that scale with this game's scoring range. Shared blending, reliability, and Auto-DNP settings live in the <strong>Global Config</strong> tab.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
@@ -9027,7 +9123,7 @@ setInterval(() =>{
         `;
       }).join('');
       bodyHtml = `
-        <div class="card">
+        <div class="card" data-season-section="leaderboard">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
             <div>
               <h3 style="margin:0 0 0.2rem 0;">Leaderboard Columns &amp; Bindings${scopeBadge('Season', false)}</h3>
@@ -9062,7 +9158,7 @@ setInterval(() =>{
           : ''
       ).join('');
       bodyHtml = `
-        <div class="card">
+        <div class="card" data-season-section="sim">
           <h3 style="margin-top:0;">Simulation Mode Tuning${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Ranges used when generating synthetic test matches in Sim Mode.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
@@ -9077,7 +9173,7 @@ setInterval(() =>{
     }
 
     root.innerHTML = `
-      <div class="card" style="margin-bottom:1rem;">
+      <div class="card" data-season-section="header" style="margin-bottom:1rem;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.75rem;">
           <div>
             <h2 style="margin:0 0 0.25rem 0;">Season Config <span id="season-dirty-badge" class="badge badge-warn" style="display:${seasonConfigDirty ? 'inline-block' : 'none'}; font-size:0.72rem; vertical-align:middle; margin-left:0.35rem;">Unsaved changes</span></h2>
@@ -9108,6 +9204,7 @@ setInterval(() =>{
       ${bodyHtml}
     `;
     updateSeasonTestPreview();
+    syncDirtyBorders('season');
   }
 
   function importSeasonConfigJSON(input) {
@@ -9204,7 +9301,7 @@ setInterval(() =>{
         <div id="global-save-msg" class="muted" style="font-size:0.84rem;"></div>
       </div>
 
-      <div class="card" style="margin-bottom:1rem;">
+      <div class="card" data-global-section="blend" style="margin-bottom:1rem;">
         <h3 style="margin:0 0 0.25rem 0;">OPR Blend Tuning${scopeBadge('Global', true)}</h3>
         <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Controls how scouted scores blend with external metrics (TBA takes priority over Statbotics by default).</p>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(195px, 1fr)); gap:0.65rem; margin-bottom:0.75rem;">
@@ -9227,7 +9324,7 @@ setInterval(() =>{
         </div>
       </div>
 
-      <div class="card" style="margin-bottom:1rem;">
+      <div class="card" data-global-section="trend" style="margin-bottom:1rem;">
         <h3 style="margin:0 0 0.25rem 0;">Trend &amp; Reliability${scopeBadge('Global', true)}</h3>
         <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">How recent matches are weighted for trend arrows and reliability percentage across all seasons.</p>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.65rem;">
@@ -9239,7 +9336,7 @@ setInterval(() =>{
         </div>
       </div>
 
-      <div class="card" style="margin-bottom:1rem;">
+      <div class="card" data-global-section="cutoffs" style="margin-bottom:1rem;">
         <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; Auto-DNP Rules${scopeBadge('Global', true)}</h3>
         <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Rank and reliability thresholds for auto-sorting teams into Defense and flagging Do Not Pick.</p>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
@@ -9250,7 +9347,7 @@ setInterval(() =>{
         </div>
       </div>
 
-      <div class="card">
+      <div class="card" data-global-section="weights">
         <h3 style="margin:0 0 0.25rem 0;">Default Picklist Slider Weights${scopeBadge('Global', true)}</h3>
         <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Starting values for the Picklist sliders and Reset button (clamped 0.0–2.0).</p>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
@@ -9261,6 +9358,7 @@ setInterval(() =>{
       </div>
     `;
     updateSeasonBlendPreview();
+    syncDirtyBorders('global');
   }
 
   function resetGlobalConfigToDefault() {
