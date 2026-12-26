@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v64';
+const CACHE = 'frc806-v65';
 const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js', '/js/config.js', '/js/analytics.js', '/js/admin.js'];
 const NON_CORE_ASSETS = [
@@ -167,9 +167,28 @@ self.addEventListener('fetch', e => {
   const isCode = isNav || CODE_RE.test(url.pathname) || url.pathname === '/';
 
   if (isImage && !isNav) {
+    const isFieldImage = url.pathname === '/assets/field.png';
     e.respondWith(
       matchFromCache(e.request, false).then(cached => {
-        if (cached) return cached;
+        if (cached) {
+          if (isFieldImage && !(self.navigator && self.navigator.onLine === false)) {
+            const headers = {};
+            const cachedEtag = cached.headers ? cached.headers.get('ETag') : '';
+            if (cachedEtag) headers['If-None-Match'] = cachedEtag;
+            const revalidateOpts = {
+              cache: 'no-cache',
+              credentials: 'same-origin',
+              ...(Object.keys(headers).length ? { headers } : {})
+            };
+            const revalidatePromise = fetchWithTimeout(e.request, revalidateOpts).then(res => {
+              if (res && res.status === 200 && !isBadNetworkResponse(res, url.pathname, false)) {
+                putInCache(e, url.pathname, res);
+              }
+            }).catch(() => {});
+            if (e.waitUntil) e.waitUntil(revalidatePromise);
+          }
+          return cached;
+        }
         return fetchWithTimeout(e.request, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
           putInCache(e, url.pathname, res);
           return res;

@@ -14,7 +14,7 @@ const SECURITY_HEADERS = {
 };
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
-const FIELD_EDGE_CACHE_SECONDS = 3600;
+const FIELD_EDGE_CACHE_SECONDS = 300;
 const FIELD_BROWSER_CACHE_SECONDS = 300;
 const FIELD_R2_MISS_BACKOFF_MS = 60_000;
 const FIELD_MISS_EDGE_CACHE_SECONDS = 60;
