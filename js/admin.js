@@ -1663,6 +1663,7 @@ async function saveScoutingForm() {
     else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev) + '&test=1';
     else if (kind === 'statbotics') url = '/api/statbotics?event=' + encodeURIComponent(ev) + '&test=1';
     else if (kind === 'd1') url = '/api/d1-stats';
+    else if (kind === 'r2') url = '/api/r2-status';
 
     if (statusEl) { statusEl.textContent = 'Testing ' + kind.toUpperCase() + '...'; statusEl.style.color = ''; }
     if (outEl) outEl.textContent = 'Checking...';
@@ -1705,6 +1706,43 @@ async function saveScoutingForm() {
             ].join('\n');
           } else {
             outEl.textContent = `Endpoint:          /api/d1-stats\nHTTP Code:         ${res.status}\nAPI Key / Binding: ${res.status === 503 ? '✗ DB Binding Not Configured' : '✗ Error'}\nQuery Status:      ${(data && (data.error || data.Error)) || 'Failed to load table counts'}`;
+          }
+        }
+        return;
+      }
+
+      if (kind === 'r2') {
+        if (statusEl) {
+          statusEl.textContent = `R2 — HTTP ${res.status}`;
+          statusEl.style.color = (res.ok && data?.bound) ? 'var(--green)' : (res.ok ? 'var(--yellow)' : 'var(--red)');
+        }
+        if (outEl) {
+          if (res.ok && data) {
+            const bindLine = data.bound
+              ? `✓ ${data.bindingName || 'ASSET_BUCKET'} Binding Connected`
+              : `○ ${data.bindingName || 'ASSET_BUCKET'} Not Configured (falling back to Pages assets)`;
+            let cacheLine = '○ Edge Cache Not Available in This Runtime';
+            if (data.edgeCacheAvailable) {
+              if (data.edgeCached) {
+                cacheLine = `✓ Cached at edge (source: ${data.edgeSource || 'unknown'}${data.etag ? `, ETag: ${data.etag}` : ''})`;
+              } else {
+                cacheLine = '○ Not cached at this edge PoP yet (skipped live R2 read to use 0 Class B ops)';
+              }
+            }
+            const lines = [
+              `Endpoint:          /api/r2-status`,
+              `HTTP Code:         ${res.status}`,
+              `R2 Binding:        ${bindLine}`,
+              `Target Object Key: ${data.targetKey || 'field.png'}`,
+              `Edge Cache Status: ${cacheLine}`,
+              `Miss Backoff:      ${data.backoffActive ? 'Active (recently missed/errored; serving Pages assets)' : 'Inactive'}`,
+              `R2 Usage Cost:     0 Class A / 0 Class B ops`
+            ];
+            if (data.edgeCached && data.cacheControl) lines.push(`Cache-Control:     ${data.cacheControl}`);
+            if (data.edgeCached && data.contentType) lines.push(`Content-Type:      ${data.contentType}`);
+            outEl.textContent = lines.join('\n');
+          } else {
+            outEl.textContent = `Endpoint:          /api/r2-status\nHTTP Code:         ${res.status}\nQuery Status:      ${(data && (data.error || data.Error)) || 'Failed to check R2 status'}`;
           }
         }
         return;

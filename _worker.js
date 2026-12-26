@@ -1891,6 +1891,51 @@ async function handleD1Stats(request, env) {
   return jsonOk({ ok: true, counts });
 }
 
+async function handleR2Status(request, url, env) {
+  if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
+  const { email: caller, error: authErr } = await requireDbAndAuth(request, env);
+  if (authErr) return authErr;
+  if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
+
+  const bound = Boolean(env.ASSET_BUCKET && typeof env.ASSET_BUCKET.get === 'function');
+  const backedOff = bound && (_fieldR2Backoff.get(env.ASSET_BUCKET) || 0) > Date.now();
+  let edgeCached = false;
+  let edgeSource = '';
+  let contentType = '';
+  let etag = '';
+  let cacheControl = '';
+
+  const edgeCache = (typeof caches !== 'undefined' && caches && caches.default) ? caches.default : null;
+  if (edgeCache) {
+    try {
+      const cacheKey = new Request(new URL('/assets/field.png', url.origin).toString(), { method: 'GET' });
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        edgeCached = true;
+        edgeSource = cached.headers.get('X-Field-Source') || '';
+        contentType = cached.headers.get('Content-Type') || '';
+        etag = cached.headers.get('ETag') || '';
+        cacheControl = cached.headers.get('Cache-Control') || '';
+      }
+    } catch (_) {}
+  }
+
+  return jsonOk({
+    ok: true,
+    bindingName: 'ASSET_BUCKET',
+    bound,
+    r2OpsUsed: 0,
+    targetKey: 'field.png',
+    backoffActive: backedOff,
+    edgeCacheAvailable: Boolean(edgeCache),
+    edgeCached,
+    edgeSource,
+    contentType,
+    etag,
+    cacheControl
+  });
+}
+
 async function handleReset(request, url, env) {
   if (request.method !== 'DELETE') return jsonErr('Method not allowed.', 405);
   const { email, error: authErr } = await requireDbAndAuth(request, env);
@@ -2036,6 +2081,7 @@ export default {
       if (url.pathname === '/api/schedule') return await handleSchedule(request, env);
       if (url.pathname === '/api/picklist') return await handlePicklist(request, url, env);
       if (url.pathname === '/api/d1-stats') return await handleD1Stats(request, env);
+      if (url.pathname === '/api/r2-status') return await handleR2Status(request, url, env);
       if (url.pathname === '/api/reset') return await handleReset(request, url, env);
       if (isApiPath) return jsonErr('API endpoint not found.', 404);
 

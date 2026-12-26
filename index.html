@@ -620,7 +620,7 @@
   <section id="view-admin-apis" class="view">
     <div class="card">
       <h2>Test Connections</h2>
-      <p class="muted" style="margin-bottom:1rem;">Verify Cloudflare Access, The Blue Alliance, FRC Nexus, Statbotics, and D1 Database connectivity.</p>
+      <p class="muted" style="margin-bottom:1rem;">Verify Cloudflare Access, The Blue Alliance, FRC Nexus, Statbotics, D1 Database, and R2 Asset Bucket connectivity.</p>
       <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-bottom:1rem;">
         <input type="text" id="api-test-event" placeholder="TBA / Nexus Event Key (e.g. 2026nytr)" value="2026nytr" style="max-width:280px; margin:0;" />
         <button class="btn btn-sm" onclick="testAdminApi('auth')">Test Auth (/api/auth)</button>
@@ -628,6 +628,7 @@
         <button class="btn btn-sm" onclick="testAdminApi('nexus')">Test Nexus (/api/nexus)</button>
         <button class="btn btn-sm" onclick="testAdminApi('statbotics')">Test Statbotics (/api/statbotics)</button>
         <button class="btn btn-sm" onclick="testAdminApi('d1')">Test D1 &amp; Table Counts</button>
+        <button class="btn btn-sm" onclick="testAdminApi('r2')">Test R2 (/api/r2-status)</button>
         <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteAllD1Data()">Delete All D1 Data</button>
       </div>
       <div id="api-test-status" class="muted" style="margin-bottom:0.5rem; font-weight:600;"></div>
