@@ -8588,7 +8588,7 @@ setInterval(() =>{
     seasonConfigs[activeSeasonKey] = deepClone(DEFAULT_SEASON_2026);
     seasonTestSample = {};
     applyLeaderboardColOrder();
-    markSeasonConfigDirty(true);
+    markSeasonConfigDirty(false);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
@@ -9364,7 +9364,7 @@ setInterval(() =>{
   function resetGlobalConfigToDefault() {
     if (!confirm('Reset all Global Config tuning settings to defaults? (Season configs will NOT be changed.)')) return;
     globalTuning = deepClone(DEFAULT_GLOBAL_TUNING);
-    markGlobalConfigDirty(true);
+    markGlobalConfigDirty(false);
     persistSeasonCache();
     if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
     renderGlobalConfig();
