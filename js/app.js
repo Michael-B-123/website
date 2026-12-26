@@ -8891,17 +8891,8 @@ setInterval(() =>{
     const seasonOpts = keys.map(k =>
       `<option value="${escHtml(k)}" ${k === activeSeasonKey ? 'selected' : ''}>${escHtml(k)} — ${escHtml(seasonConfigs[k]?.label || k)}</option>`
     ).join('');
-    const scopeBadge = (label, isGlobal) =>
-      `<span class="badge ${isGlobal ? 'badge-warn' : ''}" style="font-size:0.68rem; vertical-align:middle; margin-left:0.35rem;">${escHtml(label)}</span>`;
-
     let bodyHtml = '';
     if (seasonActiveTab === 'scoring') {
-      const grouped = new Map();
-      rules.forEach((r, i) => {
-        const g = String(r?.group || 'General').trim() || 'General';
-        if (!grouped.has(g)) grouped.set(g, []);
-        grouped.get(g).push({ r, i });
-      });
       const rulesHtml = rules.length ? `
         <div style="overflow-x:auto;">
           <table style="width:100%; border-collapse:collapse; font-size:0.82rem; min-width:720px;">
@@ -8917,29 +8908,24 @@ setInterval(() =>{
               </tr>
             </thead>
             <tbody>
-              ${[...grouped.entries()].map(([gName, items]) => `
-                <tr style="background:var(--surface-2);">
-                  <td colspan="7" style="padding:0.3rem 0.5rem; font-size:0.74rem; font-weight:700; text-transform:uppercase; letter-spacing:0.05em; color:var(--muted);">${escHtml(gName)}</td>
+              ${rules.map((r, i) => `
+                <tr class="season-rule-row" data-rule-idx="${i}" style="border-bottom:1px solid var(--border);">
+                  <td style="padding:0.4rem 0.3rem;"><input type="text" value="${escHtml(r.label || '')}" placeholder="Rule label" oninput="updateSeasonScoringRule(${i}, 'label', this.value)" style="width:130px; margin:0;" /></td>
+                  <td style="padding:0.4rem 0.3rem;"><input type="text" value="${escHtml(r.group || 'General')}" placeholder="e.g. Coral" onchange="updateSeasonScoringRule(${i}, 'group', this.value); renderSeasonConfig();" style="width:95px; margin:0;" title="Game piece / category group" /></td>
+                  <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'phase', this.value)" style="width:auto; margin:0;">
+                    <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
+                    <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
+                  </select></td>
+                  <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:190px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : _NUMERIC_METRIC_TYPES)}</select></td>
+                  <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'type', this.value)" style="width:auto; margin:0;">
+                    <option value="per_unit" ${r.type !== 'option_map' ? 'selected' : ''}>Per Unit</option>
+                    <option value="option_map" ${r.type === 'option_map' ? 'selected' : ''}>Option Map</option>
+                  </select></td>
+                  <td style="padding:0.4rem 0.3rem;">${r.type === 'option_map'
+                    ? `<input type="text" class="season-rule-opts" value="${escHtml(formatKvMap(r.optionPoints))}" placeholder="Level 1=10, Level 2=20" oninput="updateSeasonScoringRule(${i}, 'optionPoints', this.value)" style="width:100%; min-width:170px; margin:0;" />`
+                    : `<input type="number" step="0.1" class="season-rule-weight" value="${escHtml(r.weight ?? 1)}" oninput="updateSeasonScoringRule(${i}, 'weight', this.value)" style="width:80px; margin:0;" />`}</td>
+                  <td style="padding:0.4rem 0.3rem; text-align:right;"><button type="button" class="btn btn-secondary btn-sm" onclick="removeSeasonScoringRule(${i})">Remove</button></td>
                 </tr>
-                ${items.map(({ r, i }) => `
-                  <tr class="season-rule-row" data-rule-idx="${i}" style="border-bottom:1px solid var(--border);">
-                    <td style="padding:0.4rem 0.3rem;"><input type="text" value="${escHtml(r.label || '')}" placeholder="Rule label" oninput="updateSeasonScoringRule(${i}, 'label', this.value)" style="width:130px; margin:0;" /></td>
-                    <td style="padding:0.4rem 0.3rem;"><input type="text" value="${escHtml(r.group || 'General')}" placeholder="e.g. Coral" onchange="updateSeasonScoringRule(${i}, 'group', this.value); renderSeasonConfig();" style="width:95px; margin:0;" title="Game piece / category group" /></td>
-                    <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'phase', this.value)" style="width:auto; margin:0;">
-                      <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
-                      <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
-                    </select></td>
-                    <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:190px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : _NUMERIC_METRIC_TYPES)}</select></td>
-                    <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'type', this.value)" style="width:auto; margin:0;">
-                      <option value="per_unit" ${r.type !== 'option_map' ? 'selected' : ''}>Per Unit</option>
-                      <option value="option_map" ${r.type === 'option_map' ? 'selected' : ''}>Option Map</option>
-                    </select></td>
-                    <td style="padding:0.4rem 0.3rem;">${r.type === 'option_map'
-                      ? `<input type="text" class="season-rule-opts" value="${escHtml(formatKvMap(r.optionPoints))}" placeholder="Level 1=10, Level 2=20" oninput="updateSeasonScoringRule(${i}, 'optionPoints', this.value)" style="width:100%; min-width:170px; margin:0;" />`
-                      : `<input type="number" step="0.1" class="season-rule-weight" value="${escHtml(r.weight ?? 1)}" oninput="updateSeasonScoringRule(${i}, 'weight', this.value)" style="width:80px; margin:0;" />`}</td>
-                    <td style="padding:0.4rem 0.3rem; text-align:right;"><button type="button" class="btn btn-secondary btn-sm" onclick="removeSeasonScoringRule(${i})">Remove</button></td>
-                  </tr>
-                `).join('')}
               `).join('')}
             </tbody>
           </table>
@@ -8984,7 +8970,7 @@ setInterval(() =>{
         ${probDl}${roleDl}${mechDl}${pitCapsDl}
         <div class="card" data-season-section="scoring" style="margin-bottom:1rem;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
-            <h3 style="margin:0;">Scouting OPR Scoring Rules${scopeBadge('Season', false)}</h3>
+            <h3 style="margin:0;">Scouting OPR Scoring Rules</h3>
             <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonScoringRule()">+ Add Rule</button>
           </div>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.65rem 0;">Group rules by game piece (e.g. <code>Coral</code>, <code>Algae</code>, <code>Endgame</code>). Option Map supports both single-choice and multi-select checkboxes (sums all selected options).</p>
@@ -8997,7 +8983,7 @@ setInterval(() =>{
         </div>
 
         <div class="card" data-season-section="roles" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Match Analytics &amp; Roles${scopeBadge('Season', false)}</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Match Analytics &amp; Roles</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that metric gracefully.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.problemsField || '', ['single', 'text'])}</select></label>
@@ -9012,7 +8998,7 @@ setInterval(() =>{
 
         <div class="card" data-season-section="tasks" style="margin-bottom:1rem;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
-            <h3 style="margin:0;">Optional Ranked Tasks${scopeBadge('Season', false)}</h3>
+            <h3 style="margin:0;">Optional Ranked Tasks</h3>
             <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonRankedTask()">+ Add Ranked Task</button>
           </div>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Track zero, one, or multiple ranked tasks (e.g. Climb, Barge, Trap). Deleting a task removes its column and badge everywhere and unlocks its Form Builder fields.</p>
@@ -9020,7 +9006,7 @@ setInterval(() =>{
         </div>
 
         <div class="card" data-season-section="auto" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Auto Path &amp; Check${scopeBadge('Season', false)}</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Auto Path &amp; Check</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Bindings for autonomous field path drawing and checking whether a team ran an auto.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Auto Path Drawing (Match)<select id="bind-autoPathField" onchange="updateSeasonBinding('autoPathField', this.value)">${buildMetricOptionsHtml('match', b.autoPathField || '', ['field'])}</select></label>
@@ -9029,7 +9015,7 @@ setInterval(() =>{
         </div>
 
         <div class="card" data-season-section="pit" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Pit vs. Match Consistency${scopeBadge('Season', false)}</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Pit vs. Match Consistency</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Fields compared between Pit Scouting and Match Scouting to flag mismatches in Insights.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Drivetrain Type (Match/Pit)<select id="bind-drivetrainField" onchange="updateSeasonBinding('drivetrainField', this.value)">${buildMetricOptionsHtml('match', b.drivetrainField || '', ['single', 'text'])}</select></label>
@@ -9044,7 +9030,7 @@ setInterval(() =>{
     } else if (seasonActiveTab === 'tuning') {
       bodyHtml = `
         <div class="card" data-season-section="copr" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Seasonal TBA COPR Keys${scopeBadge('Season', false)}</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Seasonal TBA COPR Keys</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Component OPR keys returned by The Blue Alliance for this game's Auto and Teleop split.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Auto COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.auto || []).join(', '))}" oninput="updateSeasonCoprKey('auto', this.value)" /></label>
@@ -9054,7 +9040,7 @@ setInterval(() =>{
           </div>
         </div>
         <div class="card" data-season-section="thresholds">
-          <h3 style="margin:0 0 0.25rem 0;">Seasonal Picklist Thresholds${scopeBadge('Season', false)}</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Seasonal Picklist Thresholds</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Point thresholds that scale with this game's scoring range. Shared blending, reliability, and Auto-DNP settings live in the <strong>Global Config</strong> tab.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Trend Arrow Threshold (pts)<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Diff needed for up/down arrow.</small></label>
@@ -9126,7 +9112,7 @@ setInterval(() =>{
         <div class="card" data-season-section="leaderboard">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
             <div>
-              <h3 style="margin:0 0 0.2rem 0;">Leaderboard Columns &amp; Bindings${scopeBadge('Season', false)}</h3>
+              <h3 style="margin:0 0 0.2rem 0;">Leaderboard Columns &amp; Bindings</h3>
               <p class="muted" style="font-size:0.82rem; margin:0;">Bind scouting/optional columns directly to Form Builder questions, add custom columns (appended last by default), or toggle visibility using the checkboxes.</p>
             </div>
             <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
@@ -9159,7 +9145,7 @@ setInterval(() =>{
       ).join('');
       bodyHtml = `
         <div class="card" data-season-section="sim">
-          <h3 style="margin-top:0;">Simulation Mode Tuning${scopeBadge('Season', false)}</h3>
+          <h3 style="margin-top:0;">Simulation Mode Tuning</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Ranges used when generating synthetic test matches in Sim Mode.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
             ${simTaskInputs}
@@ -9283,7 +9269,6 @@ setInterval(() =>{
     const root = document.getElementById('admin-global-content');
     if (!root) return;
     const gt = getGlobalTuning();
-    const scopeBadge = (txt, isGlobal) => `<span class="badge" style="font-size:0.68rem; margin-left:0.35rem; vertical-align:middle; ${isGlobal ? 'background:rgba(56,189,248,0.16); color:var(--cyan); border:1px solid rgba(56,189,248,0.35);' : ''}">${txt}</span>`;
     root.innerHTML = `
       <div class="card" style="margin-bottom:1rem;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.5rem;">
@@ -9302,7 +9287,7 @@ setInterval(() =>{
       </div>
 
       <div class="card" data-global-section="blend" style="margin-bottom:1rem;">
-        <h3 style="margin:0 0 0.25rem 0;">OPR Blend Tuning${scopeBadge('Global', true)}</h3>
+        <h3 style="margin:0 0 0.25rem 0;">OPR Blend Tuning</h3>
         <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Controls how scouted scores blend with external metrics (TBA takes priority over Statbotics by default).</p>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(195px, 1fr)); gap:0.65rem; margin-bottom:0.75rem;">
           <label style="font-size:0.82rem; margin:0;">Max TBA/SB Blend Share (0–1)<input id="gt-oprBlendMaxWeight" type="number" min="0" max="1" step="0.05" value="${escHtml(gt.oprBlendMaxWeight)}" oninput="updateGlobalTuningVal('oprBlendMaxWeight', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Max fraction from TBA/SB vs scouting.</small></label>
@@ -9325,7 +9310,7 @@ setInterval(() =>{
       </div>
 
       <div class="card" data-global-section="trend" style="margin-bottom:1rem;">
-        <h3 style="margin:0 0 0.25rem 0;">Trend &amp; Reliability${scopeBadge('Global', true)}</h3>
+        <h3 style="margin:0 0 0.25rem 0;">Trend &amp; Reliability</h3>
         <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">How recent matches are weighted for trend arrows and reliability percentage across all seasons.</p>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.65rem;">
           <label style="font-size:0.82rem; margin:0;">Min Matches for Trend<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Matches before trend arrow shows.</small></label>
@@ -9337,7 +9322,7 @@ setInterval(() =>{
       </div>
 
       <div class="card" data-global-section="cutoffs" style="margin-bottom:1rem;">
-        <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; Auto-DNP Rules${scopeBadge('Global', true)}</h3>
+        <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; Auto-DNP Rules</h3>
         <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Rank and reliability thresholds for auto-sorting teams into Defense and flagging Do Not Pick.</p>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
           <label style="font-size:0.82rem; margin:0;">Recent Problems for Auto-DNP<input type="number" min="1" value="${escHtml(gt.dnpProblemThreshold)}" oninput="updateGlobalTuningVal('dnpProblemThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Problem matches in recent window.</small></label>
@@ -9348,7 +9333,7 @@ setInterval(() =>{
       </div>
 
       <div class="card" data-global-section="weights">
-        <h3 style="margin:0 0 0.25rem 0;">Default Picklist Slider Weights${scopeBadge('Global', true)}</h3>
+        <h3 style="margin:0 0 0.25rem 0;">Default Picklist Slider Weights</h3>
         <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Starting values for the Picklist sliders and Reset button (clamped 0.0–2.0).</p>
         <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
           <label style="font-size:0.82rem; margin:0;">Default Scoring Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
