@@ -2084,7 +2084,7 @@ async function handleFieldImage(request, url, env, ctx) {
       if (r2Result.streamBody && !r2Result.streamClaimed) {
         r2Result.streamClaimed = true;
         const fullRes = new Response(r2Result.streamBody, { status: 200, headers: r2Result.headers });
-        storeInEdgeCache(fullRes.clone());
+        if (edgeCache) storeInEdgeCache(fullRes.clone());
         return buildReply(fullRes, 'r2');
       }
     }
@@ -2099,7 +2099,7 @@ async function handleFieldImage(request, url, env, ctx) {
     cleanHeaders.set('Cache-Control', `public, max-age=${FIELD_MISS_EDGE_CACHE_SECONDS}, s-maxage=${FIELD_MISS_EDGE_CACHE_SECONDS}`);
     cleanHeaders.set('X-Field-Source', 'assets');
     const out = new Response(fallbackRes.body, { status: 200, headers: cleanHeaders });
-    storeInEdgeCache(out.clone());
+    if (edgeCache) storeInEdgeCache(out.clone());
     return buildReply(out, 'assets');
   }
   return withResponseHeaders(fallbackRes);
