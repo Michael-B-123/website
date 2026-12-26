@@ -612,7 +612,6 @@
     refreshDependentViews();
   }
   function resetCurrentSeasonTo2026() {
-    if (!confirm(`Reset "${activeSeasonKey}" to 2026 REBUILT defaults? (Global tuning settings will NOT be changed.)`)) return;
     seasonConfigs[activeSeasonKey] = deepClone(DEFAULT_SEASON_2026);
     seasonTestSample = {};
     applyLeaderboardColOrder();
@@ -621,6 +620,8 @@
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
     refreshDependentViews();
+    const msg = document.getElementById('season-save-msg');
+    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = 'Reset to defaults. Click Save Season Config to persist in D1.'; }
   }
   function exportSeasonConfigJSON() {
     const payload = {
@@ -1190,10 +1191,11 @@
             <h2 style="margin:0 0 0.25rem 0;">Season Config <span id="season-dirty-badge" class="badge badge-warn" style="display:${seasonConfigDirty ? 'inline-block' : 'none'}; font-size:0.72rem; vertical-align:middle; margin-left:0.35rem;">Unsaved changes</span></h2>
             <p class="muted" style="font-size:0.86rem; margin:0;">Customize scoring rules, analytics field bindings, TBA COPR keys, leaderboard columns, and simulation defaults per season. Shared tuning lives in <strong>Global Config</strong>. Press <code>Ctrl+S</code> to save.</p>
           </div>
-          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="exportSeasonConfigJSON()">Export JSON</button>
-            <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0;">Import JSON <input type="file" id="season-import-file" accept=".json,application/json" onchange="importSeasonConfigJSON(this)" class="sr-only" /></label>
-            <button type="button" class="btn btn-sm" onclick="saveSeasonConfigToD1()">Save Season Config</button>
+          <div style="display:flex; gap:0.4rem; flex-wrap:nowrap; align-items:center; overflow-x:auto; max-width:100%;">
+            <button type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap;" onclick="exportSeasonConfigJSON()">Export JSON</button>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0; white-space:nowrap;">Import JSON <input type="file" id="season-import-file" accept=".json,application/json" onchange="importSeasonConfigJSON(this)" class="sr-only" /></label>
+            <button type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap;" onclick="resetCurrentSeasonTo2026()">Reset to 2026 Default</button>
+            <button type="button" class="btn btn-sm" style="white-space:nowrap;" onclick="saveSeasonConfigToD1()">Save Season Config</button>
           </div>
         </div>
         <div style="display:flex; flex-wrap:wrap; gap:0.5rem; align-items:center; margin-bottom:0.75rem;">
@@ -1202,7 +1204,6 @@
           <button type="button" class="btn btn-secondary btn-sm" onclick="createNewSeasonPreset()">+ New Season</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="cloneCurrentSeasonPreset()">Clone Current</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="deleteCurrentSeasonPreset()" ${keys.length <= 1 ? 'disabled' : ''}>Delete Season</button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="resetCurrentSeasonTo2026()">Reset to 2026 Default</button>
         </div>
         <div id="season-save-msg" class="muted" style="font-size:0.84rem; margin-bottom:0.65rem;"></div>
         <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
@@ -1301,11 +1302,11 @@
             <h2 style="margin:0 0 0.25rem 0;">Global Config <span id="global-dirty-badge" class="badge badge-warn" style="display:${globalConfigDirty ? 'inline-block' : 'none'}; font-size:0.72rem; vertical-align:middle; margin-left:0.35rem;">Unsaved changes</span></h2>
             <p class="muted" style="font-size:0.86rem; margin:0;">Shared math, OPR blending, reliability, Auto-DNP, and default picklist weights that apply across <strong>all</strong> seasons. Press <code>Ctrl+S</code> to save.</p>
           </div>
-          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
-            <button type="button" class="btn btn-secondary btn-sm" onclick="exportGlobalConfigJSON()">Export JSON</button>
-            <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0;">Import JSON <input type="file" id="global-import-file" accept=".json,application/json" onchange="importGlobalConfigJSON(this)" class="sr-only" /></label>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="resetGlobalConfigToDefault()">Reset Defaults</button>
-            <button type="button" class="btn btn-sm" onclick="saveGlobalConfigToD1()">Save Global Config</button>
+          <div style="display:flex; gap:0.4rem; flex-wrap:nowrap; align-items:center; overflow-x:auto; max-width:100%;">
+            <button type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap;" onclick="exportGlobalConfigJSON()">Export JSON</button>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0; white-space:nowrap;">Import JSON <input type="file" id="global-import-file" accept=".json,application/json" onchange="importGlobalConfigJSON(this)" class="sr-only" /></label>
+            <button type="button" class="btn btn-secondary btn-sm" style="white-space:nowrap;" onclick="resetGlobalConfigToDefault()">Reset Defaults</button>
+            <button type="button" class="btn btn-sm" style="white-space:nowrap;" onclick="saveGlobalConfigToD1()">Save Global Config</button>
           </div>
         </div>
         <div id="global-save-msg" class="muted" style="font-size:0.84rem;"></div>
@@ -1372,7 +1373,6 @@
   }
 
   function resetGlobalConfigToDefault() {
-    if (!confirm('Reset all Global Config tuning settings to defaults? (Season configs will NOT be changed.)')) return;
     globalTuning = deepClone(DEFAULT_GLOBAL_TUNING);
     markGlobalConfigDirty(false);
     persistSeasonCache();
