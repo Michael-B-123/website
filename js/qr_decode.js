@@ -436,9 +436,38 @@
         const x1 = (x + radius < w) ? (x + radius) : (w - 1);
         const count = (x1 - x0 + 1) * yCount;
         const sum = integral[r1 + x1 + 1] - integral[r0 + x1 + 1] - integral[r1 + x0] + integral[r0 + x0];
-        bin[yOff + x] = (gray[yOff + x] * count * 10 < sum * 9) ? 1 : 0;
+        const g = gray[yOff + x];
+        bin[yOff + x] = (g < 40 || g * count * 10 < sum * 9) ? 1 : 0;
       }
     }
+    return bin;
+  }
+
+  function binarizeOtsu(gray, n) {
+    const hist = new Uint32Array(256);
+    for (let i = 0; i < n; i++) hist[gray[i]]++;
+    let sum = 0;
+    for (let t = 0; t < 256; t++) sum += t * hist[t];
+    let sumB = 0;
+    let wB = 0;
+    let maxVar = -1;
+    let thresh = 128;
+    for (let t = 0; t < 256; t++) {
+      wB += hist[t];
+      if (wB === 0) continue;
+      const wF = n - wB;
+      if (wF === 0) break;
+      sumB += t * hist[t];
+      const mB = sumB / wB;
+      const mF = (sum - sumB) / wF;
+      const between = wB * wF * (mB - mF) * (mB - mF);
+      if (between > maxVar) {
+        maxVar = between;
+        thresh = t;
+      }
+    }
+    const bin = new Uint8Array(n);
+    for (let i = 0; i < n; i++) bin[i] = gray[i] <= thresh ? 1 : 0;
     return bin;
   }
 
@@ -689,13 +718,25 @@
     const w = imageData.width;
     const h = imageData.height;
     if (w <= 0 || h <= 0 || imageData.data.length < w * h * 4) return { text: null, finders: 0 };
-    const bin = binarize(imageData.data, w, h);
-    const finders = findFinders(bin, w, h);
+    let bin = binarize(imageData.data, w, h);
+    let finders = findFinders(bin, w, h);
+    if (finders.length < 3 && _grayBuf) {
+      const otsuBin = binarizeOtsu(_grayBuf, w * h);
+      const otsuFinders = findFinders(otsuBin, w, h);
+      if (otsuFinders.length >= 3) {
+        bin = otsuBin;
+        finders = otsuFinders;
+      }
+    }
     if (finders.length < 3) return { text: null, finders: finders.length };
     const { tl, tr, bl } = orderFinders(finders);
-    const avgMod = (tl.mod + tr.mod + bl.mod) / 3;
+    const rawAvgMod = (tl.mod + tr.mod + bl.mod) / 3;
     const distX = Math.hypot(tr.x - tl.x, tr.y - tl.y);
     const distY = Math.hypot(bl.x - tl.x, bl.y - tl.y);
+    const cosA = distX > 0 ? Math.abs(tr.x - tl.x) / distX : 1;
+    const sinA = distX > 0 ? Math.abs(tr.y - tl.y) / distX : 0;
+    const angleScale = Math.max(0.7071, Math.max(cosA, sinA));
+    const avgMod = rawAvgMod * angleScale;
     const rawDim = Math.round(((distX + distY) / 2) / avgMod) + 7;
     let size = Math.round((rawDim - 17) / 4) * 4 + 17;
     size = Math.max(21, Math.min(117, size));

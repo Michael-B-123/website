@@ -739,14 +739,16 @@
   }
   function formatTrendBadge(trend, delta, asBadge = false) {
     const d = Number.isFinite(delta) ? delta : 0;
+    const win = Math.max(1, Number((typeof getGlobalTuning === 'function' ? getGlobalTuning().trendWindow : 3)) || 3);
+    const titleTxt = `Last ${win} match${win === 1 ? '' : 'es'} vs overall`;
     if (trend === 'up') {
       return asBadge
-        ? `<span class="badge badge-ok" title="Last 3 matches vs overall">↑ +${d.toFixed(1)}</span>`
+        ? `<span class="badge badge-ok" title="${titleTxt}">↑ +${d.toFixed(1)}</span>`
         : `<span style="color:var(--green);">↑ +${d.toFixed(1)}</span>`;
     }
     if (trend === 'down') {
       return asBadge
-        ? `<span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);" title="Last 3 matches vs overall">↓ ${d.toFixed(1)}</span>`
+        ? `<span class="badge" style="background:rgba(239,68,68,0.15); color:var(--red); border:1px solid rgba(239,68,68,0.3);" title="${titleTxt}">↓ ${d.toFixed(1)}</span>`
         : `<span style="color:var(--red);">↓ ${d.toFixed(1)}</span>`;
     }
     if (trend === 'flat') {
@@ -847,14 +849,15 @@
             : String(capRaw ?? '').split(/\s*[;,]\s*/).map(c => c.trim()).filter(Boolean);
           const canScoreField = canScoreKey ? String(readFieldVal(pitD, canScoreKey) || '').trim().toLowerCase() : '';
           const hasCaps = capList.length > 0;
-          const canShoot = canScoreField !== 'no' && (!capsKey || !primaryCapVal || capList.includes(primaryCapVal));
-          const cantShoot = canScoreField === 'no' || (capsKey && primaryCapVal && hasCaps && !canShoot) || (capList.includes('None') && !canShoot);
+          const capMatchesPrimary = Boolean(capsKey && primaryCapVal && capList.includes(primaryCapVal));
+          const canShoot = canScoreField === 'yes' || (canScoreField !== 'no' && capMatchesPrimary);
+          const cantShoot = canScoreField === 'no' || (capsKey && primaryCapVal && hasCaps && !capMatchesPrimary) || (capList.includes('None') && !canShoot);
           if (unitRules.length) {
             const totalUnits = matches.reduce((s, m) =>{
               const d = normalizeDetails(m.details);
               return s + unitRules.reduce((rs, r) => rs + toFiniteNonNeg(readFieldVal(d, r.field)), 0);
             }, 0);
-            if (canShoot && totalUnits === 0 && (primaryCapVal || canScoreField === 'yes')) {
+            if (canShoot && totalUnits === 0 && (capMatchesPrimary || canScoreField === 'yes')) {
               flags.push(`Pit lists ${primaryCapVal || 'scoring'} capability, but 0 game pieces scored across ${matches.length} matches`);
             }
             if (cantShoot && totalUnits > 0) {
@@ -949,7 +952,7 @@
     let res;
     try {
       const cacheOpt = (method === 'GET' && fetchOpts.cache === undefined) ? { cache: 'no-store' } : {};
-      res = await fetch(url, { credentials: 'same-origin', ...cacheOpt, ...fetchOpts, ...(ctrl ? { signal: ctrl.signal } : {}) });
+      res = await fetch(url, { credentials: 'same-origin', redirect: 'manual', ...cacheOpt, ...fetchOpts, ...(ctrl ? { signal: ctrl.signal } : {}) });
     } catch (err) {
       if (timer) clearTimeout(timer);
       const isTimeout = err && err.name === 'AbortError';
@@ -962,6 +965,14 @@
       throw netErr;
     }
     if (timer) clearTimeout(timer);
+    if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+      const msg = 'Your Cloudflare Access session has expired. Please reload to sign in.';
+      if (!silent) showGlobalError(msg);
+      const authErr = new Error(msg);
+      authErr.status = res.status || 401;
+      authErr.isAuthExpired = true;
+      throw authErr;
+    }
     const text = await res.text();
     const trimmed = text.trim();
     const looksHtml = /^<!doctype html|^<html[\s>]|^<!--/i.test(trimmed);
@@ -988,6 +999,9 @@
       if (!silent) showGlobalError(msg);
       const httpErr = new Error(msg);
       httpErr.status = res.status;
+      if (res.status === 401) httpErr.isAuthExpired = true;
+      if (data && typeof data === 'object') httpErr.isApiJsonError = true;
+      else if (looksHtml) httpErr.isNonJsonResponse = true;
       throw httpErr;
     }
     if (trimmed && data === null) {
@@ -995,6 +1009,7 @@
       if (!silent) showGlobalError(msg);
       const parseErr = new Error(msg);
       parseErr.status = res.status;
+      parseErr.isNonJsonResponse = true;
       throw parseErr;
     }
     if (data && data.ok === false) {
@@ -1002,6 +1017,7 @@
       if (!silent) showGlobalError(msg);
       const apiErr = new Error(msg);
       apiErr.status = res.status;
+      apiErr.isApiJsonError = true;
       throw apiErr;
     }
     return data;
@@ -1149,18 +1165,65 @@
     const logoutBtn = document.getElementById('logoutBtn');
     if (logoutBtn) logoutBtn.style.display = '';
 
-    if (typeof renderAdmin === 'function') renderAdmin();
-    if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
-    if (typeof restoreActiveEvent === 'function') await restoreActiveEvent();
-    if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
-    if (!isOffline && typeof getOfflineQueue === 'function' && getOfflineQueue().length > 0 && typeof syncOfflineQueue === 'function') {
-      syncOfflineQueue();
-    }
-
     const hashView = (location.hash || '').replace(/^#/, '');
     const role = typeof getEffectiveRole === 'function' ? getEffectiveRole() : currentUserRole;
     const initialView = (hashView && document.getElementById('view-' + hashView) && isViewAllowedForRole(hashView, role)) ? hashView : 'match';
-    switchView(initialView);
+    const isOfflineOrCached = Boolean(user._fromCache) || (typeof isOffline !== 'undefined' && isOffline) || (typeof navigator !== 'undefined' && navigator.onLine === false);
+
+    if (typeof renderAdmin === 'function') renderAdmin();
+    if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
+    if (isOfflineOrCached) {
+      const sel = document.getElementById('eventChooser');
+      const cachedSettings = lsGetJson('frc806_cache_settings', null);
+      if (cachedSettings && typeof cachedSettings === 'object') {
+        if (sel && Array.isArray(cachedSettings.events)) {
+          cachedSettings.events.forEach(evObj => {
+            const k = typeof evObj === 'string' ? evObj : evObj?.key;
+            const lbl = typeof evObj === 'string' ? evObj : (evObj?.label || evObj?.key);
+            if (k && ![...sel.options].some(o => o.value === k)) {
+              const opt = document.createElement('option');
+              opt.value = k;
+              opt.textContent = lbl;
+              sel.appendChild(opt);
+            }
+          });
+        }
+      }
+      let cachedEv = '';
+      try { cachedEv = (localStorage.getItem('frc806_active_event') || cachedSettings?.active_event || '').trim(); } catch (_) {}
+      if (sel && cachedEv) {
+        if (![...sel.options].some(o => o.value === cachedEv)) {
+          const opt = document.createElement('option');
+          opt.value = cachedEv;
+          opt.textContent = cachedEv;
+          sel.appendChild(opt);
+        }
+        sel.value = cachedEv;
+        const cachedTeams = lsGetJson('frc806_cache_teams_' + cachedEv, null);
+        if (Array.isArray(cachedTeams) && cachedTeams.length) {
+          teams.length = 0;
+          teams.push(...cachedTeams);
+          if (typeof renderTeams === 'function') renderTeams();
+        }
+      }
+      switchView(initialView);
+      if (typeof restoreActiveEvent === 'function') restoreActiveEvent().catch(() => {});
+      if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
+    } else {
+      if (typeof restoreActiveEvent === 'function') await restoreActiveEvent();
+      if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
+      if (!isOffline && !user._fromCache && typeof getOfflineQueue === 'function' && getOfflineQueue().length > 0 && typeof syncOfflineQueue === 'function') {
+        syncOfflineQueue();
+      }
+      switchView(initialView);
+    }
+  }
+
+  function continueOfflineWithCachedUser() {
+    const cachedUser = lsGetJson('frc806_cached_user', null);
+    if (cachedUser && cachedUser.email) {
+      applyAuthenticatedSession({ ...cachedUser, _fromCache: true });
+    }
   }
 
   async function checkCloudflareAccess(isManualRetry) {
@@ -1169,8 +1232,25 @@
     if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
     if (statusEl) statusEl.textContent = 'Checking Cloudflare Access session...';
 
+    const cachedUser = lsGetJson('frc806_cached_user', null);
+    if (typeof navigator !== 'undefined' && navigator.onLine === false && cachedUser && cachedUser.email && !isManualRetry) {
+      applyAuthenticatedSession({ ...cachedUser, _fromCache: true });
+      return;
+    }
+
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 4000) : null;
     try {
-      const res = await fetch('/api/auth', { credentials: 'same-origin', cache: 'no-store' });
+      const fetchOpts = { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' };
+      if (ctrl) fetchOpts.signal = ctrl.signal;
+      const res = await fetch('/api/auth', fetchOpts);
+      if (timer) clearTimeout(timer);
+      if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+        const authErr = new Error('Your Cloudflare Access session has expired.');
+        authErr.status = res.status || 401;
+        authErr.isAuthExpired = true;
+        throw authErr;
+      }
       const text = await res.text();
       let data = null;
       try { data = JSON.parse(text); } catch (_) {}
@@ -1178,6 +1258,7 @@
       if (!res.ok) {
         const httpErr = new Error((data && (data.error || data.Error)) || ('Auth endpoint returned HTTP ' + res.status));
         httpErr.status = res.status;
+        if (res.status === 401) httpErr.isAuthExpired = true;
         throw httpErr;
       }
       if (data && data.authenticated) {
@@ -1192,19 +1273,24 @@
         errEl.style.display = 'block';
       }
     } catch (err) {
+      if (timer) clearTimeout(timer);
+      const isAuthExpired = Boolean(err?.isAuthExpired);
       const isHttpStatus = Boolean(err?.status);
-      const cachedUser = !isHttpStatus ? lsGetJson('frc806_cached_user', null) : null;
-      if (cachedUser && cachedUser.email && !isHttpStatus) {
+      if (cachedUser && cachedUser.email && !isHttpStatus && !isAuthExpired) {
         applyAuthenticatedSession({ ...cachedUser, _fromCache: true });
         return;
       }
-      if (statusEl) statusEl.textContent = 'Unable to verify Cloudflare Access session.';
+      if (statusEl) statusEl.textContent = isAuthExpired ? 'Cloudflare Access sign-in required.' : 'Unable to verify Cloudflare Access session.';
       if (errEl) {
         const rawMsg = err && err.message ? err.message : 'Unknown error';
-        const isNetOrRedirect = !isHttpStatus && /load failed|failed to fetch|networkerror/i.test(rawMsg);
+        const isNetOrRedirect = isAuthExpired || (!isHttpStatus && /load failed|failed to fetch|networkerror|abort/i.test(rawMsg));
         if (isNetOrRedirect) {
-          errEl.innerHTML = 'Your Cloudflare Access session may have expired (or you are offline).<br/>' +
-            '<button type="button" class="btn btn-sm" style="margin-top:0.5rem;" onclick="reloadToSignIn()">Reload to Sign In with Cloudflare Access</button>';
+          const offlineBtn = (cachedUser && cachedUser.email)
+            ? ' <button type="button" class="btn btn-secondary btn-sm" style="margin-top:0.5rem;" onclick="continueOfflineWithCachedUser()">Continue Offline (Cached)</button>'
+            : '';
+          errEl.innerHTML = `${escHtml(rawMsg)} — Your Cloudflare Access session may have expired (or you are offline).<br/>` +
+            '<button type="button" class="btn btn-sm" style="margin-top:0.5rem;" onclick="reloadToSignIn()">Reload to Sign In with Cloudflare Access</button>' +
+            offlineBtn;
         } else {
           errEl.textContent = 'Auth check error: ' + rawMsg;
         }
@@ -1213,35 +1299,38 @@
     }
   }
 
-  async function reloadToSignIn() {
-    try {
-      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map(r => r.unregister().catch(() => {})));
-      }
-    } catch (_) {}
+  function reloadToSignIn() {
     window.location.replace('/');
   }
 
   async function logout() {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      if (!confirm('You appear to be offline. Logging out now will clear local caches and you will need internet to sign back in. Continue?')) {
+        return;
+      }
+    }
     const qLen = (typeof getOfflineQueue === 'function') ? getOfflineQueue().length : 0;
     if (qLen > 0 && !confirm(`You have ${qLen} unsynced offline report(s) on this device. Logging out will delete them and clear local caches. Continue?`)) {
       return;
     }
     if (typeof saveOfflineQueue === 'function') saveOfflineQueue([]);
-    else lsRemove('frc806_offline_queue');
+    else {
+      lsRemove('frc806_offline_queue');
+      lsRemove('frc806_offline_queue_rev');
+    }
     if (typeof idbSet === 'function' && typeof IDB_QUEUE_KEY !== 'undefined') {
-      await Promise.race([idbSet(IDB_QUEUE_KEY, []).catch(() => {}), new Promise(r => setTimeout(r, 500))]);
+      const clearRev = Date.now();
+      await Promise.race([
+        Promise.all([
+          idbSet(IDB_QUEUE_KEY, []).catch(() => {}),
+          (typeof IDB_QUEUE_REV_KEY !== 'undefined') ? idbSet(IDB_QUEUE_REV_KEY, clearRev).catch(() => {}) : Promise.resolve()
+        ]),
+        new Promise(r => setTimeout(r, 500))
+      ]);
     }
     clearAllScoutingEventCaches();
     isLoggedIn = false;
     lsRemove('frc806_cached_user');
-    try {
-      if ('serviceWorker' in navigator && typeof navigator.serviceWorker.getRegistrations === 'function') {
-        const regs = await navigator.serviceWorker.getRegistrations();
-        await Promise.all(regs.map(r => r.unregister().catch(() => {})));
-      }
-    } catch (_) {}
     window.location.href = '/cdn-cgi/access/logout';
   }
 
@@ -1400,13 +1489,22 @@
       showFormMsg(msgId, `✓ ${label} for Team ${safeTeam} saved to D1!`, false, true);
       return { ok: true, savedId, queueId: null, queued: false };
     } catch (err) {
-      const isTransient = Boolean(err?.isNetworkError || err?.status === 502 || err?.status === 503 || err?.status === 504);
+      const isTransient = Boolean(
+        err?.isNetworkError
+        || err?.isAuthExpired
+        || err?.isNonJsonResponse
+        || err?.status === 401
+        || err?.status === 502
+        || err?.status === 503
+        || err?.status === 504
+      );
       if (!isTransient) {
         showFormMsg(msgId, String(err?.message || ('Failed to save ' + label.toLowerCase() + '.')), true, false);
         return { ok: false, savedId: null, queueId: null, queued: false };
       }
       const queueId = enqueueOfflineItem(url, payload);
-      showFormMsg(msgId, `Network unavailable — ${label} for Team ${safeTeam} saved to offline queue!`, false, true);
+      const reasonNote = err?.isAuthExpired ? 'Session expired' : 'Network unavailable';
+      showFormMsg(msgId, `${reasonNote} — ${label} for Team ${safeTeam} saved to offline queue!`, false, true);
       return { ok: true, savedId: null, queueId, queued: true };
     }
   }
@@ -2329,8 +2427,8 @@ renderScoutingData();
         : '';
       return `<div class="scout-field" data-type="${m.type}" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem;${condStyle}">
         <label style="color:var(--text);">${safeName}${reqStar}</label>${subHtml}
-        <div style="display:flex; gap:0.4rem; align-items:center;">
-          <input type="number" min="0" step="${step}" placeholder="${ph}" value="0" oninput="updateConditionalFields('${cid}')" style="margin-bottom:0;" />
+        <div style="display:flex; gap:0.4rem; align-items:center; flex-wrap:wrap;">
+          <input type="number" min="0" step="${step}" placeholder="${ph}" value="0" oninput="updateConditionalFields('${cid}')" style="margin-bottom:0; flex:1 1 110px; min-width:90px;" />
           ${quickBtns}
         </div>
       </div>`;
@@ -2358,16 +2456,20 @@ renderScoutingData();
   function getFieldBindingReasons(target, name) {
     if (!name) return [];
     const cfg = getActiveSeasonConfig();
+    const endLbl = getEndgameLabel(cfg);
     const reasons = [];
     if (target === 'match') {
       (Array.isArray(cfg.scoringRules) ? cfg.scoringRules : []).forEach(r => {
         if (r && r.field === name) reasons.push(`Scoring: ${r.label || r.field}`);
       });
+      (Array.isArray(cfg.customLeaderboardCols) ? cfg.customLeaderboardCols : []).forEach(c => {
+        if (c && c.field === name) reasons.push(`Leaderboard Column: ${c.label || c.key}`);
+      });
       const b = cfg.bindings || {};
       if (b.problemsField === name) reasons.push('Reliability / Problems');
       if (b.mainRoleField === name) reasons.push('Primary Role');
-      if (b.endClimbField === name) reasons.push('Endgame Climb');
-      if (b.autoClimbField === name) reasons.push('Auto Climb');
+      if (b.endClimbField === name) reasons.push(`Endgame: ${endLbl}`);
+      if (b.autoClimbField === name) reasons.push(`Auto: ${endLbl}`);
       if (b.autoPathField === name) reasons.push('Auto Path Drawing');
       if (b.hasAutoField === name) reasons.push('Has Auto Check');
       if (b.speedField === name) reasons.push('Speed Rating');
@@ -2380,7 +2482,7 @@ renderScoutingData();
       if (b.mechanismField === name) reasons.push('Pit vs Match: Mechanism');
       if (b.pitCanScoreField === name) reasons.push('Pit: Can Score');
       if (b.pitCapsField === name) reasons.push('Pit: Scoring Capabilities');
-      if (b.pitMaxClimbField === name) reasons.push('Pit: Max Climb');
+      if (b.pitMaxClimbField === name) reasons.push(`Pit: Max ${endLbl}`);
     }
     return reasons;
   }
@@ -3079,21 +3181,99 @@ async function saveScoutingForm() {
     { key: 'tbaCcwm', label: 'TBA CCWM' }
   ];
   let leaderboardColOrder = LEADERBOARD_COLS_META.map(c =>c.key);
+  function getCustomLeaderboardCols(cfg) {
+    const sc = cfg || (typeof getActiveSeasonConfig === 'function' ? getActiveSeasonConfig() : null);
+    if (!sc || !Array.isArray(sc.customLeaderboardCols)) return [];
+    const seen = new Set(LEADERBOARD_COLS_META.map(c => c.key));
+    const out = [];
+    sc.customLeaderboardCols.forEach(c => {
+      if (!c || typeof c !== 'object') return;
+      const key = String(c.key || '').trim();
+      if (!key || !/^[a-zA-Z0-9_-]{1,64}$/.test(key) || seen.has(key)) return;
+      seen.add(key);
+      out.push({
+        key,
+        label: String(c.label || key).trim() || key,
+        field: String(c.field || '').trim(),
+        agg: ['avg', 'max', 'sum', 'pct'].includes(c.agg) ? c.agg : 'avg',
+        matchValue: c.matchValue !== undefined && c.matchValue !== null ? String(c.matchValue) : '',
+        isCustom: true
+      });
+    });
+    return out;
+  }
+  function getAllLeaderboardColsMeta(cfg) {
+    return [...LEADERBOARD_COLS_META, ...getCustomLeaderboardCols(cfg)];
+  }
+  function computeCustomColValue(teamNum, col) {
+    if (!col || !col.field) return null;
+    const tm = getTeamOfficialMatches(teamNum);
+    if (!tm.length) return null;
+    const agg = col.agg || 'avg';
+    if (agg === 'pct') {
+      const targetVal = String(col.matchValue || '').trim().toLowerCase();
+      let matches = 0;
+      let total = 0;
+      tm.forEach(m => {
+        const d = normalizeDetails(m.details);
+        const raw = readFieldVal(d, col.field);
+        if (raw === undefined || raw === null || raw === '') return;
+        total++;
+        if (targetVal) {
+          if (String(raw).trim().toLowerCase() === targetVal) matches++;
+        } else {
+          const s = String(raw).trim().toLowerCase();
+          if (s && s !== 'no' && s !== 'false' && s !== '0' && s !== 'none') matches++;
+        }
+      });
+      return total > 0 ? (matches / total) * 100 : null;
+    }
+    const vals = [];
+    tm.forEach(m => {
+      const d = normalizeDetails(m.details);
+      const raw = readFieldVal(d, col.field);
+      if (raw === undefined || raw === null || raw === '') return;
+      const n = Number(raw);
+      if (Number.isFinite(n)) vals.push(n);
+    });
+    if (!vals.length) return null;
+    if (agg === 'max') return Math.max(...vals);
+    if (agg === 'sum') return vals.reduce((a, b) => a + b, 0);
+    return vals.reduce((a, b) => a + b, 0) / vals.length;
+  }
   function applyLeaderboardColOrder(order) {
-    if (!Array.isArray(order)) return;
-    const valid = new Set(LEADERBOARD_COLS_META.map(c => c.key));
+    const allMeta = getAllLeaderboardColsMeta();
+    const valid = new Set(allMeta.map(c => c.key));
     const seen = new Set();
     const next = [];
-    order.forEach(k => {
-      if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
-    });
-    LEADERBOARD_COLS_META.forEach(c => { if (!seen.has(c.key)) { seen.add(c.key); next.push(c.key); } });
+    if (Array.isArray(order)) {
+      order.forEach(k => {
+        if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
+      });
+    } else {
+      leaderboardColOrder.forEach(k => {
+        if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
+      });
+    }
+    allMeta.forEach(c => { if (!seen.has(c.key)) { seen.add(c.key); next.push(c.key); } });
     leaderboardColOrder = next;
   }
   function getLeaderboardColBindingInfo(key, cfg) {
     const sc = cfg || getActiveSeasonConfig();
     const b = sc.bindings || {};
     const hasScoring = Array.isArray(sc.scoringRules) && sc.scoringRules.some(r => r && r.field);
+    const customCol = getCustomLeaderboardCols(sc).find(c => c.key === key);
+    if (customCol) {
+      const hasMetric = customCol.field && Array.isArray(scoutingMetrics)
+        ? scoutingMetrics.some(m => m && m.target === 'match' && m.name === customCol.field)
+        : Boolean(customCol.field);
+      return {
+        sourceLabel: `Custom (${customCol.agg.toUpperCase()}: ${customCol.field || 'Unbound'})`,
+        isBound: Boolean(customCol.field && hasMetric),
+        isCustom: true,
+        customCol
+      };
+    }
     switch (key) {
       case 'num':
       case 'name':
@@ -3133,9 +3313,18 @@ async function saveScoutingForm() {
     if (c.key === 'maxClimb') return `Max ${getEndgameLabel(cfg)}`;
     return c.label;
   }
-  function getOrderedLeaderboardCols() {
-    const byKey = Object.fromEntries(LEADERBOARD_COLS_META.map(c =>[c.key, c]));
-    return leaderboardColOrder.map(k =>byKey[k]).filter(Boolean);
+  function getOrderedLeaderboardCols(cfg) {
+    const allMeta = getAllLeaderboardColsMeta(cfg);
+    const byKey = Object.fromEntries(allMeta.map(c => [c.key, c]));
+    const ordered = [];
+    const seen = new Set();
+    leaderboardColOrder.forEach(k => {
+      if (byKey[k] && !seen.has(k)) { seen.add(k); ordered.push(byKey[k]); }
+    });
+    allMeta.forEach(c => {
+      if (!seen.has(c.key)) { seen.add(c.key); ordered.push(c); }
+    });
+    return ordered;
   }
   function getActiveLeaderboardCols(cfg) {
     const sc = cfg || getActiveSeasonConfig();
@@ -3149,7 +3338,7 @@ async function saveScoutingForm() {
     if (!container) return;
     const sc = getActiveSeasonConfig();
     const hidden = new Set(Array.isArray(sc.hiddenLeaderboardCols) ? sc.hiddenLeaderboardCols : []);
-    const cols = getOrderedLeaderboardCols();
+    const cols = getOrderedLeaderboardCols(sc);
     container.innerHTML = `
       <div class="card" style="max-width:600px;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.75rem;">
@@ -3167,10 +3356,11 @@ async function saveScoutingForm() {
             const info = getLeaderboardColBindingInfo(c.key, sc);
             const lbl = getLeaderboardColDisplayLabel(c, sc);
             const isHidden = hidden.has(c.key);
+            const customTag = c.isCustom ? ' <span class="badge" style="font-size:0.7rem;">Custom</span>' : '';
             const tag = isHidden ? ' <span class="badge muted" style="font-size:0.72rem;">Hidden</span>' : (!info.isBound ? ' <span class="badge badge-warn" style="font-size:0.72rem;">Unbound</span>' : '');
             return `
             <div style="display:flex; justify-content:space-between; align-items:center; background:var(--surface-2); padding:0.45rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.88rem; ${isHidden ? 'opacity:0.6;' : ''}">
-              <span><strong>${idx + 1}.</strong> ${escHtml(lbl)}${tag}</span>
+              <span><strong>${idx + 1}.</strong> ${escHtml(lbl)}${customTag}${tag}</span>
               <div style="display:flex; gap:0.25rem;">
                 <button class="btn btn-secondary btn-sm" onclick="moveLeaderboardCol(${idx}, -1)" ${idx === 0 ? 'disabled' : ''}>↑</button>
                 <button class="btn btn-secondary btn-sm" onclick="moveLeaderboardCol(${idx}, 1)" ${idx === cols.length - 1 ? 'disabled' : ''}>↓</button>
@@ -3182,6 +3372,7 @@ async function saveScoutingForm() {
       </div>`;
   }
   function moveLeaderboardCol(idx, dir) {
+    applyLeaderboardColOrder();
     const swap = idx + dir;
     if (swap < 0 || swap >= leaderboardColOrder.length) return;
     [leaderboardColOrder[idx], leaderboardColOrder[swap]] = [leaderboardColOrder[swap], leaderboardColOrder[idx]];
@@ -3189,6 +3380,7 @@ async function saveScoutingForm() {
   }
   async function saveLeaderboardColOrder() {
     const msgEl = document.getElementById('lb-order-msg');
+    applyLeaderboardColOrder();
     try {
       await apiFetch('/api/settings', {
         method: 'POST',
@@ -3232,7 +3424,7 @@ async function saveScoutingForm() {
       const active = leaderboardSort.col === c.key;
       const arrow = active ? (leaderboardSort.dir === 'asc' ? '▲' : '▼') : '⇅';
       return '<th style="text-align:left; padding:0.5rem 0.6rem; border-bottom:1px solid var(--border); white-space:nowrap;">' +
-        escHtml(c.label) + ' <button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.75rem; margin-left:0.2rem;" onclick="sortLeaderboard(\'' + escHtml(c.key) + '\')">' + arrow + '</button></th>';
+        escHtml(c.label) + ' <button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.75rem; margin-left:0.2rem;" data-sort-col="' + escHtml(c.key) + '" onclick="sortLeaderboard(this.dataset.sortCol)">' + arrow + '</button></th>';
     }).join('') + '</tr>';
 
     if (!teams.length) {
@@ -3414,12 +3606,15 @@ async function saveScoutingForm() {
     const mySeq = ++picklistSaveSeq;
     const payload = { event_key: ev, picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides };
     try {
-      await apiFetch('/api/picklist', {
+      const res = await apiFetch('/api/picklist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
       if (mySeq === picklistSaveSeq && (document.getElementById('eventChooser')?.value || '').trim() === ev) {
+        if (res && Array.isArray(res.picked)) pickedTeamsSet = new Set(res.picked.map(String));
+        if (res && res.notes && typeof res.notes === 'object' && !Array.isArray(res.notes)) picklistNotes = { ...res.notes };
+        if (res && res.overrides && typeof res.overrides === 'object' && !Array.isArray(res.overrides)) picklistOverrides = { ...res.overrides };
         lsSetJson('frc806_cache_picklist_' + ev, { picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides });
       }
       return true;
@@ -3546,12 +3741,11 @@ async function saveScoutingForm() {
     const top16Cut = Math.max(1, Number(gt.top16Cutoff) || 16);
     const top32Cut = Math.max(1, Number(gt.top32Cutoff) || 32);
     const defCut = Number.isFinite(Number(ps.defScoreCutoff)) ? Number(ps.defScoreCutoff) : -5;
-    const climbPerRank = Number.isFinite(Number(ps.climbBonusPerRank)) ? Number(ps.climbBonusPerRank) : 10;
     const relBonusMax = Number.isFinite(Number(gt.reliabilityBonusMax)) ? Number(gt.reliabilityBonusMax) : 20;
     const dnpProbCut = Math.max(1, Number(gt.dnpProblemThreshold) || 2);
     const dnpRelCut = Number.isFinite(Number(gt.dnpReliabilityThreshold)) ? Number(gt.dnpReliabilityThreshold) : 65;
     const relRecentCount = Math.max(0, Number(gt.reliabilityRecentCount) || 4);
-    const dw = gt.defaultWeights || { opr: 1, auto: 0, climb: 0, rel: 0 };
+    const dw = gt.defaultWeights || { opr: 1, auto: 0, rel: 0 };
 
     const medDpr = getMedianEventDpr(ev);
     const rankedForTop32 = teams
@@ -3574,13 +3768,15 @@ async function saveScoutingForm() {
       const v = parseFloat(document.getElementById(id)?.value ?? String(fallback));
       return Number.isFinite(v) ? v : fallback;
     };
-    const wOpr = safeWeight('pw-opr', dw.opr);
-    const wAuto = safeWeight('pw-auto', dw.auto);
-    const wClimb = safeWeight('pw-climb', dw.climb);
-    const wRel = safeWeight('pw-rel', dw.rel);
+    const dwOpr = Number.isFinite(Number(dw.opr)) ? Number(dw.opr) : 1;
+    const dwAuto = Number.isFinite(Number(dw.auto)) ? Number(dw.auto) : 0;
+    const dwRel = Number.isFinite(Number(dw.rel)) ? Number(dw.rel) : 0;
+    const wOpr = safeWeight('pw-opr', dwOpr);
+    const wAuto = safeWeight('pw-auto', dwAuto);
+    const wRel = safeWeight('pw-rel', dwRel);
     const setWVal = (id, v) =>{ const el = document.getElementById(id); if (el) el.textContent = v.toFixed(1); };
-    setWVal('pw-opr-val', wOpr); setWVal('pw-auto-val', wAuto); setWVal('pw-climb-val', wClimb); setWVal('pw-rel-val', wRel);
-    const customWeightsActive = (wOpr !== 1 || wAuto !== 0 || wClimb !== 0 || wRel !== 0);
+    setWVal('pw-opr-val', wOpr); setWVal('pw-auto-val', wAuto); setWVal('pw-rel-val', wRel);
+    const customWeightsActive = (Math.abs(wOpr - dwOpr) > 1e-6 || Math.abs(wAuto - dwAuto) > 1e-6 || Math.abs(wRel - dwRel) > 1e-6);
 
     const off = [], def = [], dnp = [];
     teams.forEach(t =>{
@@ -3590,8 +3786,8 @@ async function saveScoutingForm() {
         const d = normalizeDetails(m.details);
         if (roleField) {
           const rVal = String(readFieldVal(d, roleField) || '');
-          if (rVal === defRoleVal) defCount++;
-          else if (rVal === offRoleVal) offCount++;
+          if (matchesRoleList(rVal, defRoleVal)) defCount++;
+          else if (matchesRoleList(rVal, offRoleVal)) offCount++;
         }
         if (probField && String(readFieldVal(d, probField) || '') === probYes) probCount++;
       });
@@ -3605,9 +3801,12 @@ async function saveScoutingForm() {
       const ccwmVal = Number.isFinite(ccwmMap['frc' + t.num]) ? ccwmMap['frc' + t.num] : null;
       const derivedVal = getTeamDerivedOpr(t.num, oprVal, ev);
       const relBonus = rel !== null ? (rel / 100) * relBonusMax : 0;
-      const weightedScore = (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (relBonus * wRel);
+      const hasAnyData = derivedVal !== null || split.auto !== null || rel !== null;
+      const weightedScore = hasAnyData
+        ? (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (relBonus * wRel)
+        : -Infinity;
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -Infinity);
-      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, rel, derivedVal, autoVal: split.auto, teleVal: split.tele, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: customWeightsActive ? weightedScore : null };
+      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, rel, derivedVal, autoVal: split.auto, teleVal: split.tele, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: (customWeightsActive && hasAnyData) ? weightedScore : null };
 
       const tmSorted = [...tm].sort((a, bRow) => matchSortKey(a.match) - matchSortKey(bRow.match));
       const recentProbCount = probField
@@ -3722,7 +3921,9 @@ async function saveScoutingForm() {
     const last = renderPicklist._last;
     if (!last) { showGlobalError('Open Picklist first to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
-    const headers = ['Category', 'Rank', 'Team #', 'Name', 'Picked', 'Derived OPR', 'Scout Avg', 'Max Climb', 'OPR', 'DPR', 'Defense Score', 'CCWM', 'Reliability', 'Problems', 'Note', 'DNP Override'];
+    const showEnd = typeof isEndgameBound === 'function' ? isEndgameBound() : true;
+    const endLbl = typeof getEndgameLabel === 'function' ? getEndgameLabel() : 'Climb';
+    const headers = ['Category', 'Rank', 'Team #', 'Name', 'Picked', 'Derived OPR', 'Scout Avg', ...(showEnd ? [`Max ${endLbl}`] : []), 'OPR', 'DPR', 'Defense Score', 'CCWM', 'Reliability', 'Problems', 'Note', 'DNP Override'];
     const csvRows = [];
     [['Offense', last.off], ['Defense', last.def], ['DNP', last.dnp]].forEach(([cat, arr]) => {
       arr.forEach((item, idx) => {
@@ -3730,7 +3931,7 @@ async function saveScoutingForm() {
         const ov = picklistOverrides[String(item.num)];
         const ovStr = ov ? `${ov.mode}: ${ov.reason}` : '';
         const relStr = item.rel !== null ? Math.round(item.rel) + '%' : '';
-        csvRows.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), item.mcLabel, f(item.oprVal), f(item.dprVal), f(item.defScore), f(item.ccwmVal), relStr, item.probCount, picklistNotes[String(item.num)] || '', ovStr]);
+        csvRows.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), ...(showEnd ? [item.mcLabel] : []), f(item.oprVal), f(item.dprVal), f(item.defScore), f(item.ccwmVal), relStr, item.probCount, picklistNotes[String(item.num)] || '', ovStr]);
       });
     });
     downloadCsv(headers, csvRows, `frc806_${ev}_picklist.csv`);
@@ -4242,8 +4443,10 @@ async function refreshPitDisplay() {
     }
   }
   try {
-    const res = await fetch('/api/nexus?event=' + encodeURIComponent(ev), { credentials: 'same-origin', cache: 'no-store' });
+    const res = await fetch('/api/nexus?event=' + encodeURIComponent(ev), { credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
+    if (mySeq !== pitDisplaySeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
     const nexus = await res.json().catch(() => null);
+    if (mySeq !== pitDisplaySeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
     if (!res.ok) {
       const errDetail = nexus?.error || nexus?.Error || ('HTTP ' + res.status);
       throw new Error(errDetail);
@@ -4265,16 +4468,18 @@ async function refreshPitDisplay() {
       if (pEl) pEl.textContent = 'Partners: ' + allianceTeams.filter(t => t !== '806').join(', ');
       if (oEl) oEl.textContent = oppTeams.join(' • ');
       if (briefEl) {
+        const showEnd = typeof isEndgameBound === 'function' ? isEndgameBound() : true;
+        const endLbl = typeof getEndgameLabel === 'function' ? getEndgameLabel() : 'Climb';
         const renderTeamBrief = t => {
           const sc = getTeamScoutAvg(t);
           const mc = getTeamMaxClimb(t);
           const rel = getTeamReliability(t);
           const oprVal = getTeamTbaOpr(ev, t);
           const opr = oprVal !== null ? oprVal.toFixed(1) : '—';
+          const endPart = showEnd ? `\n            <span class="muted">${escHtml(endLbl)}:</span> <strong>${escHtml(mc.label)}</strong> ·` : '';
           return `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.84rem; cursor:pointer;" data-team="${escHtml(t)}" onclick="openTeamInInsights(this.dataset.team)">
             <strong>Team ${escHtml(t)}${t === '806' ? ' (Us)' : ''}</strong><br/>
-            <span class="muted">Scout Avg:</span> <strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong> ·
-            <span class="muted">Climb:</span> <strong>${escHtml(mc.label)}</strong> ·
+            <span class="muted">Scout Avg:</span> <strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong> ·${endPart}
             <span class="muted">Rel:</span> <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> ·
             <span class="muted">OPR:</span> <strong>${opr}</strong>
           </div>`;
@@ -4903,7 +5108,25 @@ setInterval(() =>{
       if (Array.isArray(rawScheduleRows) && rawScheduleRows.length) data.rawScheduleRows = rawScheduleRows;
       included.push('Schedule');
     }
-    if (inc('bk-picklist')) { data.picklist = { picked: [...pickedTeamsSet], notes: picklistNotes, overrides: picklistOverrides }; included.push('Picklist'); }
+    if (inc('bk-picklist')) {
+      if (activeEvent) {
+        try {
+          const plRes = await apiFetch('/api/picklist?event=' + encodeURIComponent(activeEvent), { silent: true });
+          const pickedArr = Array.isArray(plRes?.picked) ? plRes.picked.map(String) : [...pickedTeamsSet];
+          const notesObj = (plRes?.notes && typeof plRes.notes === 'object' && !Array.isArray(plRes.notes)) ? plRes.notes : picklistNotes;
+          const overridesObj = (plRes?.overrides && typeof plRes.overrides === 'object' && !Array.isArray(plRes.overrides)) ? plRes.overrides : picklistOverrides;
+          data.picklist = { picked: pickedArr, notes: notesObj, overrides: overridesObj };
+          included.push('Picklist');
+        } catch (err) {
+          data.picklist = { picked: [...pickedTeamsSet], notes: picklistNotes, overrides: picklistOverrides };
+          included.push('Picklist (local)');
+          warnings.push('Picklist fetch failed: ' + (err?.message || 'Error'));
+        }
+      } else {
+        data.picklist = { picked: [...pickedTeamsSet], notes: picklistNotes, overrides: picklistOverrides };
+        included.push('Picklist');
+      }
+    }
     if (inc('bk-season')) {
       data.seasonConfig = { activeSeason: activeSeasonKey, seasonConfigs, globalTuning };
       included.push('Season Config');
@@ -5084,13 +5307,57 @@ setInterval(() =>{
           const validMetrics = d.scoutingMetrics.filter(m => m && typeof m === 'object' && m.name && m.target && m.type);
           if (validMetrics.length) {
             try {
-              await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: validMetrics, scouting_metrics_updated_at: new Date().toISOString() }), silent: true });
+              const mRes = await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: validMetrics, scouting_metrics_updated_at: new Date().toISOString() }), silent: true });
+              if (Number.isFinite(Number(mRes?.form_version)) && Number(mRes.form_version) >= 1) {
+                currentFormVersion = Math.floor(Number(mRes.form_version));
+              }
               scoutingMetrics.length = 0;
               scoutingMetrics.push(...validMetrics);
               renderScoutingMetrics();
             } catch (err) {
               sectionErrors.push('Forms: ' + (err?.message || 'Error'));
             }
+          }
+        }
+        if (d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig)) {
+          const prevSeasonConfigs = deepClone(seasonConfigs);
+          const prevActiveSeasonKey = activeSeasonKey;
+          const prevGlobalTuning = deepClone(globalTuning);
+          try {
+            const scObj = d.seasonConfig;
+            if (scObj.seasonConfigs && typeof scObj.seasonConfigs === 'object' && !Array.isArray(scObj.seasonConfigs) && Object.keys(scObj.seasonConfigs).length) {
+              const nextCfgs = {};
+              Object.entries(scObj.seasonConfigs).forEach(([k, v]) => {
+                if (typeof k === 'string' && k.trim() && !['__proto__', 'constructor', 'prototype'].includes(k.trim())) {
+                  nextCfgs[k.trim()] = mergeSeasonConfig(v);
+                }
+              });
+              if (Object.keys(nextCfgs).length) seasonConfigs = nextCfgs;
+            }
+            if (typeof scObj.activeSeason === 'string' && seasonConfigs[scObj.activeSeason.trim()]) {
+              activeSeasonKey = scObj.activeSeason.trim();
+            } else if (!seasonConfigs[activeSeasonKey]) {
+              activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
+            }
+            if (scObj.globalTuning && typeof scObj.globalTuning === 'object' && !Array.isArray(scObj.globalTuning)) {
+              globalTuning = mergeGlobalTuning(scObj.globalTuning);
+            }
+            await apiFetch('/api/settings', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ active_season: activeSeasonKey, season_configs: seasonConfigs, global_tuning: globalTuning }),
+              silent: true
+            });
+            persistSeasonCache();
+            if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
+            if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+            if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
+            notesParts.push('Season Config restored');
+          } catch (err) {
+            seasonConfigs = prevSeasonConfigs;
+            activeSeasonKey = prevActiveSeasonKey;
+            globalTuning = prevGlobalTuning;
+            sectionErrors.push('Season Config: ' + (err?.message || 'Error'));
           }
         }
         if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) {
@@ -5116,88 +5383,85 @@ setInterval(() =>{
             sectionErrors.push('Schedule: ' + (err?.message || 'Error'));
           }
         }
-        if (ev && hasPicklist) {
-          const picked = Array.isArray(d.picklist.picked) ? d.picklist.picked.map(String) : [];
-          const notes = (d.picklist.notes && typeof d.picklist.notes === 'object' && !Array.isArray(d.picklist.notes)) ? d.picklist.notes : {};
-          const overrides = (d.picklist.overrides && typeof d.picklist.overrides === 'object' && !Array.isArray(d.picklist.overrides)) ? d.picklist.overrides : {};
-          try {
-            await apiFetch('/api/picklist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, picked, notes, overrides }), silent: true });
-            pickedTeamsSet = new Set(picked);
-            picklistNotes = { ...notes };
-            picklistOverrides = { ...overrides };
-            lsSetJson('frc806_cache_picklist_' + ev, { picked, notes, overrides });
-            if (typeof renderPicklist === 'function') renderPicklist();
-          } catch (err) {
-            sectionErrors.push('Picklist: ' + (err?.message || 'Error'));
-          }
-        }
+        const evLower = ev.toLowerCase();
+        const needsEventWrites = Boolean(ev && (hasPicklist || (Array.isArray(d.matchEntries) && d.matchEntries.length) || (Array.isArray(d.pitEntries) && d.pitEntries.length)));
+        const wasEventLocked = Boolean(ev && lockedEventsSet.has(evLower));
+        let tempUnlocked = false;
         let mOk = 0, pOk = 0, mDup = 0, pDup = 0, mFail = 0, pFail = 0, lockedHit = false, firstErr = '';
-        if (ev && Array.isArray(d.matchEntries)) {
-          for (const m of [...d.matchEntries].reverse()) {
+        try {
+          if (needsEventWrites && wasEventLocked) {
+            const withoutEv = [...lockedEventsSet].filter(k => k.toLowerCase() !== evLower);
             try {
-              await apiFetch('/api/scout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m?.match, team_num: m?.team, position: m?.pos || '', data_json: JSON.stringify(m?.details || {}) }), silent: true });
-              mOk++;
+              await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locked_events: withoutEv }), silent: true });
+              tempUnlocked = true;
+              lockedEventsSet.clear();
+              withoutEv.forEach(k => lockedEventsSet.add(k.toLowerCase()));
             } catch (err) {
-              if (err?.status === 409) mDup++;
-              else { mFail++; if (err?.status === 423) lockedHit = true; if (!firstErr) firstErr = err?.message || 'Error'; }
+              sectionErrors.push('Temp unlock: ' + (err?.message || 'Error'));
             }
           }
-        }
-        if (ev && Array.isArray(d.pitEntries)) {
-          for (const p of [...d.pitEntries].reverse()) {
+          if (ev && hasPicklist) {
+            const picked = Array.isArray(d.picklist.picked) ? d.picklist.picked.map(String) : [];
+            const notes = (d.picklist.notes && typeof d.picklist.notes === 'object' && !Array.isArray(d.picklist.notes)) ? d.picklist.notes : {};
+            const overrides = (d.picklist.overrides && typeof d.picklist.overrides === 'object' && !Array.isArray(d.picklist.overrides)) ? d.picklist.overrides : {};
             try {
-              await apiFetch('/api/pit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: p?.team, data_json: JSON.stringify(p?.details || {}) }), silent: true });
-              pOk++;
+              await apiFetch('/api/picklist', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, picked, notes, overrides }), silent: true });
+              pickedTeamsSet = new Set(picked);
+              picklistNotes = { ...notes };
+              picklistOverrides = { ...overrides };
+              lsSetJson('frc806_cache_picklist_' + ev, { picked, notes, overrides });
+              if (typeof renderPicklist === 'function') renderPicklist();
             } catch (err) {
-              if (err?.status === 409) pDup++;
-              else { pFail++; if (err?.status === 423) lockedHit = true; if (!firstErr) firstErr = err?.message || 'Error'; }
+              sectionErrors.push('Picklist: ' + (err?.message || 'Error'));
+            }
+          }
+          if (ev && Array.isArray(d.matchEntries)) {
+            for (const m of [...d.matchEntries].reverse()) {
+              try {
+                await apiFetch('/api/scout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, match_num: m?.match, team_num: m?.team, position: m?.pos || '', data_json: JSON.stringify(normalizeDetails(m?.details)) }), silent: true });
+                mOk++;
+              } catch (err) {
+                if (err?.status === 409) mDup++;
+                else { mFail++; if (err?.status === 423) lockedHit = true; if (!firstErr) firstErr = err?.message || 'Error'; }
+              }
+            }
+          }
+          if (ev && Array.isArray(d.pitEntries)) {
+            for (const p of [...d.pitEntries].reverse()) {
+              try {
+                await apiFetch('/api/pit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ event_key: ev, team_num: p?.team, data_json: JSON.stringify(normalizeDetails(p?.details)) }), silent: true });
+                pOk++;
+              } catch (err) {
+                if (err?.status === 409) pDup++;
+                else { pFail++; if (err?.status === 423) lockedHit = true; if (!firstErr) firstErr = err?.message || 'Error'; }
+              }
+            }
+          }
+        } finally {
+          // Re-apply event lock states AFTER event data writes complete so locked events don't block restoring their own data.
+          if (hasLocks) {
+            const cleanLocks = [...new Set(d.lockedEvents.filter(k => typeof k === 'string' && k.trim()).map(k => k.trim().toLowerCase()))];
+            try {
+              await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locked_events: cleanLocks }), silent: true });
+              lockedEventsSet.clear();
+              cleanLocks.forEach(k => lockedEventsSet.add(k));
+              if (typeof updateLockEventBtn === 'function') updateLockEventBtn(ev);
+            } catch (err) {
+              sectionErrors.push('Locks: ' + (err?.message || 'Error'));
+            }
+          } else if (tempUnlocked && wasEventLocked) {
+            const relock = [...new Set([...lockedEventsSet, evLower])];
+            try {
+              await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locked_events: relock }), silent: true });
+              lockedEventsSet.clear();
+              relock.forEach(k => lockedEventsSet.add(k));
+              if (typeof updateLockEventBtn === 'function') updateLockEventBtn(ev);
+            } catch (err) {
+              sectionErrors.push('Re-lock: ' + (err?.message || 'Error'));
             }
           }
         }
-        // Re-apply event lock states AFTER event data writes complete so locked events don't block restoring their own data.
-        if (hasLocks) {
-          const cleanLocks = d.lockedEvents.filter(k => typeof k === 'string' && k.trim()).map(k => k.trim());
-          try {
-            await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locked_events: cleanLocks }), silent: true });
-            lockedEventsSet = new Set(cleanLocks);
-            if (typeof updateLockEventBtn === 'function') updateLockEventBtn(ev);
-          } catch (err) {
-            sectionErrors.push('Locks: ' + (err?.message || 'Error'));
-          }
-        }
-        if (d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig)) {
-          try {
-            const scObj = d.seasonConfig;
-            if (scObj.seasonConfigs && typeof scObj.seasonConfigs === 'object' && !Array.isArray(scObj.seasonConfigs) && Object.keys(scObj.seasonConfigs).length) {
-              const nextCfgs = {};
-              Object.entries(scObj.seasonConfigs).forEach(([k, v]) => {
-                if (typeof k === 'string' && k.trim()) nextCfgs[k.trim()] = mergeSeasonConfig(v);
-              });
-              if (Object.keys(nextCfgs).length) seasonConfigs = nextCfgs;
-            }
-            if (typeof scObj.activeSeason === 'string' && seasonConfigs[scObj.activeSeason.trim()]) {
-              activeSeasonKey = scObj.activeSeason.trim();
-            } else if (!seasonConfigs[activeSeasonKey]) {
-              activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
-            }
-            if (scObj.globalTuning && typeof scObj.globalTuning === 'object' && !Array.isArray(scObj.globalTuning)) {
-              globalTuning = mergeGlobalTuning(scObj.globalTuning);
-            }
-            persistSeasonCache();
-            await apiFetch('/api/settings', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ active_season: activeSeasonKey, season_configs: seasonConfigs, global_tuning: globalTuning }),
-              silent: true
-            });
-            if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
-            if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
-            refreshDependentViews();
-            notesParts.push('Season Config restored');
-          } catch (err) {
-            sectionErrors.push('Season Config: ' + (err?.message || 'Error'));
-          }
-        }
+        refreshDependentViews();
         if (hasAudit) {
           notesParts.push(`${d.auditLog.length} archived audit entry(s) preserved in file`);
         }
@@ -5438,6 +5702,7 @@ setInterval(() =>{
     let overlay = null;
     try {
       const nx = await apiFetch('/api/nexus?event=' + encodeURIComponent(ev), { silent: true });
+      if ((document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
       const normT = arr => Array.isArray(arr) ? arr.map(stripFrc).filter(Boolean) : [];
       const m = (Array.isArray(nx?.matches) ? nx.matches : []).find(x => x && x.status !== 'On field' && (normT(x.redTeams).includes('806') || normT(x.blueTeams).includes('806')));
       if (m) overlay = { label: m.label || 'Next', redTeams: normT(m.redTeams), blueTeams: normT(m.blueTeams) };
@@ -5446,6 +5711,7 @@ setInterval(() =>{
       let tbaList = Array.isArray(tbaMatchesCache[ev]) ? tbaMatchesCache[ev] : [];
       if (!tbaList.length) {
         const res = await fetchTbaMatchesCached(ev);
+        if ((document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
         tbaList = res.matches || [];
       }
       const sorted = [...tbaList].sort(compareTbaMatches);
@@ -5522,22 +5788,39 @@ setInterval(() =>{
   })();
 
 // --- Admin Test APIs ---
+  let _adminApiTestSeq = 0;
   async function testAdminApi(kind) {
+    const mySeq = ++_adminApiTestSeq;
     const statusEl = document.getElementById('api-test-status');
     const outEl = document.getElementById('api-test-output');
     const ev = (document.getElementById('api-test-event')?.value || '2026nyny').trim();
     let url = '/api/auth';
     if (kind === 'tba') url = '/api/tba?event=' + encodeURIComponent(ev) + '&test=1';
     else if (kind === 'nexus') url = '/api/nexus?event=' + encodeURIComponent(ev) + '&test=1';
-    else if (kind === 'statbotics') url = '/api/statbotics?event=' + encodeURIComponent(ev);
+    else if (kind === 'statbotics') url = '/api/statbotics?event=' + encodeURIComponent(ev) + '&test=1';
     else if (kind === 'd1') url = '/api/d1-stats';
 
     if (statusEl) { statusEl.textContent = 'Testing ' + kind.toUpperCase() + '...'; statusEl.style.color = ''; }
     if (outEl) outEl.textContent = 'Checking...';
 
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 15000) : null;
     try {
-      const res = await fetch(url, { credentials: 'same-origin', cache: 'no-store' });
+      const res = await fetch(url, {
+        credentials: 'same-origin',
+        redirect: 'manual',
+        cache: 'no-store',
+        ...(ctrl ? { signal: ctrl.signal } : {})
+      });
+      if (timer) clearTimeout(timer);
+      if (mySeq !== _adminApiTestSeq) return;
+      if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
+        if (statusEl) { statusEl.textContent = `${kind.toUpperCase()} — Session Expired`; statusEl.style.color = 'var(--red)'; }
+        if (outEl) outEl.textContent = 'Your Cloudflare Access session has expired. Reload the page to sign in again.';
+        return;
+      }
       const text = await res.text();
+      if (mySeq !== _adminApiTestSeq) return;
       let data = null;
       try { data = JSON.parse(text); } catch (_) {}
 
@@ -5566,9 +5849,13 @@ setInterval(() =>{
       let keyStatus = 'N/A';
       let queryStatus = '';
       const errMsg = (data && (data.error || data.Error || data.message)) || '';
+      const isWorkerAuthErr = res.status === 401 && /cloudflare access/i.test(errMsg);
       const isMissingKey = data?.code === 'MISSING_API_KEY' || ((res.status === 503 || res.status === 500) && /not configured/i.test(errMsg));
       if (kind === 'tba' || kind === 'nexus') {
-        if (isMissingKey) {
+        if (isWorkerAuthErr) {
+          keyStatus = '✗ Worker Auth Required (CF Access)';
+          queryStatus = '✗ ' + errMsg;
+        } else if (isMissingKey) {
           keyStatus = '✗ Not Configured (missing API key env var)';
           queryStatus = '✗ ' + (errMsg || 'Skipped');
         } else if (res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504) {
@@ -5576,10 +5863,13 @@ setInterval(() =>{
           queryStatus = '✗ ' + (errMsg || `HTTP ${res.status}`);
         } else if (res.status === 401 || res.status === 403) {
           keyStatus = '✗ Invalid / Rejected API Key';
-          queryStatus = '✗ Unauthorized';
+          queryStatus = '✗ ' + (errMsg || 'Unauthorized');
         } else if (res.status === 404) {
           keyStatus = '✓ Configured & Accepted';
           queryStatus = `○ No data published for "${ev}" yet`;
+        } else if (res.ok && data === null) {
+          keyStatus = '✗ Unexpected Non-JSON Response';
+          queryStatus = `✗ HTTP ${res.status} did not return valid JSON`;
         } else if (res.ok) {
           keyStatus = '✓ Configured & Accepted';
           queryStatus = `✓ Event "${ev}" data loaded` + (data?.name ? ` (${data.name})` : '');
@@ -5588,7 +5878,7 @@ setInterval(() =>{
           queryStatus = '✗ ' + (errMsg || `HTTP ${res.status}`);
         }
       } else if (kind === 'statbotics') {
-        keyStatus = '✓ Public API (No Key Required)';
+        keyStatus = isWorkerAuthErr ? '✗ Worker Auth Required (CF Access)' : '✓ Public API (No Key Required)';
         if (res.ok && Array.isArray(data)) {
           queryStatus = data.length
             ? `✓ Event "${ev}" loaded (${data.length} teams)`
@@ -5625,8 +5915,9 @@ setInterval(() =>{
       }
 
       const isStatboticsBadShape = kind === 'statbotics' && res.ok && !Array.isArray(data);
+      const isProxyNonJson = (kind === 'tba' || kind === 'nexus') && res.ok && data === null;
       const isAuthFailed = kind === 'auth' && (!data?.authenticated || (data?.jwt_verification?.enabled && !data?.jwt_verification?.verified) || data?.jwt_verification?.mode === 'misconfigured');
-      const okForStatus = !isStatboticsBadShape && !isAuthFailed && (res.ok || (res.status === 404 && kind !== 'auth' && kind !== 'd1'));
+      const okForStatus = !isStatboticsBadShape && !isProxyNonJson && !isAuthFailed && (res.ok || (res.status === 404 && kind !== 'auth' && kind !== 'd1'));
       if (statusEl) {
         statusEl.textContent = `${kind.toUpperCase()} — HTTP ${res.status}`;
         statusEl.style.color = okForStatus ? 'var(--green)' : 'var(--red)';
@@ -5641,11 +5932,14 @@ setInterval(() =>{
         ].join('\n');
       }
     } catch (err) {
+      if (timer) clearTimeout(timer);
+      if (mySeq !== _adminApiTestSeq) return;
+      const isTimeout = err && err.name === 'AbortError';
       if (statusEl) {
-        statusEl.textContent = `✗ Network Error — ${url}`;
+        statusEl.textContent = isTimeout ? `✗ Timeout (15s) — ${url}` : `✗ Network Error — ${url}`;
         statusEl.style.color = 'var(--red)';
       }
-      if (outEl) outEl.textContent = `HTTP Code:         Network Error\nQuery Status:      ${err && err.message ? err.message : 'Unknown error'}`;
+      if (outEl) outEl.textContent = `HTTP Code:         ${isTimeout ? 'Timeout' : 'Network Error'}\nQuery Status:      ${err && err.message ? err.message : 'Unknown error'}`;
     }
   }
 
@@ -5656,6 +5950,7 @@ setInterval(() =>{
     try {
       const data = await apiFetch('/api/reset', { method: 'DELETE' });
       if (typeof saveOfflineQueue === 'function') saveOfflineQueue([]);
+      if (typeof _scoutingEtags !== 'undefined') { _scoutingEtags.scout = {}; _scoutingEtags.pit = {}; }
       resetLocalScoutingState();
       if (typeof logAudit === 'function') logAudit('Deleted all D1 scouting data');
       if (statusEl) { statusEl.textContent = '✓ All D1 data deleted.'; statusEl.style.color = 'var(--green)'; }
@@ -5678,15 +5973,17 @@ setInterval(() =>{
       try { details = normalizeDetails(JSON.parse(item.body.data_json || '{}')); } catch (_) { details = normalizeDetails(item.body.data_json); }
       const tsMs = Number.isFinite(item.createdAtMs) ? item.createdAtMs : NaN;
       const timeStr = Number.isFinite(tsMs) ? new Date(tsMs).toLocaleTimeString() + ' (Queued)' : 'Queued';
+      const subId = item.body.submission_id ? String(item.body.submission_id) : '';
       if (item.url === '/api/scout') {
         const mUp = String(item.body.match_num || '').trim().toUpperCase();
         const pos = String(item.body.position || '');
         const posUp = pos.trim().toUpperCase();
-        const exists = matchEntries.some(e => (item.clientId && e.queueId === item.clientId) || (Boolean(mUp) && Boolean(posUp) && String(e.match || '').trim().toUpperCase() === mUp && String(e.pos || '').trim().toUpperCase() === posUp));
+        const exists = matchEntries.some(e => (item.clientId && e.queueId === item.clientId) || (subId && e.submissionId === subId) || (Boolean(mUp) && Boolean(posUp) && String(e.match || '').trim().toUpperCase() === mUp && String(e.pos || '').trim().toUpperCase() === posUp));
         if (!exists) {
           matchEntries.unshift({
             id: null,
             queueId: item.clientId || null,
+            submissionId: subId || null,
             eventKey: ev,
             match: item.body.match_num,
             team: item.body.team_num,
@@ -5699,11 +5996,12 @@ setInterval(() =>{
         }
       } else if (item.url === '/api/pit') {
         const tn = String(item.body.team_num ?? '').trim();
-        const exists = pitEntries.some(e => (item.clientId && e.queueId === item.clientId) || (Boolean(tn) && String(e.team ?? '').trim() === tn));
+        const exists = pitEntries.some(e => (item.clientId && e.queueId === item.clientId) || (subId && e.submissionId === subId) || (Boolean(tn) && String(e.team ?? '').trim() === tn));
         if (!exists) {
           pitEntries.unshift({
             id: null,
             queueId: item.clientId || null,
+            submissionId: subId || null,
             eventKey: ev,
             team: tn,
             scout: item.scout || currentUserName || 'Scout',
@@ -5716,6 +6014,7 @@ setInterval(() =>{
     }
   }
   async function loadD1ScoutingData(eventKey) {
+    if (simMode) return;
     const seq = ++loadD1Seq;
     const ev = (eventKey !== undefined ? eventKey : (document.getElementById('eventChooser')?.value || '')).trim();
     if (!ev) {
@@ -5729,7 +6028,7 @@ setInterval(() =>{
       apiFetch('/api/scout?event=' + encodeURIComponent(ev), { silent: true }),
       apiFetch('/api/pit?event=' + encodeURIComponent(ev), { silent: true })
     ]);
-    if (seq !== loadD1Seq) return;
+    if (seq !== loadD1Seq || simMode) return;
 
     const errors = [];
     let hasNonNetworkErr = false;
@@ -5745,6 +6044,7 @@ setInterval(() =>{
           try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           matchEntries.push({
             id: r.id,
+            submissionId: r.submission_id || null,
             eventKey: ev,
             match: r.match_num,
             team: r.team_num,
@@ -5776,6 +6076,7 @@ setInterval(() =>{
           try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           pitEntries.push({
             id: r.id,
+            submissionId: r.submission_id || null,
             eventKey: ev,
             team: r.team_num,
             scout: r.scout_name || r.scout_email || 'Scout',
@@ -5807,11 +6108,11 @@ setInterval(() =>{
       if (Array.isArray(cachedP)) pitEntries.push(...cachedP);
     }
 
-    hydrateOfflineQueueIntoEntries(ev);
     if (!simMode) {
       if (mUpdated) lsSetJson('frc806_cache_scout_' + ev, matchEntries);
       if (pUpdated) lsSetJson('frc806_cache_pit_' + ev, pitEntries);
     }
+    hydrateOfflineQueueIntoEntries(ev);
     rebuildTeamAutoHistory();
     refreshDependentViews();
 
@@ -5842,12 +6143,9 @@ setInterval(() =>{
           if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
         }
       }
-      if (Array.isArray(settings.leaderboard_cols) && typeof applyLeaderboardColOrder === 'function') {
-        applyLeaderboardColOrder(settings.leaderboard_cols);
-      }
       if (Array.isArray(settings.locked_events)) {
         lockedEventsSet.clear();
-        settings.locked_events.forEach(k =>{ if (k) lockedEventsSet.add(String(k)); });
+        settings.locked_events.forEach(k =>{ if (k) lockedEventsSet.add(String(k).trim().toLowerCase()); });
       }
       let seasonChanged = false;
       if (settings.season_configs && typeof settings.season_configs === 'object' && !Array.isArray(settings.season_configs) && Object.keys(settings.season_configs).length) {
@@ -5871,8 +6169,14 @@ setInterval(() =>{
         globalTuning = mergeGlobalTuning(settings.global_tuning);
         seasonChanged = true;
       }
+      if (Array.isArray(settings.leaderboard_cols) && typeof applyLeaderboardColOrder === 'function') {
+        applyLeaderboardColOrder(settings.leaderboard_cols);
+      } else if (typeof applyLeaderboardColOrder === 'function') {
+        applyLeaderboardColOrder();
+      }
       if (seasonChanged) {
         persistSeasonCache();
+        if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
         if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
         if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
       }
@@ -6030,16 +6334,17 @@ setInterval(() =>{
       const batchUsers = [];
       let skipped = 0;
       const validRoles = ['scout', 'scouting_lead', 'admin'];
+      const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
       for (let i = 0; i < rows.length; i++) {
         const parts = rows[i];
         const email = String(parts[0] || '').trim().toLowerCase();
         const name = String(parts[1] || '').trim();
         const rawRole = String(parts[2] || '').trim().toLowerCase().replace(/\s+/g, '_');
         if (i === 0 && email === 'email') continue;
-        if (!email || !email.includes('@')) { skipped++; continue; }
-        const existing = adminUsersSnapshot.find(u => u.email.toLowerCase() === email);
-        const role = validRoles.includes(rawRole) ? rawRole : (existing ? existing.role : 'scout');
-        batchUsers.push({ email, name, role });
+        if (!email || !emailRe.test(email)) { skipped++; continue; }
+        const entry = { email, name };
+        if (validRoles.includes(rawRole)) entry.role = rawRole;
+        batchUsers.push(entry);
       }
       if (!batchUsers.length) {
         if (msgEl) {
@@ -6048,15 +6353,22 @@ setInterval(() =>{
         }
         return;
       }
-      await apiFetch('/api/users', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ users: batchUsers })
-      });
+      let totalImported = 0;
+      let totalSkipped = skipped;
+      for (let i = 0; i < batchUsers.length; i += 500) {
+        const chunk = batchUsers.slice(i, i + 500);
+        const res = await apiFetch('/api/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ users: chunk })
+        });
+        totalImported += Number.isFinite(Number(res?.count)) ? Number(res.count) : chunk.length;
+        if (Number.isFinite(Number(res?.skipped))) totalSkipped += Number(res.skipped);
+      }
       await loadAdminUsers();
       if (msgEl) {
-        msgEl.style.color = skipped ? 'var(--yellow)' : 'var(--green)';
-        msgEl.textContent = '✓ Imported ' + batchUsers.length + ' user(s)' + (skipped ? ' (' + skipped + ' skipped)' : '') + '.';
+        msgEl.style.color = totalSkipped ? 'var(--yellow)' : 'var(--green)';
+        msgEl.textContent = '✓ Imported ' + totalImported + ' user(s)' + (totalSkipped ? ' (' + totalSkipped + ' skipped)' : '') + '.';
       }
     } catch (err) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'CSV import failed: ' + (err?.message || 'Error'); }
@@ -6195,9 +6507,23 @@ setInterval(() =>{
   const IDB_NAME = 'frc806_offline_db';
   const IDB_STORE = 'kv';
   const IDB_QUEUE_KEY = 'offline_queue';
+  const IDB_QUEUE_REV_KEY = 'offline_queue_rev';
   let isSyncingOfflineQueue = false;
   let _idbPromise = null;
   var _offlineQueueCache = null;
+
+  let _offlineQueueRev = 0;
+
+  function _unwrapQueueEnvelope(raw, companionRev) {
+    const cRev = Number(companionRev);
+    const hasCompanion = companionRev !== undefined && companionRev !== null && Number.isFinite(cRev) && cRev >= 0;
+    if (Array.isArray(raw)) return { rev: hasCompanion ? cRev : 0, items: raw };
+    if (raw && typeof raw === 'object' && Array.isArray(raw.items)) {
+      const r = Number.isFinite(Number(raw.rev)) ? Number(raw.rev) : 0;
+      return { rev: hasCompanion ? Math.max(r, cRev) : r, items: raw.items };
+    }
+    return { rev: -1, items: [] };
+  }
 
   function openOfflineDb() {
     if (typeof indexedDB === 'undefined') return Promise.resolve(null);
@@ -6212,8 +6538,10 @@ setInterval(() =>{
           }
         };
         req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
+        req.onerror = () => { _idbPromise = null; resolve(null); };
+        req.onblocked = () => { _idbPromise = null; resolve(null); };
       } catch (_) {
+        _idbPromise = null;
         resolve(null);
       }
     });
@@ -6253,32 +6581,52 @@ setInterval(() =>{
   async function hydrateOfflineQueueFromIdb() {
     try {
       const legacyRaw = localStorage.getItem('frc806_offline_queue');
-      const legacyArr = legacyRaw ? JSON.parse(legacyRaw) : [];
-      const idbVal = await idbGet(IDB_QUEUE_KEY);
-      const base = Array.isArray(idbVal) ? idbVal.slice() : [];
-      const seen = new Set(base.map(i => i?.body?.submission_id || i?.clientId));
-      let merged = false;
-      const mergeIntoBase = arr => {
-        if (!Array.isArray(arr)) return;
-        for (const item of arr) {
+      const lsRevRaw = localStorage.getItem('frc806_offline_queue_rev');
+      const lsEnv = legacyRaw ? _unwrapQueueEnvelope(JSON.parse(legacyRaw), lsRevRaw) : { rev: -1, items: [] };
+      const [idbRaw, idbRevRaw] = await Promise.all([
+        idbGet(IDB_QUEUE_KEY),
+        idbGet(IDB_QUEUE_REV_KEY)
+      ]);
+      const idbEnv = _unwrapQueueEnvelope(idbRaw, idbRevRaw);
+
+      let chosen;
+      if (idbEnv.rev > lsEnv.rev && idbEnv.rev >= 0) {
+        chosen = idbEnv;
+      } else if (lsEnv.rev > idbEnv.rev && lsEnv.rev >= 0) {
+        chosen = lsEnv;
+      } else if (idbEnv.rev === 0 && lsEnv.rev === 0) {
+        // Legacy unversioned migration: merge once and promote to timestamp revision
+        const base = idbEnv.items.slice();
+        const seen = new Set(base.map(i => i?.body?.submission_id || i?.clientId));
+        for (const item of lsEnv.items) {
           const k = item?.body?.submission_id || item?.clientId;
-          if (!seen.has(k)) { base.push(item); seen.add(k); merged = true; }
+          if (!seen.has(k)) { base.push(item); seen.add(k); }
         }
-      };
-      if (Array.isArray(legacyArr) && legacyArr.length) mergeIntoBase(legacyArr);
-      if (Array.isArray(_offlineQueueCache) && _offlineQueueCache.length) mergeIntoBase(_offlineQueueCache);
-      if (Array.isArray(legacyArr) && legacyArr.length) {
-        let saved = true;
-        if (merged || !Array.isArray(idbVal)) {
-          saved = await idbSet(IDB_QUEUE_KEY, base);
-        }
-        if (saved) {
-          try { localStorage.removeItem('frc806_offline_queue'); } catch (_) {}
-        }
-      } else if (merged) {
-        await idbSet(IDB_QUEUE_KEY, base);
+        chosen = { rev: Date.now(), items: base };
+      } else {
+        chosen = idbEnv.rev >= 0 ? idbEnv : lsEnv;
       }
-      _offlineQueueCache = base;
+
+      const memRev = _offlineQueueRev;
+      if (Array.isArray(_offlineQueueCache) && memRev > chosen.rev) {
+        chosen = { rev: memRev, items: _offlineQueueCache.slice() };
+      }
+
+      const finalItems = Array.isArray(chosen.items) ? chosen.items.slice() : [];
+      const finalRev = Math.max(0, chosen.rev || 0);
+      _offlineQueueCache = finalItems;
+      _offlineQueueRev = finalRev;
+
+      if (finalRev > idbEnv.rev || !Array.isArray(idbRaw)) {
+        await idbSet(IDB_QUEUE_KEY, finalItems);
+        await idbSet(IDB_QUEUE_REV_KEY, finalRev);
+      }
+      if (finalRev > lsEnv.rev || (legacyRaw && !Array.isArray(JSON.parse(legacyRaw)))) {
+        try {
+          localStorage.setItem('frc806_offline_queue', JSON.stringify(finalItems));
+          localStorage.setItem('frc806_offline_queue_rev', String(finalRev));
+        } catch (_) {}
+      }
       updateNetworkStatus(!navigator.onLine);
     } catch (_) {}
   }
@@ -6286,8 +6634,12 @@ setInterval(() =>{
   function getOfflineQueue() {
     if (Array.isArray(_offlineQueueCache)) return _offlineQueueCache;
     try {
-      const parsed = JSON.parse(localStorage.getItem('frc806_offline_queue') || '[]');
-      _offlineQueueCache = Array.isArray(parsed) ? parsed : [];
+      const env = _unwrapQueueEnvelope(
+        JSON.parse(localStorage.getItem('frc806_offline_queue') || '[]'),
+        localStorage.getItem('frc806_offline_queue_rev')
+      );
+      _offlineQueueCache = Array.isArray(env.items) ? env.items : [];
+      if (env.rev > _offlineQueueRev) _offlineQueueRev = env.rev;
     } catch (_) {
       _offlineQueueCache = [];
     }
@@ -6296,9 +6648,15 @@ setInterval(() =>{
 
   function saveOfflineQueue(q) {
     const clean = Array.isArray(q) ? q : [];
+    const nextRev = Math.max(Date.now(), _offlineQueueRev + 1);
     _offlineQueueCache = clean;
-    try { localStorage.setItem('frc806_offline_queue', JSON.stringify(clean)); } catch (_) {}
+    _offlineQueueRev = nextRev;
+    try {
+      localStorage.setItem('frc806_offline_queue', JSON.stringify(clean));
+      localStorage.setItem('frc806_offline_queue_rev', String(nextRev));
+    } catch (_) {}
     idbSet(IDB_QUEUE_KEY, clean).catch(() => {});
+    idbSet(IDB_QUEUE_REV_KEY, nextRev).catch(() => {});
     updateNetworkStatus(isOffline);
   }
 
@@ -6320,7 +6678,7 @@ setInterval(() =>{
 
   async function syncOfflineQueue() {
     if (simMode || isSyncingOfflineQueue) return { synced: 0, dropped: 0, reasons: [] };
-    const q = getOfflineQueue();
+    const q = getOfflineQueue().slice();
     if (!q.length) return { synced: 0, dropped: 0, reasons: [] };
     isSyncingOfflineQueue = true;
     updateNetworkStatus(!navigator.onLine);
@@ -6328,45 +6686,74 @@ setInterval(() =>{
     let syncedMatches = 0;
     let syncedPits = 0;
     let dropped = 0;
+    let alreadySyncedCount = 0;
     let lockedDropped = 0;
     const dropReasons = [];
     const syncedTeams = [];
     try {
       for (const item of q) {
+        // Re-check item still exists in live queue (may have been deleted/edited mid-sync)
+        const liveItem = getOfflineQueue().find(x => x?.clientId === item?.clientId);
+        if (!liveItem) continue;
         try {
-          await apiFetch(item.url, {
+          await apiFetch(liveItem.url, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(item.body),
+            body: JSON.stringify(liveItem.body),
             silent: true
           });
-          completedIds.add(item.clientId);
-          if (item.url === '/api/scout') syncedMatches++;
-          else if (item.url === '/api/pit') syncedPits++;
-          if (item.body && item.body.team_num) syncedTeams.push('Team ' + item.body.team_num);
+          completedIds.add(liveItem.clientId);
+          if (liveItem.url === '/api/scout') syncedMatches++;
+          else if (liveItem.url === '/api/pit') syncedPits++;
+          if (liveItem.body && liveItem.body.team_num) syncedTeams.push('Team ' + liveItem.body.team_num);
         } catch (err) {
-          if (err?.isNetworkError || err?.status === 401 || (err?.status >= 500)) {
-            // Keep in queue for retry
-          } else {
-            completedIds.add(item.clientId);
-            dropped++;
-            if (err?.status === 423) lockedDropped++;
-            if (err?.message) dropReasons.push(String(err.message));
+          const isAuthOrNet = Boolean(
+            err?.isNetworkError
+            || err?.isAuthExpired
+            || err?.isNonJsonResponse
+            || err?.status === 401
+          );
+          if (isAuthOrNet) {
+            // Stop loop immediately — session expired, captive portal, or offline
+            break;
           }
+          const isConfirmedPermanent = Boolean(
+            err?.isApiJsonError && [400, 409, 422, 423].includes(Number(err?.status))
+          );
+          if (!isConfirmedPermanent) {
+            // Retain on 403, 408, 429, 5xx, or unrecognized errors
+            continue;
+          }
+          const errMsg = String(err?.message || '');
+          if (Number(err?.status) === 409 && /submission_id already used/i.test(errMsg)) {
+            // Cross-device QR relay already synced this exact submission
+            completedIds.add(liveItem.clientId);
+            alreadySyncedCount++;
+            continue;
+          }
+          completedIds.add(liveItem.clientId);
+          dropped++;
+          if (Number(err?.status) === 423) lockedDropped++;
+          if (errMsg) dropReasons.push(errMsg);
         }
       }
-      saveOfflineQueue(getOfflineQueue().filter(item => !completedIds.has(item?.clientId)));
+      if (completedIds.size > 0) {
+        saveOfflineQueue(getOfflineQueue().filter(item => !completedIds.has(item?.clientId)));
+      }
       const totalSynced = syncedMatches + syncedPits;
-      if (totalSynced > 0) {
+      if (totalSynced > 0 || alreadySyncedCount > 0) {
         const parts = [];
         if (syncedMatches) parts.push(`${syncedMatches} match report(s)`);
         if (syncedPits) parts.push(`${syncedPits} pit report(s)`);
+        if (alreadySyncedCount) parts.push(`${alreadySyncedCount} already synced`);
         const teamSummary = syncedTeams.length ? ` (${[...new Set(syncedTeams)].join(', ')})` : '';
-        const msg = `✓ Back online! Auto-synced ${parts.join(' & ')} to D1${teamSummary}.`;
+        const msg = totalSynced > 0
+          ? `✓ Back online! Auto-synced ${parts.join(' & ')} to D1${teamSummary}.`
+          : `✓ Cleared ${alreadySyncedCount} QR-relayed report(s) already synced by another device.`;
         showSyncNotification(msg);
       }
       let reloadErr = '';
-      if ((totalSynced > 0 || dropped > 0) && typeof loadD1ScoutingData === 'function') {
+      if ((totalSynced > 0 || dropped > 0 || alreadySyncedCount > 0) && typeof loadD1ScoutingData === 'function') {
         const banner = document.getElementById('global-error-banner');
         const textEl = document.getElementById('global-error-text');
         if (banner && dropped > 0 && banner.style.display !== 'none' && textEl?.style.color === 'var(--red)') {
@@ -6389,7 +6776,7 @@ setInterval(() =>{
           showGlobalError(dropMsg);
         }
       }
-      return { synced: totalSynced, dropped, reasons: dropReasons };
+      return { synced: totalSynced, dropped, alreadySynced: alreadySyncedCount, reasons: dropReasons };
     } finally {
       isSyncingOfflineQueue = false;
       updateNetworkStatus(!navigator.onLine);
@@ -6421,7 +6808,7 @@ setInterval(() =>{
         fetchWithEtag('scout', '/api/scout').catch(() => null),
         fetchWithEtag('pit', '/api/pit').catch(() => null)
       ]);
-      if ((document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
+      if (simMode || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
       if (mData) {
         matchEntries.length = 0;
         mData.results.forEach(r => {
@@ -6429,6 +6816,7 @@ setInterval(() =>{
           try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           matchEntries.push({
             id: r.id,
+            submissionId: r.submission_id || null,
             eventKey: ev,
             match: r.match_num,
             team: r.team_num,
@@ -6449,6 +6837,7 @@ setInterval(() =>{
           try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
           pitEntries.push({
             id: r.id,
+            submissionId: r.submission_id || null,
             eventKey: ev,
             team: r.team_num,
             scout: r.scout_name || r.scout_email || 'Scout',
@@ -6463,7 +6852,9 @@ setInterval(() =>{
       if (mData || pData) {
         hydrateOfflineQueueIntoEntries(ev);
         rebuildTeamAutoHistory();
-        refreshDependentViews();
+        if (!document.querySelector('[id^="edit-form-"]')) {
+          refreshDependentViews();
+        }
       }
     } finally {
       isPollingScoutingData = false;
@@ -7206,8 +7597,9 @@ setInterval(() =>{
 // --- Register Service Worker for Offline App Shell ---
   let pendingSwWorker = null;
   let swUserRequestedReload = false;
+  let swRefreshing = false;
   function showSwUpdateBanner(worker) {
-    if (worker) pendingSwWorker = worker;
+    pendingSwWorker = worker || null;
     const swBanner = document.getElementById('sw-update-banner');
     if (swBanner) swBanner.style.display = 'block';
   }
@@ -7216,13 +7608,12 @@ setInterval(() =>{
     if (pendingSwWorker && typeof pendingSwWorker.postMessage === 'function') {
       pendingSwWorker.postMessage({ type: 'SKIP_WAITING' });
       // Fallback reload if controllerchange does not fire within 2s
-      setTimeout(() => { window.location.reload(); }, 2000);
+      setTimeout(() => { if (!swRefreshing) window.location.reload(); }, 2000);
       return;
     }
     window.location.reload();
   }
   if ('serviceWorker' in navigator && navigator.serviceWorker) {
-    let swRefreshing = false;
     const hadController = Boolean(navigator.serviceWorker.controller);
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (swUserRequestedReload && !swRefreshing) {
@@ -7232,34 +7623,36 @@ setInterval(() =>{
         showSwUpdateBanner(null);
       }
     });
+    const watchWorker = nw => {
+      if (!nw || typeof nw.addEventListener !== 'function') return;
+      nw.addEventListener('statechange', () => {
+        if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+          showSwUpdateBanner(nw);
+        }
+      });
+    };
     const watchReg = reg => {
       if (!reg) return;
       if (reg.waiting && navigator.serviceWorker.controller) {
         showSwUpdateBanner(reg.waiting);
       }
+      if (reg.installing) {
+        watchWorker(reg.installing);
+      }
       if (typeof reg.addEventListener === 'function') {
-        reg.addEventListener('updatefound', () => {
-          const nw = reg.installing;
-          if (!nw) return;
-          nw.addEventListener('statechange', () => {
-            if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-              showSwUpdateBanner(nw);
-            }
-          });
-        });
+        reg.addEventListener('updatefound', () => watchWorker(reg.installing));
       }
     };
     const registerSw = () => {
       navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then(reg => {
         watchReg(reg);
-        if (reg && typeof reg.update === 'function') reg.update().catch(() => {});
+        if (reg && typeof reg.update === 'function' && navigator.onLine !== false) reg.update().catch(() => {});
         document.addEventListener('visibilitychange', () => {
-          if (!document.hidden && reg && typeof reg.update === 'function') reg.update().catch(() => {});
+          if (!document.hidden && navigator.onLine !== false && reg && typeof reg.update === 'function') reg.update().catch(() => {});
         });
       }).catch(() => {});
     };
-    if (document.readyState === 'complete') registerSw();
-    else window.addEventListener('load', registerSw);
+    registerSw();
   }
 
 // --- Export Scouting Data to CSV ---
@@ -7298,6 +7691,7 @@ setInterval(() =>{
       await loadTBAInsightsForTeam(false);
     }
     simMode = true;
+    loadD1Seq++;
     const banner = document.getElementById('sim-mode-banner');
     if (banner) banner.style.display = 'block';
 
@@ -7505,7 +7899,7 @@ setInterval(() =>{
   function updateLockEventBtn(ev) {
     const btn = document.getElementById('toggle-lock-event-btn');
     if (!btn) return;
-    const key = (ev !== undefined ? ev : (document.getElementById('eventChooser')?.value || '')).trim();
+    const key = (ev !== undefined ? ev : (document.getElementById('eventChooser')?.value || '')).trim().toLowerCase();
     const isLocked = Boolean(key && lockedEventsSet.has(key));
     btn.textContent = isLocked ? 'Unlock Event' : 'Lock Event';
     btn.style.borderColor = isLocked ? 'var(--yellow)' : '';
@@ -7513,23 +7907,24 @@ setInterval(() =>{
   }
   async function toggleLockCurrentEvent() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
+    const evKey = ev.toLowerCase();
     const msg = document.getElementById('addEventMsg');
-    if (!ev) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Select an event first.'; } return; }
-    const nextLocked = !lockedEventsSet.has(ev);
-    if (nextLocked) lockedEventsSet.add(ev);
-    else lockedEventsSet.delete(ev);
+    if (!evKey) { if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Select an event first.'; } return; }
+    const nextLocked = !lockedEventsSet.has(evKey);
+    if (nextLocked) lockedEventsSet.add(evKey);
+    else lockedEventsSet.delete(evKey);
     try {
       await apiFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ locked_events: [...lockedEventsSet] })
       });
-      updateLockEventBtn(ev);
+      updateLockEventBtn(evKey);
       if (msg) { msg.style.color = 'var(--green)'; msg.textContent = nextLocked ? `Event "${ev}" locked (read-only).` : `Event "${ev}" unlocked.`; }
       if (typeof logAudit === 'function') logAudit(`${nextLocked ? 'Locked' : 'Unlocked'} event ${ev}`);
     } catch (err) {
-      if (nextLocked) lockedEventsSet.delete(ev); else lockedEventsSet.add(ev);
-      updateLockEventBtn(ev);
+      if (nextLocked) lockedEventsSet.delete(evKey); else lockedEventsSet.add(evKey);
+      updateLockEventBtn(evKey);
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = '' + (err?.message || 'Failed to update lock'); }
     }
   }
@@ -7710,7 +8105,44 @@ setInterval(() =>{
   // --- Admin Season Config UI ---
   let seasonActiveTab = 'scoring';
   let seasonTestSample = {};
+  let seasonConfigDirty = false;
+  const _SEASON_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const _NUMERIC_METRIC_TYPES = ['pos_int', 'pos_dec', 'int', 'num', 'number', 'double', 'float', 'slider', 'range'];
 
+  function markSeasonConfigDirty(dirty = true) {
+    seasonConfigDirty = Boolean(dirty);
+    const badge = document.getElementById('season-dirty-badge');
+    if (badge) badge.style.display = seasonConfigDirty ? 'inline-block' : 'none';
+  }
+  function getFirstNumericMatchMetric() {
+    const numSet = new Set(_NUMERIC_METRIC_TYPES);
+    const found = scoutingMetrics.find(m => m && m.target === 'match' && numSet.has(m.type) && m.name);
+    return found ? found.name : '';
+  }
+  function applyDefaultPicklistSliders() {
+    const gt = getGlobalTuning();
+    const dw = gt.defaultWeights || {};
+    const clampW = (v, fb) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : fb;
+    };
+    const setSlider = (id, valId, v) => {
+      const el = document.getElementById(id);
+      if (el) el.value = String(v);
+      const vEl = document.getElementById(valId);
+      if (vEl) vEl.textContent = v.toFixed(1);
+    };
+    setSlider('pw-opr', 'pw-opr-val', clampW(dw.opr, 1));
+    setSlider('pw-auto', 'pw-auto-val', clampW(dw.auto, 0));
+    setSlider('pw-rel', 'pw-rel-val', clampW(dw.rel, 0));
+  }
+  function buildFieldDatalistHtml(id, target, fieldName) {
+    if (!fieldName) return '';
+    const metric = scoutingMetrics.find(m => m && m.target === target && m.name === fieldName);
+    const opts = Array.isArray(metric?.options) ? metric.options : [];
+    if (!opts.length) return '';
+    return `<datalist id="${escHtml(id)}">${opts.map(o => `<option value="${escHtml(o)}"></option>`).join('')}</datalist>`;
+  }
   function parseKvMap(str, asInt = false) {
     const out = {};
     String(str || '').split(',').forEach(pair => {
@@ -7718,7 +8150,7 @@ setInterval(() =>{
       if (idx === -1) return;
       const k = pair.slice(0, idx).trim();
       const rawV = pair.slice(idx + 1).trim();
-      if (!k) return;
+      if (!k || _SEASON_FORBIDDEN_KEYS.has(k)) return;
       const n = asInt ? parseInt(rawV, 10) : parseFloat(rawV);
       if (Number.isFinite(n)) out[k] = n;
     });
@@ -7752,6 +8184,7 @@ setInterval(() =>{
     if (visible) set.delete(key);
     else set.add(key);
     cfg.hiddenLeaderboardCols = [...set];
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     renderSeasonConfig();
     refreshDependentViews();
@@ -7760,13 +8193,14 @@ setInterval(() =>{
     const cfg = getActiveSeasonConfig();
     const set = new Set(Array.isArray(cfg.hiddenLeaderboardCols) ? cfg.hiddenLeaderboardCols : []);
     let added = 0;
-    LEADERBOARD_COLS_META.forEach(c => {
+    getAllLeaderboardColsMeta(cfg).forEach(c => {
       if (!getLeaderboardColBindingInfo(c.key, cfg).isBound && !set.has(c.key)) {
         set.add(c.key);
         added++;
       }
     });
     cfg.hiddenLeaderboardCols = [...set];
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     renderSeasonConfig();
     refreshDependentViews();
@@ -7780,6 +8214,7 @@ setInterval(() =>{
   }
   function showAllSeasonLeaderboardCols() {
     getActiveSeasonConfig().hiddenLeaderboardCols = [];
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     renderSeasonConfig();
     refreshDependentViews();
@@ -7787,16 +8222,24 @@ setInterval(() =>{
   function addSeasonCustomLeaderboardCol() {
     const cfg = getActiveSeasonConfig();
     if (!Array.isArray(cfg.customLeaderboardCols)) cfg.customLeaderboardCols = [];
-    const matchNames = scoutingMetrics.filter(m => m && m.target === 'match').map(m => m.name).filter(Boolean);
-    const key = 'custom_' + Date.now().toString(36);
+    const existingKeys = new Set(getAllLeaderboardColsMeta(cfg).map(c => c.key));
+    let key = 'custom_' + Date.now().toString(36).replace(/[^a-zA-Z0-9_-]/g, '');
+    let suffix = 1;
+    while (existingKeys.has(key)) {
+      key = 'custom_' + Date.now().toString(36) + '_' + suffix++;
+    }
+    const defaultField = getFirstNumericMatchMetric();
     cfg.customLeaderboardCols.push({
       key,
       label: 'Custom Col',
-      field: matchNames[0] || '',
+      field: defaultField,
       agg: 'avg',
       matchValue: ''
     });
+    applyLeaderboardColOrder();
+    markSeasonConfigDirty(true);
     persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
     refreshDependentViews();
   }
@@ -7805,7 +8248,9 @@ setInterval(() =>{
     const col = (Array.isArray(cfg.customLeaderboardCols) ? cfg.customLeaderboardCols : []).find(c => c && c.key === key);
     if (!col) return;
     col[prop] = String(val ?? '');
+    markSeasonConfigDirty(true);
     persistSeasonCache();
+    if (prop === 'field' && typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     if (prop === 'agg' || prop === 'field') renderSeasonConfig();
     refreshDependentViews();
   }
@@ -7817,15 +8262,20 @@ setInterval(() =>{
     if (Array.isArray(cfg.hiddenLeaderboardCols)) {
       cfg.hiddenLeaderboardCols = cfg.hiddenLeaderboardCols.filter(k => k !== key);
     }
+    leaderboardColOrder = leaderboardColOrder.filter(k => k !== key);
+    markSeasonConfigDirty(true);
     persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
     refreshDependentViews();
   }
   function switchActiveSeason(newKey) {
     if (!newKey || !seasonConfigs[newKey]) return;
     activeSeasonKey = newKey;
-    persistSeasonCache();
     seasonTestSample = {};
+    applyLeaderboardColOrder();
+    markSeasonConfigDirty(true);
+    persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
     refreshDependentViews();
@@ -7836,7 +8286,7 @@ setInterval(() =>{
     const raw = prompt('New season key (e.g. 2027, 2028-offseason):', '');
     if (raw === null) return;
     const key = raw.trim();
-    if (!key || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(key)) {
+    if (!key || _SEASON_FORBIDDEN_KEYS.has(key) || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(key)) {
       showGlobalError('Invalid season key. Use letters, numbers, spaces, _ or - (max 64 chars).');
       return;
     }
@@ -7850,6 +8300,8 @@ setInterval(() =>{
     base.label = labelRaw.trim() || key;
     seasonConfigs[key] = base;
     activeSeasonKey = key;
+    seasonTestSample = {};
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
@@ -7859,7 +8311,7 @@ setInterval(() =>{
     const raw = prompt(`Clone "${activeSeasonKey}" as new season key:`, `${activeSeasonKey}-copy`);
     if (raw === null) return;
     const key = raw.trim();
-    if (!key || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(key)) {
+    if (!key || _SEASON_FORBIDDEN_KEYS.has(key) || !/^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/.test(key)) {
       showGlobalError('Invalid season key. Use letters, numbers, spaces, _ or - (max 64 chars).');
       return;
     }
@@ -7871,6 +8323,8 @@ setInterval(() =>{
     cloned.label = `${cloned.label || activeSeasonKey} (Copy)`;
     seasonConfigs[key] = cloned;
     activeSeasonKey = key;
+    seasonTestSample = {};
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     renderSeasonConfig();
     refreshDependentViews();
@@ -7881,23 +8335,40 @@ setInterval(() =>{
     if (!confirm(`Delete season preset "${activeSeasonKey}"?`)) return;
     delete seasonConfigs[activeSeasonKey];
     activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
+    seasonTestSample = {};
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
     refreshDependentViews();
   }
   function resetCurrentSeasonTo2026() {
-    if (!confirm(`Reset "${activeSeasonKey}" to 2026 REBUILT defaults?`)) return;
+    if (!confirm(`Reset "${activeSeasonKey}" to 2026 REBUILT defaults? (Global tuning settings will NOT be changed.)`)) return;
     seasonConfigs[activeSeasonKey] = deepClone(DEFAULT_SEASON_2026);
-    globalTuning = deepClone(DEFAULT_GLOBAL_TUNING);
+    seasonTestSample = {};
+    applyLeaderboardColOrder();
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
     refreshDependentViews();
   }
+  function exportSeasonConfigJSON() {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      activeSeason: activeSeasonKey,
+      seasonConfigs,
+      globalTuning
+    };
+    const fname = `frc806_season_config_${activeSeasonKey.replace(/[^a-zA-Z0-9_-]/g, '_')}_${new Date().toISOString().slice(0, 10)}.json`;
+    downloadBlob(JSON.stringify(payload, null, 2), fname, 'application/json');
+    const msg = document.getElementById('season-save-msg');
+    if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Exported ${fname}.`; }
+  }
   function updateSeasonLabel(val) {
     const label = String(val || '').trim() || activeSeasonKey;
     getActiveSeasonConfig().label = label;
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     const sel = document.getElementById('season-select');
     if (sel) {
@@ -7908,17 +8379,17 @@ setInterval(() =>{
   function addSeasonScoringRule() {
     const cfg = getActiveSeasonConfig();
     if (!Array.isArray(cfg.scoringRules)) cfg.scoringRules = [];
-    const matchNames = scoutingMetrics.filter(m => m && m.target === 'match').map(m => m.name);
     cfg.scoringRules.push({
       id: `rule_${Date.now()}`,
       label: 'New Scoring Rule',
       group: 'General',
       phase: 'teleop',
-      field: matchNames[0] || '',
+      field: getFirstNumericMatchMetric(),
       type: 'per_unit',
       weight: 1,
       optionPoints: {}
     });
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
@@ -7928,6 +8399,7 @@ setInterval(() =>{
     const cfg = getActiveSeasonConfig();
     if (!Array.isArray(cfg.scoringRules)) return;
     cfg.scoringRules.splice(idx, 1);
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
@@ -7945,8 +8417,9 @@ setInterval(() =>{
     } else {
       rule[prop] = val;
     }
+    markSeasonConfigDirty(true);
     persistSeasonCache();
-    if (prop === 'type') renderSeasonConfig();
+    if (prop === 'type' || prop === 'field') renderSeasonConfig();
     else updateSeasonTestPreview();
     if (prop === 'field' && typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     refreshDependentViews();
@@ -7959,6 +8432,7 @@ setInterval(() =>{
     } else {
       cfg.bindings[prop] = val;
     }
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     refreshDependentViews();
@@ -7971,6 +8445,7 @@ setInterval(() =>{
     } else {
       cfg.tbaCoprKeys[prop] = String(val || '').trim();
     }
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     refreshDependentViews();
   }
@@ -7979,6 +8454,7 @@ setInterval(() =>{
     if (!cfg.picklistSeasonal) cfg.picklistSeasonal = {};
     const n = Number(val);
     if (Number.isFinite(n)) cfg.picklistSeasonal[prop] = n;
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     refreshDependentViews();
   }
@@ -7988,12 +8464,14 @@ setInterval(() =>{
       const wk = prop.split('.')[1];
       const n = Number(val);
       if (Number.isFinite(n)) gt.defaultWeights[wk] = n;
+      applyDefaultPicklistSliders();
     } else if (prop === 'oprBlendSource' || prop === 'oprBlendCurve') {
       gt[prop] = String(val || '');
     } else {
       const n = Number(val);
       if (Number.isFinite(n)) gt[prop] = n;
     }
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     updateSeasonBlendPreview();
     refreshDependentViews();
@@ -8003,6 +8481,7 @@ setInterval(() =>{
     if (!cfg.sim) cfg.sim = {};
     const n = Number(val);
     if (Number.isFinite(n)) cfg.sim[prop] = n;
+    markSeasonConfigDirty(true);
     persistSeasonCache();
   }
   function updateSeasonTestSample(field, val) {
@@ -8047,6 +8526,7 @@ setInterval(() =>{
           global_tuning: globalTuning
         })
       });
+      markSeasonConfigDirty(false);
       if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Saved "${activeSeasonKey}" and global tuning to D1.`; }
       if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
       refreshDependentViews();
@@ -8054,6 +8534,14 @@ setInterval(() =>{
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = err?.message || 'Failed to save season config.'; }
     }
   }
+  document.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && String(e.key || '').toLowerCase() === 's') {
+      if (typeof isViewActive === 'function' && isViewActive('admin-season')) {
+        e.preventDefault();
+        saveSeasonConfigToD1();
+      }
+    }
+  });
 
   function renderSeasonConfig() {
     const root = document.getElementById('admin-season-content');
@@ -8079,12 +8567,14 @@ setInterval(() =>{
     });
 
     const tabBtnStyle = (t) => seasonActiveTab === t
-      ? 'background:var(--accent); color:#000; font-weight:700;'
+      ? 'background:var(--accent); color:var(--accent-text, #000); font-weight:700;'
       : '';
 
     const seasonOpts = keys.map(k =>
       `<option value="${escHtml(k)}" ${k === activeSeasonKey ? 'selected' : ''}>${escHtml(k)} — ${escHtml(seasonConfigs[k]?.label || k)}</option>`
     ).join('');
+    const scopeBadge = (label, isGlobal) =>
+      `<span class="badge ${isGlobal ? 'badge-warn' : ''}" style="font-size:0.68rem; vertical-align:middle; margin-left:0.35rem;">${escHtml(label)}</span>`;
 
     let bodyHtml = '';
     if (seasonActiveTab === 'scoring') {
@@ -8121,7 +8611,7 @@ setInterval(() =>{
                       <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
                       <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
                     </select></td>
-                    <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:190px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : ['pos_int', 'int', 'num', 'number', 'double', 'float', 'slider'])}</select></td>
+                    <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:190px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : _NUMERIC_METRIC_TYPES)}</select></td>
                     <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'type', this.value)" style="width:auto; margin:0;">
                       <option value="per_unit" ${r.type !== 'option_map' ? 'selected' : ''}>Per Unit</option>
                       <option value="option_map" ${r.type === 'option_map' ? 'selected' : ''}>Option Map</option>
@@ -8138,18 +8628,28 @@ setInterval(() =>{
         </div>
       ` : '<p class="muted" style="font-size:0.85rem;">No scoring rules configured.</p>';
 
-      const sampleInputsHtml = rules.filter(r => r && r.field).map(r => `
+      const seenSampleFields = new Set();
+      const sampleInputsHtml = rules.filter(r => {
+        if (!r || !r.field || seenSampleFields.has(r.field)) return false;
+        seenSampleFields.add(r.field);
+        return true;
+      }).map(r => `
         <label style="display:flex; flex-direction:column; gap:0.2rem; font-size:0.8rem; margin:0;">
           <span>${escHtml(r.label || r.field)} <span class="muted">(${r.phase})</span></span>
-          <input type="${r.type === 'option_map' ? 'text' : 'number'}" value="${escHtml(seasonTestSample[r.field] ?? '')}" placeholder="${r.type === 'option_map' ? 'e.g. Level 1 or Park, Trap' : ''}" oninput="updateSeasonTestSample('${escHtml(r.field).replace(/'/g, '&#39;')}', this.value)" style="margin:0; padding:0.3rem 0.5rem;" />
+          <input type="${r.type === 'option_map' ? 'text' : 'number'}" data-sample-field="${escHtml(r.field)}" value="${escHtml(seasonTestSample[r.field] ?? '')}" placeholder="${r.type === 'option_map' ? 'e.g. Level 1 or Park, Trap' : ''}" oninput="updateSeasonTestSample(this.dataset.sampleField, this.value)" style="margin:0; padding:0.3rem 0.5rem;" />
         </label>
       `).join('');
       const endLbl = getEndgameLabel(cfg);
+      const probDl = buildFieldDatalistHtml('dl-problems-val', 'match', b.problemsField);
+      const roleDl = buildFieldDatalistHtml('dl-role-val', 'match', b.mainRoleField);
+      const mechDl = buildFieldDatalistHtml('dl-mech-val', 'match', b.mechanismField);
+      const pitCapsDl = buildFieldDatalistHtml('dl-pitcaps-val', 'pit', b.pitCapsField);
 
       bodyHtml = `
+        ${probDl}${roleDl}${mechDl}${pitCapsDl}
         <div class="card" style="margin-bottom:1rem;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
-            <h3 style="margin:0;">Scouting OPR Scoring Rules</h3>
+            <h3 style="margin:0;">Scouting OPR Scoring Rules${scopeBadge('Season', false)}</h3>
             <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonScoringRule()">+ Add Rule</button>
           </div>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.65rem 0;">Group rules by game piece (e.g. <code>Coral</code>, <code>Algae</code>, <code>Endgame</code>). Option Map supports both single-choice and multi-select checkboxes (sums all selected options).</p>
@@ -8162,21 +8662,21 @@ setInterval(() =>{
         </div>
 
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Match Analytics &amp; Roles</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Match Analytics &amp; Roles${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that metric gracefully.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value)">${buildMetricOptionsHtml('match', b.problemsField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value<input type="text" value="${escHtml(b.problemsYesValue || 'Yes')}" oninput="updateSeasonBinding('problemsYesValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Primary Role (Match)<select id="bind-mainRoleField" onchange="updateSeasonBinding('mainRoleField', this.value)">${buildMetricOptionsHtml('match', b.mainRoleField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Offense Role Values (comma-sep)<input type="text" value="${escHtml(b.offenseRoleValue || '')}" placeholder="Shooting, Coral, Algae" oninput="updateSeasonBinding('offenseRoleValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Defense Role Values (comma-sep)<input type="text" value="${escHtml(b.defenseRoleValue || '')}" placeholder="Defense/Ferry" oninput="updateSeasonBinding('defenseRoleValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Speed Rating (Match)<select id="bind-speedField" onchange="updateSeasonBinding('speedField', this.value)">${buildMetricOptionsHtml('match', b.speedField || '', ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float', 'single'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Driver Skill (Match)<select id="bind-driverSkillField" onchange="updateSeasonBinding('driverSkillField', this.value)">${buildMetricOptionsHtml('match', b.driverSkillField || '', ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.problemsField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value<input type="text" list="dl-problems-val" value="${escHtml(b.problemsYesValue || 'Yes')}" oninput="updateSeasonBinding('problemsYesValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Primary Role (Match)<select id="bind-mainRoleField" onchange="updateSeasonBinding('mainRoleField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.mainRoleField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Offense Role Values (comma-sep)<input type="text" list="dl-role-val" value="${escHtml(b.offenseRoleValue || '')}" placeholder="Shooting, Coral, Algae" oninput="updateSeasonBinding('offenseRoleValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Defense Role Values (comma-sep)<input type="text" list="dl-role-val" value="${escHtml(b.defenseRoleValue || '')}" placeholder="Defense/Ferry" oninput="updateSeasonBinding('defenseRoleValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Speed Rating (Match)<select id="bind-speedField" onchange="updateSeasonBinding('speedField', this.value)">${buildMetricOptionsHtml('match', b.speedField || '', [..._NUMERIC_METRIC_TYPES, 'single'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Driver Skill (Match)<select id="bind-driverSkillField" onchange="updateSeasonBinding('driverSkillField', this.value)">${buildMetricOptionsHtml('match', b.driverSkillField || '', _NUMERIC_METRIC_TYPES)}</select></label>
           </div>
         </div>
 
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Optional Endgame</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Optional Endgame${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Leaving both Endgame fields set to <code>None (Disabled)</code> hides that column and badge across Insights, Picklist, Compare, and Alliances.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Endgame Task Label<input id="bind-endgameLabel" type="text" value="${escHtml(b.endgameLabel || 'Climb')}" placeholder="Climb, Hang, Barge" onchange="updateSeasonBinding('endgameLabel', this.value); renderSeasonConfig();" /></label>
@@ -8187,7 +8687,7 @@ setInterval(() =>{
         </div>
 
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Auto Path &amp; Check</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Auto Path &amp; Check${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Bindings for autonomous field path drawing and checking whether a team ran an auto.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Auto Path Drawing (Match)<select id="bind-autoPathField" onchange="updateSeasonBinding('autoPathField', this.value)">${buildMetricOptionsHtml('match', b.autoPathField || '', ['field'])}</select></label>
@@ -8196,15 +8696,15 @@ setInterval(() =>{
         </div>
 
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Pit vs. Match Consistency</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Pit vs. Match Consistency${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Fields compared between Pit Scouting and Match Scouting to flag mismatches in Insights.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Drivetrain Type (Match/Pit)<select id="bind-drivetrainField" onchange="updateSeasonBinding('drivetrainField', this.value)">${buildMetricOptionsHtml('match', b.drivetrainField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Mechanism / Shooter (Match/Pit)<select id="bind-mechanismField" onchange="updateSeasonBinding('mechanismField', this.value)">${buildMetricOptionsHtml('match', b.mechanismField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Mechanism "None" Value<input type="text" value="${escHtml(b.mechanismNoneValue || '')}" oninput="updateSeasonBinding('mechanismNoneValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Mechanism / Shooter (Match/Pit)<select id="bind-mechanismField" onchange="updateSeasonBinding('mechanismField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.mechanismField || '', ['single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Mechanism "None" Value<input type="text" list="dl-mech-val" value="${escHtml(b.mechanismNoneValue || '')}" oninput="updateSeasonBinding('mechanismNoneValue', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Pit Can Score<select id="bind-pitCanScoreField" onchange="updateSeasonBinding('pitCanScoreField', this.value)">${buildMetricOptionsHtml('pit', b.pitCanScoreField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value)">${buildMetricOptionsHtml('pit', b.pitCapsField || '', ['multi', 'single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value<input type="text" value="${escHtml(b.pitPrimaryCapValue || '')}" oninput="updateSeasonBinding('pitPrimaryCapValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('pit', b.pitCapsField || '', ['multi', 'single', 'text'])}</select></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value<input type="text" list="dl-pitcaps-val" value="${escHtml(b.pitPrimaryCapValue || '')}" oninput="updateSeasonBinding('pitPrimaryCapValue', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Pit Max ${escHtml(endLbl)}<select id="bind-pitMaxClimbField" onchange="updateSeasonBinding('pitMaxClimbField', this.value)">${buildMetricOptionsHtml('pit', b.pitMaxClimbField || '', ['single', 'text'])}</select></label>
           </div>
         </div>
@@ -8212,21 +8712,21 @@ setInterval(() =>{
     } else if (seasonActiveTab === 'tuning') {
       bodyHtml = `
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Global OPR Blend Tuning</h3>
+          <h3 style="margin:0 0 0.25rem 0;">OPR Blend Tuning${scopeBadge('Global', true)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Controls how scouted scores blend with external metrics (TBA takes priority over Statbotics by default).</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.65rem; margin-bottom:0.75rem;">
-            <label style="font-size:0.82rem; margin:0;" title="Maximum fraction (0 to 1) of Derived OPR that comes from TBA/Statbotics instead of scouting.">Max TBA/SB Blend Share (0–1)<input id="gt-oprBlendMaxWeight" type="number" min="0" max="1" step="0.05" value="${escHtml(gt.oprBlendMaxWeight)}" oninput="updateGlobalTuningVal('oprBlendMaxWeight', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Number of official scouted matches before external blending reaches its max share.">Matches Until Max Blend<input id="gt-oprBlendRampMatches" type="number" min="1" step="1" value="${escHtml(gt.oprBlendRampMatches)}" oninput="updateGlobalTuningVal('oprBlendRampMatches', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Which external source to blend with scouting scores.">External Stats Priority<select id="gt-oprBlendSource" onchange="updateGlobalTuningVal('oprBlendSource', this.value)">
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(195px, 1fr)); gap:0.65rem; margin-bottom:0.75rem;">
+            <label style="font-size:0.82rem; margin:0;">Max TBA/SB Blend Share (0–1)<input id="gt-oprBlendMaxWeight" type="number" min="0" max="1" step="0.05" value="${escHtml(gt.oprBlendMaxWeight)}" oninput="updateGlobalTuningVal('oprBlendMaxWeight', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Max fraction from TBA/SB vs scouting.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Matches Until Max Blend<input id="gt-oprBlendRampMatches" type="number" min="1" step="1" value="${escHtml(gt.oprBlendRampMatches)}" oninput="updateGlobalTuningVal('oprBlendRampMatches', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Official matches before full external share.</small></label>
+            <label style="font-size:0.82rem; margin:0;">External Stats Priority<select id="gt-oprBlendSource" onchange="updateGlobalTuningVal('oprBlendSource', this.value)">
               <option value="tba_or_sb" ${gt.oprBlendSource === 'tba_or_sb' ? 'selected' : ''}>TBA or Statbotics</option>
               <option value="tba_only" ${gt.oprBlendSource === 'tba_only' ? 'selected' : ''}>TBA Only</option>
               <option value="sb_only" ${gt.oprBlendSource === 'sb_only' ? 'selected' : ''}>Statbotics Only</option>
               <option value="scouting_only" ${gt.oprBlendSource === 'scouting_only' ? 'selected' : ''}>Scouting Only</option>
             </select></label>
-            <label style="font-size:0.82rem; margin:0;" title="Linear ramps evenly; Square Root ramps faster in early matches.">Blend Ramp Curve<select id="gt-oprBlendCurve" onchange="updateGlobalTuningVal('oprBlendCurve', this.value)">
+            <label style="font-size:0.82rem; margin:0;">Blend Ramp Curve<select id="gt-oprBlendCurve" onchange="updateGlobalTuningVal('oprBlendCurve', this.value)">
               <option value="linear" ${gt.oprBlendCurve !== 'sqrt' ? 'selected' : ''}>Linear</option>
               <option value="sqrt" ${gt.oprBlendCurve === 'sqrt' ? 'selected' : ''}>Square Root</option>
-            </select></label>
+            </select><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Square Root ramps faster early on.</small></label>
           </div>
           <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.65rem;">
             <strong style="font-size:0.85rem; display:block; margin-bottom:0.35rem;">OPR Blend Preview</strong>
@@ -8234,7 +8734,7 @@ setInterval(() =>{
           </div>
         </div>
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Seasonal TBA COPR Keys</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Seasonal TBA COPR Keys${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Component OPR keys returned by The Blue Alliance for this game's Auto and Teleop split.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Auto COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.auto || []).join(', '))}" oninput="updateSeasonCoprKey('auto', this.value)" /></label>
@@ -8244,35 +8744,35 @@ setInterval(() =>{
           </div>
         </div>
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Trend &amp; Reliability</h3>
+          <h3 style="margin:0 0 0.25rem 0;">Trend &amp; Reliability${scopeBadge('Global', true)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">How recent matches are weighted for trend arrows and reliability percentage.</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;" title="Point difference between recent matches and overall average required to show an up/down arrow.">Trend Arrow Threshold (pts)<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Minimum official matches scouted before a trend arrow appears.">Min Matches for Trend<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="How many of the most recent matches are averaged for the trend comparison.">Recent Matches in Trend<input type="number" min="1" value="${escHtml(gt.trendWindow)}" oninput="updateGlobalTuningVal('trendWindow', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="How many recent matches receive extra weight in Reliability % and are checked for Auto-DNP problems.">Recent Matches Window<input type="number" min="0" value="${escHtml(gt.reliabilityRecentCount)}" oninput="updateGlobalTuningVal('reliabilityRecentCount', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Weight multiplier for matches inside the Recent Matches Window (e.g. 2 = count twice as much).">Recent Match Multiplier<input type="number" min="1" value="${escHtml(gt.reliabilityRecentWeight)}" oninput="updateGlobalTuningVal('reliabilityRecentWeight', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Maximum bonus points a 100% reliable team earns when using the Reliability slider on Picklist.">Max Reliability Slider Bonus<input type="number" min="0" value="${escHtml(gt.reliabilityBonusMax)}" oninput="updateGlobalTuningVal('reliabilityBonusMax', this.value)" /></label>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.65rem;">
+            <label style="font-size:0.82rem; margin:0;">Trend Arrow Threshold (pts)${scopeBadge('Season', false)}<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Diff needed for up/down arrow.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Min Matches for Trend<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Matches before trend arrow shows.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Recent Matches in Trend<input type="number" min="1" value="${escHtml(gt.trendWindow)}" oninput="updateGlobalTuningVal('trendWindow', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Window averaged for trend delta.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Recent Matches Window<input type="number" min="0" value="${escHtml(gt.reliabilityRecentCount)}" oninput="updateGlobalTuningVal('reliabilityRecentCount', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Used for Reliability % &amp; Auto-DNP.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Recent Match Multiplier<input type="number" min="1" value="${escHtml(gt.reliabilityRecentWeight)}" oninput="updateGlobalTuningVal('reliabilityRecentWeight', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Weight multiplier in recent window.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Max Reliability Slider Bonus<input type="number" min="0" value="${escHtml(gt.reliabilityBonusMax)}" oninput="updateGlobalTuningVal('reliabilityBonusMax', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Max pts at 100% reliability.</small></label>
           </div>
         </div>
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; Auto-DNP Rules</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Thresholds for auto-sorting teams into Defense and flagging Do Not Pick (hover any label for details).</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(195px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;" title="Teams with a defense score at or below this value (negative = fewer points allowed than median) can auto-sort into Defense.">Defense Auto-Sort Cutoff<input type="number" step="0.5" value="${escHtml(ps.defScoreCutoff ?? -5)}" oninput="updateSeasonPicklistVal('defScoreCutoff', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Number of problem matches inside the Recent Matches Window that triggers Auto-DNP.">Recent Problems for Auto-DNP<input type="number" min="1" value="${escHtml(gt.dnpProblemThreshold)}" oninput="updateGlobalTuningVal('dnpProblemThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Teams with weighted Reliability % below this value are flagged Auto-DNP.">Min Reliability % (Auto-DNP)<input type="number" min="0" max="100" value="${escHtml(gt.dnpReliabilityThreshold)}" oninput="updateGlobalTuningVal('dnpReliabilityThreshold', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Teams ranked at or above this Derived OPR rank are protected from being auto-sorted into Defense from stats alone.">Defense-Exempt Top Rank<input type="number" min="1" value="${escHtml(gt.top16Cutoff)}" oninput="updateGlobalTuningVal('top16Cutoff', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;" title="Non-defense teams ranked below this Derived OPR rank are automatically flagged DNP.">Auto-DNP Rank Cutoff<input type="number" min="1" value="${escHtml(gt.top32Cutoff)}" oninput="updateGlobalTuningVal('top32Cutoff', this.value)" /></label>
+          <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; Auto-DNP Rules${scopeBadge('Global', true)}</h3>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Thresholds for auto-sorting teams into Defense and flagging Do Not Pick.</p>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
+            <label style="font-size:0.82rem; margin:0;">Defense Auto-Sort Cutoff${scopeBadge('Season', false)}<input type="number" step="0.5" value="${escHtml(ps.defScoreCutoff ?? -5)}" oninput="updateSeasonPicklistVal('defScoreCutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Negative = fewer pts allowed than median.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Recent Problems for Auto-DNP<input type="number" min="1" value="${escHtml(gt.dnpProblemThreshold)}" oninput="updateGlobalTuningVal('dnpProblemThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Problem matches in recent window.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Min Reliability % (Auto-DNP)<input type="number" min="0" max="100" value="${escHtml(gt.dnpReliabilityThreshold)}" oninput="updateGlobalTuningVal('dnpReliabilityThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Below this % flags Auto-DNP.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Defense-Exempt Top Rank<input type="number" min="1" value="${escHtml(gt.top16Cutoff)}" oninput="updateGlobalTuningVal('top16Cutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Protected from stat-only Defense sort.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Auto-DNP Rank Cutoff<input type="number" min="1" value="${escHtml(gt.top32Cutoff)}" oninput="updateGlobalTuningVal('top32Cutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Non-defense teams below rank = DNP.</small></label>
           </div>
         </div>
         <div class="card">
-          <h3 style="margin:0 0 0.25rem 0;">Default Picklist Slider Weights</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Starting values for the Picklist sliders and Reset button.</p>
+          <h3 style="margin:0 0 0.25rem 0;">Default Picklist Slider Weights${scopeBadge('Global', true)}</h3>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Starting values for the Picklist sliders and Reset button (clamped 0.0–2.0).</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Default Scoring Weight<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Default Auto Weight<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.auto ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.auto', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Default Reliability Weight<input type="number" step="0.1" value="${escHtml(gt.defaultWeights?.rel ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.rel', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Scoring Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Auto Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.auto ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.auto', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Default Reliability Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.rel ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.rel', this.value)" /></label>
           </div>
         </div>
       `;
@@ -8281,10 +8781,10 @@ setInterval(() =>{
       const bMap = {
         maxClimb: { prop: 'endClimbField', types: ['single', 'text'] },
         reliability: { prop: 'problemsField', types: ['single', 'text'] },
-        driveSkill: { prop: 'driverSkillField', types: ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float'] },
-        speedAvg: { prop: 'speedField', types: ['slider', 'pos_int', 'int', 'num', 'number', 'double', 'float', 'single'] }
+        driveSkill: { prop: 'driverSkillField', types: _NUMERIC_METRIC_TYPES },
+        speedAvg: { prop: 'speedField', types: [..._NUMERIC_METRIC_TYPES, 'single'] }
       };
-      const lbRows = getOrderedLeaderboardCols().map(c => {
+      const lbRows = getOrderedLeaderboardCols(cfg).map(c => {
         const info = getLeaderboardColBindingInfo(c.key, cfg);
         const lbl = getLeaderboardColDisplayLabel(c, cfg);
         const isVisible = !hidden.has(c.key);
@@ -8297,36 +8797,34 @@ setInterval(() =>{
         const isCustom = Boolean(c.isCustom);
         const bindingCellHtml = isCustom
           ? `<div style="display:flex; flex-wrap:wrap; gap:0.3rem; align-items:center;">
-              <select onchange="updateSeasonCustomLeaderboardCol('${escHtml(c.key)}', 'field', this.value)" style="width:auto; max-width:170px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.field || '')}</select>
-              <select onchange="updateSeasonCustomLeaderboardCol('${escHtml(c.key)}', 'agg', this.value)" style="width:auto; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;">
+              <select data-col-key="${escHtml(c.key)}" onchange="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'field', this.value)" style="width:auto; max-width:170px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.4rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.field || '')}</select>
+              <select data-col-key="${escHtml(c.key)}" onchange="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'agg', this.value)" style="width:auto; margin:0; padding:0.25rem 1.85rem 0.25rem 0.4rem; font-size:0.8rem;">
                 <option value="avg" ${c.agg === 'avg' ? 'selected' : ''}>Avg</option>
                 <option value="max" ${c.agg === 'max' ? 'selected' : ''}>Max</option>
                 <option value="sum" ${c.agg === 'sum' ? 'selected' : ''}>Sum</option>
                 <option value="pct" ${c.agg === 'pct' ? 'selected' : ''}>% Match</option>
               </select>
-              ${c.agg === 'pct' ? `<input type="text" value="${escHtml(c.matchValue || '')}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol('${escHtml(c.key)}', 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />` : ''}
+              ${c.agg === 'pct' ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.matchValue || '')}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />` : ''}
             </div>`
           : (bindSpec
-            ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" onchange="updateSeasonBinding('${bindSpec.prop}', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
+            ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" data-bind-prop="${escHtml(bindSpec.prop)}" onchange="updateSeasonBinding(this.dataset.bindProp, this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
             : escHtml(info.sourceLabel));
         const labelCellHtml = isCustom
-          ? `<input type="text" value="${escHtml(c.label || '')}" placeholder="Column name" oninput="updateSeasonCustomLeaderboardCol('${escHtml(c.key)}', 'label', this.value)" style="width:130px; margin:0; padding:0.25rem 0.4rem; font-size:0.82rem;" /> <span class="badge" style="font-size:0.68rem;">Custom</span>`
+          ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.label || '')}" placeholder="Column name" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'label', this.value)" style="width:130px; margin:0; padding:0.25rem 0.4rem; font-size:0.82rem;" /> <span class="badge" style="font-size:0.68rem;">Custom</span>`
           : `<strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span>`;
         const isCore = c.key === 'num' || c.key === 'name';
         const actionBtn = isCore
           ? '<span class="muted" style="font-size:0.75rem;">Core</span>'
           : (isCustom
-            ? `<button type="button" class="btn btn-secondary btn-sm" onclick="deleteSeasonCustomLeaderboardCol('${escHtml(c.key)}')">Delete</button>`
-            : (isVisible
-              ? `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleSeasonLeaderboardCol('${escHtml(c.key)}', false)">Remove</button>`
-              : `<button type="button" class="btn btn-secondary btn-sm" onclick="toggleSeasonLeaderboardCol('${escHtml(c.key)}', true)">Restore</button>`));
+            ? `<button type="button" class="btn btn-secondary btn-sm" data-col-key="${escHtml(c.key)}" onclick="deleteSeasonCustomLeaderboardCol(this.dataset.colKey)">Delete</button>`
+            : '<span class="muted" style="font-size:0.75rem;">Built-in</span>');
         return `
           <tr style="border-bottom:1px solid var(--border); ${isVisible ? '' : 'opacity:0.65;'}">
             <td style="padding:0.45rem 0.5rem;">${labelCellHtml}</td>
             <td style="padding:0.45rem 0.5rem; font-size:0.82rem;">${bindingCellHtml}</td>
             <td style="padding:0.45rem 0.5rem;">${statusHtml}</td>
             <td style="padding:0.45rem 0.5rem; text-align:center;">
-              <input type="checkbox" class="season-lb-toggle" data-col-key="${escHtml(c.key)}" ${(isVisible && info.isBound) ? 'checked' : ''} ${(isCore || !info.isBound) ? 'disabled' : ''} onchange="toggleSeasonLeaderboardCol('${escHtml(c.key)}', this.checked)" style="width:auto; margin:0; cursor:${(isCore || !info.isBound) ? 'not-allowed' : 'pointer'};" />
+              <input type="checkbox" class="season-lb-toggle" data-col-key="${escHtml(c.key)}" ${(isVisible && info.isBound) ? 'checked' : ''} ${(isCore || !info.isBound) ? 'disabled' : ''} onchange="toggleSeasonLeaderboardCol(this.dataset.colKey, this.checked)" style="width:auto; margin:0; cursor:${(isCore || !info.isBound) ? 'not-allowed' : 'pointer'};" />
             </td>
             <td style="padding:0.45rem 0.5rem; text-align:right;">${actionBtn}</td>
           </tr>
@@ -8336,8 +8834,8 @@ setInterval(() =>{
         <div class="card">
           <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.65rem;">
             <div>
-              <h3 style="margin:0 0 0.2rem 0;">Leaderboard Columns &amp; Bindings</h3>
-              <p class="muted" style="font-size:0.82rem; margin:0;">Bind scouting/optional columns directly to Form Builder questions, add custom columns (appended last by default), or remove them for this season.</p>
+              <h3 style="margin:0 0 0.2rem 0;">Leaderboard Columns &amp; Bindings${scopeBadge('Season', false)}</h3>
+              <p class="muted" style="font-size:0.82rem; margin:0;">Bind scouting/optional columns directly to Form Builder questions, add custom columns (appended last by default), or toggle visibility using the checkboxes.</p>
             </div>
             <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
               <button type="button" class="btn btn-sm" onclick="addSeasonCustomLeaderboardCol()">+ Add Column</button>
@@ -8353,7 +8851,7 @@ setInterval(() =>{
                   <th style="padding:0.4rem 0.5rem;">Data Source / Binding</th>
                   <th style="padding:0.4rem 0.5rem;">Status</th>
                   <th style="padding:0.4rem 0.5rem; text-align:center;">Visible</th>
-                  <th style="padding:0.4rem 0.5rem; text-align:right;">Action</th>
+                  <th style="padding:0.4rem 0.5rem; text-align:right;">Type / Action</th>
                 </tr>
               </thead>
               <tbody>${lbRows}</tbody>
@@ -8362,12 +8860,14 @@ setInterval(() =>{
         </div>
       `;
     } else {
+      const endLblSim = getEndgameLabel(cfg);
+      const showAutoEndSim = isEndgameBound(cfg);
       bodyHtml = `
         <div class="card">
-          <h3 style="margin-top:0;">Simulation Mode Tuning</h3>
+          <h3 style="margin-top:0;">Simulation Mode Tuning${scopeBadge('Season', false)}</h3>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Ranges used when generating synthetic test matches in Sim Mode.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Auto Climb Chance (0–1)<input type="number" min="0" max="1" step="0.05" value="${escHtml(sim.autoClimbChance ?? 0.25)}" oninput="updateSeasonSimVal('autoClimbChance', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Throughput Divisor<input type="number" min="0.1" step="0.5" value="${escHtml(sim.pitThroughputDivisor ?? 14)}" oninput="updateSeasonSimVal('pitThroughputDivisor', this.value)" /></label>
+            ${showAutoEndSim ? `<label style="font-size:0.82rem; margin:0;">Auto ${escHtml(endLblSim)} Chance (0–1)<input type="number" min="0" max="1" step="0.05" value="${escHtml(sim.autoClimbChance ?? 0.25)}" oninput="updateSeasonSimVal('autoClimbChance', this.value)" /></label>` : ''}
             <label style="font-size:0.82rem; margin:0;">Auto Primary Min<input type="number" min="0" value="${escHtml(sim.autoPrimaryMin ?? 0)}" oninput="updateSeasonSimVal('autoPrimaryMin', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Auto Primary Max<input type="number" min="0" value="${escHtml(sim.autoPrimaryMax ?? 30)}" oninput="updateSeasonSimVal('autoPrimaryMax', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Teleop Primary Min<input type="number" min="0" value="${escHtml(sim.telePrimaryMin ?? 0)}" oninput="updateSeasonSimVal('telePrimaryMin', this.value)" /></label>
@@ -8381,10 +8881,11 @@ setInterval(() =>{
       <div class="card" style="margin-bottom:1rem;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.75rem;">
           <div>
-            <h2 style="margin:0 0 0.25rem 0;">Season Config</h2>
-            <p class="muted" style="font-size:0.86rem; margin:0;">Customize scoring rules, analytics field bindings, OPR blending, picklist cutoffs, and simulation defaults per season.</p>
+            <h2 style="margin:0 0 0.25rem 0;">Season Config <span id="season-dirty-badge" class="badge badge-warn" style="display:${seasonConfigDirty ? 'inline-block' : 'none'}; font-size:0.72rem; vertical-align:middle; margin-left:0.35rem;">Unsaved changes</span></h2>
+            <p class="muted" style="font-size:0.86rem; margin:0;">Customize scoring rules, analytics field bindings, OPR blending, picklist cutoffs, and simulation defaults per season. Press <code>Ctrl+S</code> to save.</p>
           </div>
           <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="exportSeasonConfigJSON()">Export JSON</button>
             <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0;">Import JSON <input type="file" id="season-import-file" accept=".json,application/json" onchange="importSeasonConfigJSON(this)" class="sr-only" /></label>
             <button type="button" class="btn btn-sm" onclick="saveSeasonConfigToD1()">Save Season Config</button>
           </div>
@@ -8435,11 +8936,15 @@ setInterval(() =>{
           : ((wrapper.global_tuning && typeof wrapper.global_tuning === 'object' && !Array.isArray(wrapper.global_tuning)) ? wrapper.global_tuning : null);
         const activeKey = typeof wrapper.activeSeason === 'string' ? wrapper.activeSeason.trim()
           : (typeof wrapper.active_season === 'string' ? wrapper.active_season.trim() : '');
+        const validSeasonKeyRe = /^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/;
         let summary = '';
         if (cfgsObj && Object.keys(cfgsObj).length) {
           const next = {};
           Object.entries(cfgsObj).forEach(([k, v]) => {
-            if (typeof k === 'string' && k.trim()) next[k.trim()] = mergeSeasonConfig(v);
+            const tk = typeof k === 'string' ? k.trim() : '';
+            if (tk && !_SEASON_FORBIDDEN_KEYS.has(tk) && validSeasonKeyRe.test(tk) && v && typeof v === 'object' && !Array.isArray(v)) {
+              next[tk] = mergeSeasonConfig(v);
+            }
           });
           if (!Object.keys(next).length) throw new Error('No valid season presets found in seasonConfigs.');
           seasonConfigs = next;
@@ -8448,18 +8953,25 @@ setInterval(() =>{
           if (gtObj) globalTuning = mergeGlobalTuning(gtObj);
           summary = `Imported ${Object.keys(next).length} season preset(s) (active: "${activeSeasonKey}"). Click Save Season Config to persist in D1.`;
         } else if (Array.isArray(wrapper.scoringRules) || wrapper.bindings || wrapper.tbaCoprKeys || wrapper.picklistSeasonal || wrapper.sim) {
-          const targetKey = (typeof wrapper.key === 'string' && wrapper.key.trim()) ? wrapper.key.trim() : activeSeasonKey;
-          seasonConfigs[targetKey] = mergeSeasonConfig(wrapper);
-          activeSeasonKey = targetKey;
+          const rawTargetKey = (typeof wrapper.key === 'string' && wrapper.key.trim()) ? wrapper.key.trim() : activeSeasonKey;
+          if (_SEASON_FORBIDDEN_KEYS.has(rawTargetKey) || !validSeasonKeyRe.test(rawTargetKey)) {
+            throw new Error('Invalid season key in imported JSON.');
+          }
+          seasonConfigs[rawTargetKey] = mergeSeasonConfig(wrapper);
+          activeSeasonKey = rawTargetKey;
           if (gtObj) globalTuning = mergeGlobalTuning(gtObj);
-          summary = `Imported season preset into "${targetKey}". Click Save Season Config to persist in D1.`;
+          summary = `Imported season preset into "${rawTargetKey}". Click Save Season Config to persist in D1.`;
         } else if (gtObj) {
           globalTuning = mergeGlobalTuning(gtObj);
           summary = 'Imported global tuning settings. Click Save Season Config to persist in D1.';
         } else {
           throw new Error('Unrecognized JSON format. Expected seasonConfigs, scoringRules/bindings, or globalTuning.');
         }
+        seasonTestSample = {};
+        applyLeaderboardColOrder();
+        markSeasonConfigDirty(true);
         persistSeasonCache();
+        if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
         if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
         renderSeasonConfig();
         refreshDependentViews();

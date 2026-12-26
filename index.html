@@ -4,11 +4,15 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#000000" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="FRC 806" />
   <title>The Brooklyn Blacksmiths — Scouting Platform</title>
   <link rel="manifest" href="/manifest.json" crossorigin="use-credentials" />
   <link rel="icon" type="image/png" href="/assets/frc806_logo.png" />
   <link rel="apple-touch-icon" sizes="512x512" href="/assets/icon-maskable-512.png" />
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
 
@@ -443,14 +447,14 @@
       <h2>Event Manager</h2>
       <p class="muted" style="font-size:0.9rem;">Select or add a TBA event by its exact event key (e.g., <code>2026nytr</code>).</p>
       <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-top:0.75rem;">
-        <select id="eventChooser" class="inline-control" onchange="onEventChange()" style="padding:0.4rem 0.6rem;" title="Active TBA Event"><option value="">-- No Event Selected --</option></select>
+        <select id="eventChooser" class="inline-control" onchange="onEventChange()" style="padding:0.4rem 2rem 0.4rem 0.6rem;" title="Active TBA Event"><option value="">-- No Event Selected --</option></select>
         <input id="newEventKeyInput" type="text" placeholder="Exact TBA key (e.g. 2026nytr)" style="width:220px; margin:0; padding:0.4rem 0.6rem;">
         <button class="btn btn-sm" onclick="addTBAEvent()">+ Add Event</button>
         <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteSelectedEvent()">Delete Event</button>
         <button class="btn btn-secondary btn-sm" onclick="enterSimMode()" title="Generate local-only synthetic match &amp; pit data for testing derived stats">Sim Test Data</button>
         <button class="btn btn-secondary btn-sm" id="toggle-lock-event-btn" onclick="toggleLockCurrentEvent()" title="Lock or unlock D1 writes for this event">Lock Event</button>
       </div>
-      <div id="addEventMsg" style="font-size:0.85rem; color:#f87171; margin-top:0.5rem;"></div>
+      <div id="addEventMsg" style="font-size:0.85rem; color:var(--red); margin-top:0.5rem;"></div>
       <div id="event-teams-readonly" style="margin-top:1rem;">
         <p class="muted" style="font-size:0.85rem;">No event selected yet. Add or select a TBA event above to view its teams.</p>
       </div>
@@ -694,8 +698,8 @@
   </div>
 </div>
 
-<script src="js/qr_code.js"></script>
-<script src="js/qr_decode.js"></script>
-<script src="js/app.js"></script>
+<script src="/js/qr_code.js"></script>
+<script src="/js/qr_decode.js"></script>
+<script src="/js/app.js"></script>
 </body>
 </html>

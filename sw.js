@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v54';
+const CACHE = 'frc806-v55';
 const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js'];
 const NON_CORE_ASSETS = [
@@ -20,9 +20,10 @@ function isCacheableResponse(res, pathname) {
   return true;
 }
 
-function isBadNetworkResponse(res, pathname) {
+function isBadNetworkResponse(res, pathname, isNav = false) {
   if (!res) return true;
-  if (res.status === 0 || res.type === 'opaque') return true;
+  if (isNav && res.type === 'opaqueredirect') return false;
+  if (res.status === 0 || res.type === 'opaque' || res.type === 'opaqueredirect') return true;
   if (res.status >= 500) return true;
   if (res.redirected && res.url && self.location && self.location.origin) {
     try {
@@ -54,19 +55,30 @@ function fetchWithTimeout(input, init, timeoutMs = FETCH_TIMEOUT_MS) {
 
 async function matchFromCache(request, isNav) {
   const c = await caches.open(CACHE).catch(() => null);
-  let cached = c ? await c.match(request) : null;
-  if (!cached) cached = await caches.match(request);
+  const matchOpts = { ignoreVary: true };
+  let pathname = '';
+  try {
+    pathname = new URL(typeof request === 'string' ? request : request.url).pathname;
+  } catch (_) {}
+  let cached = c ? await c.match(request, matchOpts) : null;
+  if (!cached) cached = await caches.match(request, matchOpts);
   if (cached) return cached;
+  if (pathname) {
+    cached = c ? await c.match(pathname, matchOpts) : null;
+    if (!cached) cached = await caches.match(pathname, matchOpts);
+    if (cached) return cached;
+  }
   if (isNav) {
+    const navOpts = { ignoreSearch: true, ignoreVary: true };
     if (c) {
-      cached = await c.match(request, { ignoreSearch: true })
-        || await c.match('/')
-        || await c.match('/index.html');
+      cached = await c.match(request, navOpts)
+        || await c.match('/', matchOpts)
+        || await c.match('/index.html', matchOpts);
       if (cached) return cached;
     }
-    cached = await caches.match(request, { ignoreSearch: true })
-      || await caches.match('/')
-      || await caches.match('/index.html');
+    cached = await caches.match(request, navOpts)
+      || await caches.match('/', matchOpts)
+      || await caches.match('/index.html', matchOpts);
     if (cached) return cached;
   }
   return null;
@@ -76,19 +88,26 @@ function putInCache(event, pathname, res) {
   if (!isCacheableResponse(res, pathname)) return;
   const clone = res.clone();
   const isRoot = pathname === '/' || pathname === '/index.html';
+  let hasSearch = false;
+  try {
+    hasSearch = Boolean(new URL(event.request.url).search);
+  } catch (_) {}
+  const cacheKey = hasSearch ? event.request : pathname;
   const putPromise = caches.open(CACHE).then(async c => {
     if (isRoot) {
       await c.put('/', clone.clone());
       await c.put('/index.html', clone);
     } else {
-      await c.put(event.request, clone);
+      await c.put(cacheKey, clone);
     }
   }).catch(() => {});
   if (event.waitUntil) event.waitUntil(putPromise);
 }
 
 async function fetchAndCacheAsset(cache, asset) {
-  const fetchOpts = IMAGE_RE.test(asset) ? { cache: 'no-cache' } : { cache: 'reload' };
+  const fetchOpts = IMAGE_RE.test(asset)
+    ? { cache: 'no-cache', credentials: 'same-origin' }
+    : { cache: 'reload', credentials: 'same-origin' };
   const res = await fetchWithTimeout(asset, fetchOpts, 8000);
   if (!isCacheableResponse(res, asset)) {
     throw new Error(`Uncacheable response for ${asset} (status ${res ? res.status : 'none'})`);
@@ -136,7 +155,13 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   if (e.request.cache === 'only-if-cached' && e.request.mode !== 'same-origin') return;
   const url = new URL(e.request.url);
-  if (url.origin !== self.location.origin || url.pathname === '/api' || url.pathname.startsWith('/api/') || url.pathname.startsWith('/cdn-cgi/')) return;
+  if (
+    url.origin !== self.location.origin
+    || url.pathname === '/sw.js'
+    || url.pathname === '/api'
+    || url.pathname.startsWith('/api/')
+    || url.pathname.startsWith('/cdn-cgi/')
+  ) return;
   const isNav = e.request.mode === 'navigate';
   const isImage = IMAGE_RE.test(url.pathname);
   const isCode = isNav || CODE_RE.test(url.pathname) || url.pathname === '/';
@@ -145,7 +170,7 @@ self.addEventListener('fetch', e => {
     e.respondWith(
       matchFromCache(e.request, false).then(cached => {
         if (cached) return cached;
-        return fetchWithTimeout(e.request, { cache: 'no-cache' }).then(res => {
+        return fetchWithTimeout(e.request, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
           putInCache(e, url.pathname, res);
           return res;
         }).catch(() => offlineResponse());
@@ -154,15 +179,42 @@ self.addEventListener('fetch', e => {
     return;
   }
 
+  if (isNav) {
+    e.respondWith((async () => {
+      if (self.navigator && self.navigator.onLine === false) {
+        const offlineCached = await matchFromCache(e.request, true).catch(() => null);
+        if (offlineCached) return offlineCached;
+      }
+      try {
+        const res = await fetchWithTimeout(e.request.url, {
+          credentials: 'same-origin',
+          redirect: 'manual',
+          cache: 'no-cache'
+        });
+        if (isBadNetworkResponse(res, url.pathname, true)) {
+          const cached = await matchFromCache(e.request, true).catch(() => null);
+          if (cached) return cached;
+          return res;
+        }
+        putInCache(e, url.pathname, res);
+        return res;
+      } catch (_) {
+        const cached = await matchFromCache(e.request, true).catch(() => null);
+        return cached || offlineResponse();
+      }
+    })());
+    return;
+  }
+
   e.respondWith(
     fetchWithTimeout(e.request, isCode ? { cache: 'no-cache' } : undefined).then(async res => {
-      if (isBadNetworkResponse(res, url.pathname)) {
-        const cached = await matchFromCache(e.request, isNav).catch(() => null);
+      if (isBadNetworkResponse(res, url.pathname, false)) {
+        const cached = await matchFromCache(e.request, false).catch(() => null);
         if (cached) return cached;
         return res;
       }
       putInCache(e, url.pathname, res);
       return res;
-    }).catch(() => matchFromCache(e.request, isNav).then(r => r || offlineResponse()).catch(() => offlineResponse()))
+    }).catch(() => matchFromCache(e.request, false).then(r => r || offlineResponse()).catch(() => offlineResponse()))
   );
 });

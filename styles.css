@@ -176,8 +176,8 @@
     }
     .btn-secondary:not(:disabled):hover { border-color: var(--muted); background: var(--surface); }
     .btn-sm { padding: 0.35rem 0.7rem; font-size: 0.8rem; }
-    .inline-control { width: auto; margin: 0; }
-    #roleSelect { padding: 0.25rem 0.5rem; font-size: 0.8rem; }
+    .inline-control { width: auto; max-width: 100%; margin: 0; }
+    #roleSelect { padding: 0.25rem 1.85rem 0.25rem 0.5rem; font-size: 0.8rem; }
     .sr-only {
       position: absolute;
       width: 1px;
@@ -206,6 +206,7 @@
       -webkit-appearance: none;
       appearance: none;
       cursor: pointer;
+      max-width: 100%;
       padding-right: 2rem;
       background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238a8f98' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
       background-repeat: no-repeat;
@@ -236,7 +237,7 @@
     input:disabled, select:disabled, textarea:disabled {
       opacity: 0.55;
       cursor: not-allowed;
-      background: var(--surface-2);
+      background-color: var(--surface-2);
     }
 
     /* Canvas Scouting */
