@@ -71,19 +71,33 @@
     defaultWeights: { opr: 1, auto: 0, rel: 0 }
   };
 
+  const _SEASON_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+  const _SCORING_NUMERIC_TYPES = ['counter', 'pos_int', 'pos_dec', 'int', 'num', 'number', 'double', 'float', 'slider'];
+  const _NUMERIC_METRIC_TYPES = ['pos_int', 'pos_dec', 'int', 'num', 'number', 'double', 'float', 'slider', 'range'];
+
   function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
   }
+  function sanitizeObjMap(raw) {
+    const out = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    Object.entries(raw).forEach(([k, v]) => {
+      if (typeof k === 'string' && k && !_SEASON_FORBIDDEN_KEYS.has(k)) {
+        out[k] = v;
+      }
+    });
+    return out;
+  }
   function normalizeRankedTask(t, idx) {
-    if (!t || typeof t !== 'object') return null;
+    if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
     const rawId = String(t.id || `task_${idx + 1}`).trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
-    const id = rawId && /^[a-zA-Z0-9_-]{1,40}$/.test(rawId) ? rawId : `task_${idx + 1}`;
+    const id = (rawId && !_SEASON_FORBIDDEN_KEYS.has(rawId) && /^[a-zA-Z0-9_-]{1,40}$/.test(rawId)) ? rawId : `task_${idx + 1}`;
     const ranks = {};
     if (t.ranks && typeof t.ranks === 'object' && !Array.isArray(t.ranks)) {
       Object.entries(t.ranks).forEach(([k, v]) => {
         const cleanK = String(k || '').trim();
         const n = Number(v);
-        if (cleanK && cleanK !== '__proto__' && cleanK !== 'constructor' && cleanK !== 'prototype' && Number.isFinite(n)) {
+        if (cleanK && !_SEASON_FORBIDDEN_KEYS.has(cleanK) && Number.isFinite(n)) {
           ranks[cleanK] = n;
         }
       });
@@ -102,31 +116,48 @@
   }
   function mergeSeasonConfig(raw) {
     const base = deepClone(DEFAULT_SEASON_2026);
-    if (!raw || typeof raw !== 'object') return base;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
     if (typeof raw.label === 'string' && raw.label.trim()) base.label = raw.label.trim();
     if (Array.isArray(raw.scoringRules)) {
-      base.scoringRules = raw.scoringRules.map((r, i) => ({
-        id: String(r?.id || `rule_${i + 1}`),
-        label: String(r?.label || r?.field || `Rule ${i + 1}`),
-        phase: r?.phase === 'auto' ? 'auto' : 'teleop',
-        field: String(r?.field || ''),
-        type: r?.type === 'option_map' ? 'option_map' : 'per_unit',
-        weight: Number.isFinite(Number(r?.weight)) ? Number(r.weight) : 1,
-        optionPoints: (r?.optionPoints && typeof r.optionPoints === 'object' && !Array.isArray(r.optionPoints)) ? { ...r.optionPoints } : {}
-      }));
+      base.scoringRules = raw.scoringRules.map((r, i) => {
+        const cleanOpts = {};
+        if (r?.optionPoints && typeof r.optionPoints === 'object' && !Array.isArray(r.optionPoints)) {
+          Object.entries(r.optionPoints).forEach(([k, v]) => {
+            const cleanK = String(k || '').trim();
+            const n = Number(v);
+            if (cleanK && !_SEASON_FORBIDDEN_KEYS.has(cleanK) && Number.isFinite(n)) cleanOpts[cleanK] = n;
+          });
+        }
+        return {
+          id: String(r?.id || `rule_${i + 1}`),
+          label: String(r?.label || r?.field || `Rule ${i + 1}`),
+          phase: r?.phase === 'auto' ? 'auto' : 'teleop',
+          field: String(r?.field || ''),
+          type: r?.type === 'option_map' ? 'option_map' : 'per_unit',
+          weight: Number.isFinite(Number(r?.weight)) ? Number(r.weight) : 1,
+          optionPoints: cleanOpts
+        };
+      });
     }
-    if (raw.bindings && typeof raw.bindings === 'object') {
-      base.bindings = { ...base.bindings, ...raw.bindings };
+    const rawB = (raw.bindings && typeof raw.bindings === 'object' && !Array.isArray(raw.bindings)) ? sanitizeObjMap(raw.bindings) : null;
+    if (rawB) {
+      base.bindings = { ...base.bindings, ...rawB };
     }
     // Migrate legacy single climb/endgame bindings into rankedTasks[] when absent.
-    const rawB = (raw.bindings && typeof raw.bindings === 'object') ? raw.bindings : null;
     if (Array.isArray(raw.rankedTasks)) {
       const seenIds = new Set();
       base.rankedTasks = [];
       raw.rankedTasks.forEach((t, i) => {
         const norm = normalizeRankedTask(t, i);
-        if (!norm || seenIds.has(norm.id)) return;
-        seenIds.add(norm.id);
+        if (!norm) return;
+        let uniqueId = norm.id;
+        let suffix = 2;
+        while (seenIds.has(uniqueId)) {
+          const suffixStr = `_${suffix++}`;
+          uniqueId = norm.id.slice(0, Math.max(1, 40 - suffixStr.length)) + suffixStr;
+        }
+        norm.id = uniqueId;
+        seenIds.add(uniqueId);
         base.rankedTasks.push(norm);
       });
     } else if (rawB && ['endClimbField', 'autoClimbField', 'endgameLabel', 'climbRanks', 'pitMaxClimbField'].some(k => Object.hasOwn(rawB, k))) {
@@ -154,17 +185,17 @@
     ]) {
       delete base.bindings[oldKey];
     }
-    if (raw.tbaCoprKeys && typeof raw.tbaCoprKeys === 'object') {
-      base.tbaCoprKeys = { ...base.tbaCoprKeys, ...raw.tbaCoprKeys };
+    if (raw.tbaCoprKeys && typeof raw.tbaCoprKeys === 'object' && !Array.isArray(raw.tbaCoprKeys)) {
+      base.tbaCoprKeys = { ...base.tbaCoprKeys, ...sanitizeObjMap(raw.tbaCoprKeys) };
       if (Array.isArray(raw.tbaCoprKeys.auto)) base.tbaCoprKeys.auto = raw.tbaCoprKeys.auto.map(k => String(k || '').trim()).filter(Boolean);
       if (Array.isArray(raw.tbaCoprKeys.teleop)) base.tbaCoprKeys.teleop = raw.tbaCoprKeys.teleop.map(k => String(k || '').trim()).filter(Boolean);
     }
-    if (raw.picklistSeasonal && typeof raw.picklistSeasonal === 'object') {
-      base.picklistSeasonal = { ...base.picklistSeasonal, ...raw.picklistSeasonal };
+    if (raw.picklistSeasonal && typeof raw.picklistSeasonal === 'object' && !Array.isArray(raw.picklistSeasonal)) {
+      base.picklistSeasonal = { ...base.picklistSeasonal, ...sanitizeObjMap(raw.picklistSeasonal) };
     }
     delete base.picklistSeasonal.climbBonusPerRank;
-    if (raw.sim && typeof raw.sim === 'object') {
-      base.sim = { ...base.sim, ...raw.sim };
+    if (raw.sim && typeof raw.sim === 'object' && !Array.isArray(raw.sim)) {
+      base.sim = { ...base.sim, ...sanitizeObjMap(raw.sim) };
     }
     delete base.sim.autoClimbChance;
     delete base.sim.pitThroughputDivisor;
@@ -173,12 +204,12 @@
       const mapped = raw.hiddenLeaderboardCols
         .map(k => String(k || '').trim())
         .map(k => (k === 'maxClimb' ? (hasClimbTask ? 'task_climb' : '') : k))
-        .filter(Boolean);
+        .filter(k => k && !_SEASON_FORBIDDEN_KEYS.has(k));
       base.hiddenLeaderboardCols = [...new Set(mapped)];
     }
     if (Array.isArray(raw.customLeaderboardCols)) {
       base.customLeaderboardCols = raw.customLeaderboardCols
-        .filter(c => c && typeof c === 'object' && typeof c.key === 'string' && c.key.trim())
+        .filter(c => c && typeof c === 'object' && !Array.isArray(c) && typeof c.key === 'string' && c.key.trim() && !_SEASON_FORBIDDEN_KEYS.has(c.key.trim()))
         .map(c => ({
           key: c.key.trim(),
           label: String(c.label || c.field || 'Custom').trim(),
@@ -191,10 +222,10 @@
   }
   function mergeGlobalTuning(raw) {
     const base = deepClone(DEFAULT_GLOBAL_TUNING);
-    if (!raw || typeof raw !== 'object') return base;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
     Object.keys(base).forEach(k => {
       if (k === 'defaultWeights') return;
-      if (raw[k] !== undefined && raw[k] !== null && raw[k] !== '') {
+      if (Object.hasOwn(raw, k) && raw[k] !== undefined && raw[k] !== null && raw[k] !== '') {
         if (typeof base[k] === 'number') {
           const n = Number(raw[k]);
           if (Number.isFinite(n)) base[k] = n;
@@ -203,8 +234,9 @@
         }
       }
     });
-    if (raw.defaultWeights && typeof raw.defaultWeights === 'object') {
+    if (raw.defaultWeights && typeof raw.defaultWeights === 'object' && !Array.isArray(raw.defaultWeights)) {
       ['opr', 'auto', 'rel'].forEach(wk => {
+        if (!Object.hasOwn(raw.defaultWeights, wk)) return;
         const n = Number(raw.defaultWeights[wk]);
         if (Number.isFinite(n)) base.defaultWeights[wk] = n;
       });
@@ -219,13 +251,17 @@
     const cachedKey = localStorage.getItem('frc806_active_season');
     const cachedCfg = lsGetJson('frc806_season_configs', null);
     const cachedGt = lsGetJson('frc806_global_tuning', null);
-    if (cachedCfg && typeof cachedCfg === 'object' && Object.keys(cachedCfg).length) {
-      seasonConfigs = {};
-      Object.entries(cachedCfg).forEach(([k, v]) => { seasonConfigs[k] = mergeSeasonConfig(v); });
+    if (cachedCfg && typeof cachedCfg === 'object' && !Array.isArray(cachedCfg) && Object.keys(cachedCfg).length) {
+      const next = {};
+      Object.entries(cachedCfg).forEach(([k, v]) => {
+        const tk = typeof k === 'string' ? k.trim() : '';
+        if (tk && !_SEASON_FORBIDDEN_KEYS.has(tk)) next[tk] = mergeSeasonConfig(v);
+      });
+      if (Object.keys(next).length) seasonConfigs = next;
     }
-    if (cachedKey && seasonConfigs[cachedKey]) activeSeasonKey = cachedKey;
-    else if (!seasonConfigs[activeSeasonKey]) activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
-    if (cachedGt && typeof cachedGt === 'object') globalTuning = mergeGlobalTuning(cachedGt);
+    if (cachedKey && Object.hasOwn(seasonConfigs, cachedKey)) activeSeasonKey = cachedKey;
+    else if (!Object.hasOwn(seasonConfigs, activeSeasonKey)) activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
+    if (cachedGt && typeof cachedGt === 'object' && !Array.isArray(cachedGt)) globalTuning = mergeGlobalTuning(cachedGt);
   } catch (_) {}
 
   function persistSeasonCache() {
@@ -236,11 +272,14 @@
     } catch (_) {}
   }
   function getActiveSeasonConfig() {
-    if (!seasonConfigs || typeof seasonConfigs !== 'object') seasonConfigs = { '2026': deepClone(DEFAULT_SEASON_2026) };
-    if (!seasonConfigs[activeSeasonKey]) {
+    if (!seasonConfigs || typeof seasonConfigs !== 'object' || Array.isArray(seasonConfigs)) seasonConfigs = { '2026': deepClone(DEFAULT_SEASON_2026) };
+    if (!Object.hasOwn(seasonConfigs, activeSeasonKey)) {
       const firstKey = Object.keys(seasonConfigs)[0];
       if (firstKey) activeSeasonKey = firstKey;
-      else seasonConfigs['2026'] = deepClone(DEFAULT_SEASON_2026);
+      else {
+        activeSeasonKey = '2026';
+        seasonConfigs['2026'] = deepClone(DEFAULT_SEASON_2026);
+      }
     }
     return seasonConfigs[activeSeasonKey] || DEFAULT_SEASON_2026;
   }
@@ -278,8 +317,6 @@
   let _savedSeasonSnapJson = '';
   let _savedGlobalSnap = null;
   let _savedGlobalSnapJson = '';
-  const _SEASON_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-  const _NUMERIC_METRIC_TYPES = ['pos_int', 'pos_dec', 'int', 'num', 'number', 'double', 'float', 'slider', 'range'];
 
   function _stableJson(val) {
     try { return JSON.stringify(val); } catch (_) { return ''; }
@@ -301,9 +338,10 @@
   function getSeasonSectionDirtyMap() {
     if (!_savedSeasonSnap) captureSeasonSnapshot();
     const curCfg = getActiveSeasonConfig();
-    const savedCfg = _savedSeasonSnap?.seasonConfigs?.[activeSeasonKey] || null;
+    const savedCfgs = _savedSeasonSnap?.seasonConfigs || {};
+    const savedCfg = Object.hasOwn(savedCfgs, activeSeasonKey) ? savedCfgs[activeSeasonKey] : null;
     const curKeys = Object.keys(seasonConfigs || {});
-    const savedKeys = Object.keys(_savedSeasonSnap?.seasonConfigs || {});
+    const savedKeys = Object.keys(savedCfgs);
     const curB = curCfg.bindings || {};
     const savedB = savedCfg?.bindings || {};
     const curTasks = getRankedTasks(curCfg);
@@ -386,7 +424,7 @@
   captureSeasonSnapshot();
   captureGlobalSnapshot();
   function getFirstNumericMatchMetric() {
-    const numSet = new Set(_NUMERIC_METRIC_TYPES);
+    const numSet = new Set(_SCORING_NUMERIC_TYPES);
     const found = scoutingMetrics.find(m => m && m.target === 'match' && numSet.has(m.type) && m.name);
     return found ? found.name : '';
   }
@@ -407,10 +445,11 @@
     setSlider('pw-auto', 'pw-auto-val', clampW(dw.auto, 0));
     setSlider('pw-rel', 'pw-rel-val', clampW(dw.rel, 0));
   }
+  applyDefaultPicklistSliders();
   function buildFieldDatalistHtml(id, target, fieldName) {
     if (!fieldName) return '';
     const metric = scoutingMetrics.find(m => m && m.target === target && m.name === fieldName);
-    const opts = Array.isArray(metric?.options) ? metric.options : [];
+    const opts = Array.isArray(metric?.opts) ? metric.opts : (Array.isArray(metric?.options) ? metric.options : []);
     if (!opts.length) return '';
     return `<datalist id="${escHtml(id)}">${opts.map(o => `<option value="${escHtml(o)}"></option>`).join('')}</datalist>`;
   }
@@ -541,7 +580,7 @@
     refreshDependentViews();
   }
   function switchActiveSeason(newKey) {
-    if (!newKey || !seasonConfigs[newKey]) return;
+    if (!newKey || !Object.hasOwn(seasonConfigs, newKey)) return;
     activeSeasonKey = newKey;
     seasonTestSample = {};
     applyLeaderboardColOrder();
@@ -561,7 +600,7 @@
       showGlobalError('Invalid season key. Use letters, numbers, spaces, _ or - (max 64 chars).');
       return;
     }
-    if (seasonConfigs[key]) {
+    if (Object.hasOwn(seasonConfigs, key)) {
       showGlobalError(`Season "${key}" already exists.`);
       return;
     }
@@ -586,7 +625,7 @@
       showGlobalError('Invalid season key. Use letters, numbers, spaces, _ or - (max 64 chars).');
       return;
     }
-    if (seasonConfigs[key]) {
+    if (Object.hasOwn(seasonConfigs, key)) {
       showGlobalError(`Season "${key}" already exists.`);
       return;
     }
@@ -617,7 +656,7 @@
     seasonConfigs[activeSeasonKey] = deepClone(DEFAULT_SEASON_2026);
     seasonTestSample = {};
     applyLeaderboardColOrder();
-    markSeasonConfigDirty(false);
+    markSeasonConfigDirty(true);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     renderSeasonConfig();
@@ -686,6 +725,9 @@
       rule.optionPoints = parseKvMap(val, false);
     } else {
       rule[prop] = val;
+      if (prop === 'type' && rule.field) {
+        delete seasonTestSample[rule.field];
+      }
     }
     markSeasonConfigDirty(true);
     persistSeasonCache();
@@ -738,9 +780,13 @@
     } else {
       task[prop] = String(val || '').trim();
     }
+    if (prop === 'label') {
+      const titleEl = document.querySelector(`.season-task-card[data-task-idx="${idx}"] .season-task-title`);
+      if (titleEl) titleEl.textContent = task.label || task.id;
+    }
     markSeasonConfigDirty(true);
     persistSeasonCache();
-    if (prop === 'autoField' || prop === 'endField' || prop === 'pitField') {
+    if (prop === 'autoField' || prop === 'endField' || prop === 'pitField' || prop === 'label') {
       if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
     }
     refreshDependentViews();
@@ -944,7 +990,7 @@
                     <option value="auto" ${r.phase === 'auto' ? 'selected' : ''}>Auto</option>
                     <option value="teleop" ${r.phase !== 'auto' ? 'selected' : ''}>Teleop</option>
                   </select></td>
-                  <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:190px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : _NUMERIC_METRIC_TYPES)}</select></td>
+                  <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'field', this.value)" style="width:auto; max-width:190px; margin:0;">${buildMetricOptionsHtml('match', r.field || '', r.type === 'option_map' ? ['single', 'multi', 'text'] : _SCORING_NUMERIC_TYPES)}</select></td>
                   <td style="padding:0.4rem 0.3rem;"><select onchange="updateSeasonScoringRule(${i}, 'type', this.value)" style="width:auto; margin:0;">
                     <option value="per_unit" ${r.type !== 'option_map' ? 'selected' : ''}>Per Unit</option>
                     <option value="option_map" ${r.type === 'option_map' ? 'selected' : ''}>Option Map</option>
@@ -976,11 +1022,11 @@
         ? rankedTasks.map((t, idx) => `
           <div class="season-task-card" data-task-idx="${idx}" style="border:1px solid var(--border); border-radius:8px; padding:0.75rem; background:var(--surface-2); margin-bottom:0.65rem;">
             <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.5rem; flex-wrap:wrap;">
-              <strong style="font-size:0.88rem;">${escHtml(t.label || t.id)} <span class="muted" style="font-weight:400; font-size:0.76rem;">(${escHtml(t.id)})</span></strong>
+              <strong style="font-size:0.88rem;"><span class="season-task-title">${escHtml(t.label || t.id)}</span> <span class="muted" style="font-weight:400; font-size:0.76rem;">(${escHtml(t.id)})</span></strong>
               <button type="button" class="btn btn-secondary btn-sm" onclick="deleteSeasonRankedTask(${idx})">Delete Task</button>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:0.65rem;">
-              <label style="font-size:0.82rem; margin:0;">Task Label<input type="text" value="${escHtml(t.label || '')}" placeholder="Climb, Hang, Barge, Trap" onchange="updateSeasonRankedTask(${idx}, 'label', this.value); renderSeasonConfig();" /></label>
+              <label style="font-size:0.82rem; margin:0;">Task Label<input type="text" value="${escHtml(t.label || '')}" placeholder="Climb, Hang, Barge, Trap" oninput="updateSeasonRankedTask(${idx}, 'label', this.value)" onchange="renderSeasonConfig();" /></label>
               <label style="font-size:0.82rem; margin:0;">Endgame / Match Field<select onchange="updateSeasonRankedTask(${idx}, 'endField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', t.endField || '', ['single', 'text'])}</select></label>
               <label style="font-size:0.82rem; margin:0;">Auto Field (optional)<select onchange="updateSeasonRankedTask(${idx}, 'autoField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', t.autoField || '', ['single', 'text'])}</select></label>
               <label style="font-size:0.82rem; margin:0;">Pit Max Field (optional)<select onchange="updateSeasonRankedTask(${idx}, 'pitField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('pit', t.pitField || '', ['single', 'text'])}</select></label>
@@ -1001,7 +1047,7 @@
             <h3 style="margin:0;">Scouting OPR Scoring Rules</h3>
             <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonScoringRule()">+ Add Rule</button>
           </div>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.65rem 0;">Group rules by game piece (e.g. <code>Coral</code>, <code>Algae</code>, <code>Endgame</code>). Option Map supports both single-choice and multi-select checkboxes (sums all selected options).</p>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.65rem 0;">Add one rule per scored action (e.g. Auto Fuel, Teleop Fuel, Endgame Climb). Option Map supports both single-choice and multi-select checkboxes (sums all selected options).</p>
           <div style="margin-bottom:0.85rem;">${rulesHtml}</div>
           <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.75rem;">
             <strong style="font-size:0.88rem;">Test Calculation Preview</strong>
@@ -1095,6 +1141,9 @@
         const bindSpec = bMap[c.key];
         const isCustom = Boolean(c.isCustom);
         const isTask = Boolean(c.isRankedTask);
+        const taskAutoNote = (isTask && !c.task?.endField && c.task?.autoField)
+          ? `<small class="muted" style="display:block; margin-top:0.15rem;">Auto: ${escHtml(c.task.autoField)}</small>`
+          : '';
         const bindingCellHtml = isCustom
           ? `<div style="display:flex; flex-wrap:wrap; gap:0.3rem; align-items:center;">
               <select data-col-key="${escHtml(c.key)}" onchange="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'field', this.value)" style="width:auto; max-width:170px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.4rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.field || '')}</select>
@@ -1107,7 +1156,7 @@
               ${c.agg === 'pct' ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.matchValue || '')}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />` : ''}
             </div>`
           : (isTask
-            ? `<select class="season-lb-bind" data-task-idx="${c.taskIdx}" onchange="updateSeasonRankedTask(Number(this.dataset.taskIdx), 'endField', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.task?.endField || '', ['single', 'text'])}</select>`
+            ? `<div><select class="season-lb-bind" data-task-idx="${c.taskIdx}" onchange="updateSeasonRankedTask(Number(this.dataset.taskIdx), 'endField', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.task?.endField || '', ['single', 'text'])}</select>${taskAutoNote}</div>`
             : (bindSpec
               ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" data-bind-prop="${escHtml(bindSpec.prop)}" onchange="updateSeasonBinding(this.dataset.bindProp, this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
               : escHtml(info.sourceLabel)));
@@ -1236,13 +1285,16 @@
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
           throw new Error('Config JSON must be an object.');
         }
-        const wrapper = (raw.seasonConfig && typeof raw.seasonConfig === 'object' && !Array.isArray(raw.seasonConfig)) ? raw.seasonConfig : raw;
-        const cfgsObj = (wrapper.seasonConfigs && typeof wrapper.seasonConfigs === 'object' && !Array.isArray(wrapper.seasonConfigs))
+        const isPlainObj = v => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+        const wrapper = isPlainObj(raw.seasonConfig) ? raw.seasonConfig : raw;
+        const cfgsObj = isPlainObj(wrapper.seasonConfigs)
           ? wrapper.seasonConfigs
-          : ((wrapper.season_configs && typeof wrapper.season_configs === 'object' && !Array.isArray(wrapper.season_configs)) ? wrapper.season_configs : null);
-        const gtObj = (wrapper.globalTuning && typeof wrapper.globalTuning === 'object' && !Array.isArray(wrapper.globalTuning))
+          : (isPlainObj(wrapper.season_configs) ? wrapper.season_configs : null);
+        const gtObj = isPlainObj(wrapper.globalTuning)
           ? wrapper.globalTuning
-          : ((wrapper.global_tuning && typeof wrapper.global_tuning === 'object' && !Array.isArray(wrapper.global_tuning)) ? wrapper.global_tuning : null);
+          : (isPlainObj(wrapper.global_tuning)
+            ? wrapper.global_tuning
+            : (isPlainObj(raw.globalTuning) ? raw.globalTuning : (isPlainObj(raw.global_tuning) ? raw.global_tuning : null)));
         const activeKey = typeof wrapper.activeSeason === 'string' ? wrapper.activeSeason.trim()
           : (typeof wrapper.active_season === 'string' ? wrapper.active_season.trim() : '');
         const validSeasonKeyRe = /^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/;
@@ -1251,14 +1303,14 @@
           const next = {};
           Object.entries(cfgsObj).forEach(([k, v]) => {
             const tk = typeof k === 'string' ? k.trim() : '';
-            if (tk && !_SEASON_FORBIDDEN_KEYS.has(tk) && validSeasonKeyRe.test(tk) && v && typeof v === 'object' && !Array.isArray(v)) {
+            if (tk && !_SEASON_FORBIDDEN_KEYS.has(tk) && validSeasonKeyRe.test(tk) && isPlainObj(v)) {
               next[tk] = mergeSeasonConfig(v);
             }
           });
           if (!Object.keys(next).length) throw new Error('No valid season presets found in seasonConfigs.');
           seasonConfigs = next;
-          if (activeKey && seasonConfigs[activeKey]) activeSeasonKey = activeKey;
-          else if (!seasonConfigs[activeSeasonKey]) activeSeasonKey = Object.keys(seasonConfigs)[0];
+          if (activeKey && Object.hasOwn(seasonConfigs, activeKey)) activeSeasonKey = activeKey;
+          else if (!Object.hasOwn(seasonConfigs, activeSeasonKey)) activeSeasonKey = Object.keys(seasonConfigs)[0];
           const gtNote = gtObj ? ' (Global Config unchanged — import in Global Config if needed.)' : '';
           summary = `Imported ${Object.keys(next).length} season preset(s) (active: "${activeSeasonKey}"). Click Save Season Config to persist in D1.${gtNote}`;
         } else if (Array.isArray(wrapper.scoringRules) || wrapper.bindings || wrapper.tbaCoprKeys || wrapper.picklistSeasonal || wrapper.sim) {
@@ -1377,7 +1429,7 @@
 
   function resetGlobalConfigToDefault() {
     globalTuning = deepClone(DEFAULT_GLOBAL_TUNING);
-    markGlobalConfigDirty(false);
+    markGlobalConfigDirty(true);
     persistSeasonCache();
     if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
     renderGlobalConfig();

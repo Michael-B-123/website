@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v69';
+const CACHE = 'frc806-v70';
 const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js', '/js/config.js', '/js/analytics.js', '/js/admin.js'];
 const NON_CORE_ASSETS = [
@@ -110,20 +110,40 @@ function putInCache(event, pathname, res, attachWaitUntil = true) {
   return putPromise;
 }
 
-async function fetchAndCacheAsset(cache, asset) {
+async function fetchValidAsset(asset) {
   const fetchOpts = IMAGE_RE.test(asset)
     ? { cache: 'no-cache', credentials: 'same-origin' }
     : { cache: 'reload', credentials: 'same-origin' };
   const res = await fetchWithTimeout(asset, fetchOpts, 8000);
   if (!isCacheableResponse(res, asset)) {
+    if (res && res.body && typeof res.body.cancel === 'function') {
+      res.body.cancel().catch(() => {});
+    }
     throw new Error(`Uncacheable response for ${asset} (status ${res ? res.status : 'none'})`);
   }
+  const buf = await res.arrayBuffer();
+  const headers = new Headers(res.headers);
+  headers.delete('content-encoding');
+  headers.delete('content-length');
+  return new Response(buf, {
+    status: res.status,
+    statusText: res.statusText,
+    headers
+  });
+}
+
+async function putAssetInCache(cache, asset, res) {
   if (asset === '/' || asset === '/index.html') {
     await cache.put('/', res.clone());
     await cache.put('/index.html', res);
     return;
   }
   await cache.put(asset, res);
+}
+
+async function fetchAndCacheAsset(cache, asset) {
+  const res = await fetchValidAsset(asset);
+  await putAssetInCache(cache, asset, res);
 }
 
 self.addEventListener('message', e => {
@@ -137,13 +157,14 @@ self.addEventListener('install', e => {
   e.waitUntil(
     (async () => {
       const existed = await caches.has(CACHE).catch(() => false);
-      const cache = await caches.open(CACHE);
-      const coreResults = await Promise.allSettled(CORE_ASSETS.map(asset => fetchAndCacheAsset(cache, asset)));
+      const coreResults = await Promise.allSettled(CORE_ASSETS.map(async asset => ({ asset, res: await fetchValidAsset(asset) })));
       const coreFailure = coreResults.find(r => r.status === 'rejected');
       if (coreFailure) {
         if (!existed) await caches.delete(CACHE).catch(() => {});
         throw coreFailure.reason;
       }
+      const cache = await caches.open(CACHE);
+      await Promise.all(coreResults.map(r => putAssetInCache(cache, r.value.asset, r.value.res)));
       await Promise.allSettled(NON_CORE_ASSETS.map(asset => fetchAndCacheAsset(cache, asset)));
     })()
   );

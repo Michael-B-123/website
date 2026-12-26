@@ -43,6 +43,17 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
   }
+  function escJsAttr(str) {
+    const s = String(str ?? '')
+      .replace(/\\/g, '\\\\')
+      .replace(/'/g, "\\'")
+      .replace(/"/g, '\\"')
+      .replace(/\r/g, '\\r')
+      .replace(/\n/g, '\\n')
+      .replace(/\u2028/g, '\\u2028')
+      .replace(/\u2029/g, '\\u2029');
+    return escHtml(s);
+  }
   function downloadBlob(content, filename, mimeType) {
     const blob = new Blob([content], { type: mimeType });
     const url = URL.createObjectURL(blob);
@@ -174,8 +185,19 @@
       return String(lbl || '').trim().toUpperCase();
     }
     const s = String(m || '').trim().toUpperCase();
-    const pMatch = s.match(/^P(\d+)$/);
-    if (pMatch) return 'SF' + pMatch[1] + '-1';
+    if (!s) return '';
+    const qm = s.match(/^(?:QM|Q)0*(\d+)$/);
+    if (qm) return 'Q' + String(parseInt(qm[1], 10));
+    const pr = s.match(/^PR0*(\d+)$/);
+    if (pr) return 'PR' + String(parseInt(pr[1], 10));
+    const pMatch = s.match(/^P0*(\d+)$/);
+    if (pMatch) return 'SF' + String(parseInt(pMatch[1], 10)) + '-1';
+    const finalAlias = s.match(/^F0*1-0*(\d+)$/);
+    if (finalAlias) return 'F' + String(parseInt(finalAlias[1], 10));
+    const finalSimple = s.match(/^F0*(\d+)$/);
+    if (finalSimple) return 'F' + String(parseInt(finalSimple[1], 10));
+    const elim = s.match(/^(EF|QF|SF|F)0*(\d+)-0*(\d+)$/);
+    if (elim) return elim[1] + String(parseInt(elim[2], 10)) + '-' + String(parseInt(elim[3], 10));
     return s;
   }
   function compareTbaMatches(a, b) {
@@ -307,12 +329,15 @@
     lsSetJson('frc806_cache_scout_' + ev, matchEntries);
     lsSetJson('frc806_cache_pit_' + ev, pitEntries);
   }
+  let _scoutingDataMutationSeq = 0;
+  let authSessionExpired = false;
+  let isCachedOfflineSession = false;
   function clearAllScoutingEventCaches() {
     try {
       const toRemove = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && (k.startsWith('frc806_cache_scout_') || k.startsWith('frc806_cache_pit_') || k.startsWith('frc806_cache_picklist_') || k.startsWith('frc806_cache_teams_') || k === 'frc806_cache_schedule')) {
+        if (k && (k.startsWith('frc806_cache_scout_') || k.startsWith('frc806_cache_pit_') || k.startsWith('frc806_cache_picklist_') || k.startsWith('frc806_cache_teams_') || k.startsWith('frc806_cache_matches_') || k === 'frc806_cache_schedule')) {
           toRemove.push(k);
         }
       }
@@ -451,14 +476,22 @@
       menu.style.right = 'auto';
     }
   }
+  function closeAllNavGroups() {
+    document.querySelectorAll('.nav-group.open').forEach(g => {
+      g.classList.remove('open');
+      const t = g.querySelector('.nav-toggle');
+      if (t) t.setAttribute('aria-expanded', 'false');
+    });
+  }
   function toggleNavGroup(btn, e) {
     if (e) e.stopPropagation();
     const grp = btn?.closest('.nav-group');
     if (!grp) return;
     const wasOpen = grp.classList.contains('open');
-    document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
+    closeAllNavGroups();
     if (!wasOpen) {
       grp.classList.add('open');
+      if (btn) btn.setAttribute('aria-expanded', 'true');
       clampNavMenuToViewport(grp);
     }
   }
@@ -467,7 +500,7 @@
   });
   document.addEventListener('click', e => {
     if (!e.target?.closest?.('.nav-group')) {
-      document.querySelectorAll('.nav-group.open').forEach(g => g.classList.remove('open'));
+      closeAllNavGroups();
     }
   });
 
@@ -487,7 +520,7 @@
     if (!target) return;
     document.querySelectorAll('.view').forEach(v =>v.classList.remove('active'));
     document.querySelectorAll('.nav-btn').forEach(b =>b.classList.remove('active'));
-    document.querySelectorAll('.nav-group.open').forEach(g =>g.classList.remove('open'));
+    closeAllNavGroups();
     target.classList.add('active');
     const navBtn = btn || Array.from(document.querySelectorAll('#mainNav .nav-btn')).find(b =>(b.getAttribute('onclick') || '').includes(`'${id}'`));
     if (navBtn) {
@@ -539,7 +572,10 @@
     currentUserEmail = user.email || '';
     currentUserName = user.name || (user.email ? user.email.split('@')[0] : 'Member');
     currentUserRole = user.role || 'scout';
+    isCachedOfflineSession = Boolean(user._fromCache);
+    authSessionExpired = Boolean(user._authExpired);
     if (!user._fromCache) {
+      authSessionExpired = false;
       lsSetJson('frc806_cached_user', { email: currentUserEmail, name: currentUserName, role: currentUserRole });
     }
 
@@ -575,6 +611,7 @@
 
     if (typeof renderAdmin === 'function') renderAdmin();
     if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
+    if (typeof updateNetworkStatus === 'function') updateNetworkStatus(isOffline);
     if (isOfflineOrCached) {
       const sel = document.getElementById('eventChooser');
       const cachedSettings = lsGetJson('frc806_cache_settings', null);
@@ -608,10 +645,23 @@
           teams.push(...cachedTeams);
           if (typeof renderTeams === 'function') renderTeams();
         }
+        const cachedMatches = lsGetJson('frc806_cache_scout_' + cachedEv, null);
+        if (Array.isArray(cachedMatches)) {
+          matchEntries.length = 0;
+          matchEntries.push(...cachedMatches);
+        }
+        const cachedPits = lsGetJson('frc806_cache_pit_' + cachedEv, null);
+        if (Array.isArray(cachedPits)) {
+          pitEntries.length = 0;
+          pitEntries.push(...cachedPits);
+        }
+        if (typeof hydrateOfflineQueueIntoEntries === 'function') hydrateOfflineQueueIntoEntries(cachedEv);
+        rebuildTeamAutoHistory();
       }
       switchView(initialView);
-      if (typeof restoreActiveEvent === 'function') restoreActiveEvent().catch(() => {});
-      if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
+      const cachedOpts = authSessionExpired ? { cachedOnly: true } : undefined;
+      if (typeof restoreActiveEvent === 'function') restoreActiveEvent(cachedOpts).catch(() => {});
+      if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule(cachedOpts);
     } else {
       if (typeof restoreActiveEvent === 'function') await restoreActiveEvent();
       if (typeof loadPublishedSchedule === 'function') loadPublishedSchedule();
@@ -622,10 +672,10 @@
     }
   }
 
-  function continueOfflineWithCachedUser() {
+  function continueOfflineWithCachedUser(isAuthExpired = false) {
     const cachedUser = lsGetJson('frc806_cached_user', null);
     if (cachedUser && cachedUser.email) {
-      applyAuthenticatedSession({ ...cachedUser, _fromCache: true });
+      applyAuthenticatedSession({ ...cachedUser, _fromCache: true, _authExpired: Boolean(isAuthExpired) });
     }
   }
 
@@ -669,10 +719,11 @@
         return;
       }
       if (statusEl) {
-        statusEl.textContent = 'Sign in with your team email through Cloudflare Access to open the scouting platform.';
+        statusEl.innerHTML = 'Sign in with your team email through Cloudflare Access to open the scouting platform.<br/>' +
+          '<button type="button" class="btn btn-sm" style="margin-top:0.6rem;" onclick="reloadToSignIn()">Reload to Sign In with Cloudflare Access</button>';
       }
       if (isManualRetry && errEl) {
-        errEl.textContent = 'No active Cloudflare Access session detected. Refresh the page to sign in through Cloudflare Access, or click "Retry Session Check".';
+        errEl.textContent = 'No active Cloudflare Access session detected. Click "Reload to Sign In with Cloudflare Access" or "Retry Session Check".';
         errEl.style.display = 'block';
       }
     } catch (err) {
@@ -689,7 +740,7 @@
         const isNetOrRedirect = isAuthExpired || (!isHttpStatus && /load failed|failed to fetch|networkerror|abort/i.test(rawMsg));
         if (isNetOrRedirect) {
           const offlineBtn = (cachedUser && cachedUser.email)
-            ? ' <button type="button" class="btn btn-secondary btn-sm" style="margin-top:0.5rem;" onclick="continueOfflineWithCachedUser()">Continue Offline (Cached)</button>'
+            ? ` <button type="button" class="btn btn-secondary btn-sm" style="margin-top:0.5rem;" onclick="continueOfflineWithCachedUser(${isAuthExpired ? 'true' : 'false'})">Continue Offline (Cached)</button>`
             : '';
           errEl.innerHTML = `${escHtml(rawMsg)} — Your Cloudflare Access session may have expired (or you are offline).<br/>` +
             '<button type="button" class="btn btn-sm" style="margin-top:0.5rem;" onclick="reloadToSignIn()">Reload to Sign In with Cloudflare Access</button>' +
@@ -707,7 +758,8 @@
   }
 
   async function logout() {
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (offlineNow) {
       if (!confirm('You appear to be offline. Logging out now will clear local caches and you will need internet to sign back in. Continue?')) {
         return;
       }
@@ -732,8 +784,25 @@
       ]);
     }
     clearAllScoutingEventCaches();
+    ['frc806_cache_settings', 'frc806_active_event', 'frc806_season_configs', 'frc806_active_season', 'frc806_global_tuning', 'frc806_cached_user'].forEach(lsRemove);
     isLoggedIn = false;
-    lsRemove('frc806_cached_user');
+    isCachedOfflineSession = false;
+    authSessionExpired = false;
+    if (offlineNow) {
+      const mainNav = document.getElementById('mainNav');
+      if (mainNav) mainNav.style.display = 'none';
+      document.querySelectorAll('.auth-only').forEach(el => { el.style.display = 'none'; });
+      ['userBadge', 'logoutBtn', 'roleSelect', 'confirmRoleBtn'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+      });
+      switchView('login');
+      const statusEl = document.getElementById('auth-status-msg');
+      if (statusEl) statusEl.textContent = 'Signed out locally while offline. Reconnect to the internet and reload to sign in with Cloudflare Access.';
+      const errEl = document.getElementById('auth-error-msg');
+      if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+      return;
+    }
     window.location.href = '/cdn-cgi/access/logout';
   }
 
@@ -888,6 +957,7 @@
         silent: true
       });
       const savedId = res && res.id !== undefined && res.id !== null ? res.id : null;
+      authSessionExpired = false;
       updateNetworkStatus(false);
       showFormMsg(msgId, `✓ ${label} for Team ${safeTeam} saved to D1!`, false, true);
       return { ok: true, savedId, queueId: null, queued: false };
@@ -905,8 +975,12 @@
         showFormMsg(msgId, String(err?.message || ('Failed to save ' + label.toLowerCase() + '.')), true, false);
         return { ok: false, savedId: null, queueId: null, queued: false };
       }
+      if (err?.isAuthExpired || err?.status === 401) {
+        authSessionExpired = true;
+      }
       const queueId = enqueueOfflineItem(url, payload);
-      const reasonNote = err?.isAuthExpired ? 'Session expired' : 'Network unavailable';
+      updateNetworkStatus(isOffline);
+      const reasonNote = (err?.isAuthExpired || err?.status === 401) ? 'Session expired' : 'Network unavailable';
       showFormMsg(msgId, `${reasonNote} — ${label} for Team ${safeTeam} saved to offline queue!`, false, true);
       return { ok: true, savedId: null, queueId, queued: true };
     }
@@ -953,7 +1027,9 @@
       if (!activeEvent) { showFormMsg('match-msg', 'No active event configured. Ask an Admin to select an event in Event Manager.', true); return; }
       if (!validateScoutingForm('custom-scouting-metrics', 'match-msg')) return;
       const rawMatchVal = document.getElementById('matchNumSelect').value.trim().toUpperCase();
-      const matchVal = /^\d+$/.test(rawMatchVal) ? ('Q' + rawMatchVal) : rawMatchVal;
+      const matchVal = /^\d+$/.test(rawMatchVal)
+        ? ('Q' + String(parseInt(rawMatchVal, 10)))
+        : (typeof normalizeMatchLabel === 'function' ? normalizeMatchLabel(rawMatchVal) : rawMatchVal);
       const posVal = document.getElementById('matchPosSelect').value;
       const teamSel = document.getElementById('matchTeamSelect');
       let team = teamSel.value;
@@ -1002,6 +1078,7 @@
         team, url: '/api/scout', msgId: 'match-msg', label: 'Match report', payload
       });
       if (!sub.ok) return;
+      _scoutingDataMutationSeq++;
       if (!simMode && (document.getElementById('eventChooser')?.value || '').trim() === activeEvent) {
         matchEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, match: matchVal, team, pos: posVal, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
         saveScoutingEventCache(activeEvent);
@@ -1009,9 +1086,18 @@
         refreshDependentViews();
       }
       resetFormFields('custom-scouting-metrics');
-      const mMatch = matchVal.match(/^([A-Z]+)(\d+)$/);
-      if (mMatch) {
-        const nextMatch = mMatch[1] + (parseInt(mMatch[2], 10) + 1);
+      let nextMatch = '';
+      const simpleM = matchVal.match(/^([A-Z]+)(\d+)$/);
+      const elimM = matchVal.match(/^(SF|QF|EF)(\d+)-(\d+)$/);
+      const finalM = matchVal.match(/^(F)(\d+)-(\d+)$/);
+      if (simpleM) {
+        nextMatch = simpleM[1] + (parseInt(simpleM[2], 10) + 1);
+      } else if (elimM) {
+        nextMatch = elimM[1] + (parseInt(elimM[2], 10) + 1) + '-' + elimM[3];
+      } else if (finalM) {
+        nextMatch = finalM[1] + finalM[2] + '-' + (parseInt(finalM[3], 10) + 1);
+      }
+      if (nextMatch) {
         const mInput = document.getElementById('matchNumSelect');
         if (mInput) mInput.value = nextMatch;
         if (typeof syncMatchTeamFromTBA === 'function') {
@@ -1051,6 +1137,7 @@
         team, url: '/api/pit', msgId: 'pit-msg', label: 'Pit report', payload
       });
       if (!sub.ok) return;
+      _scoutingDataMutationSeq++;
       if (!simMode && (document.getElementById('eventChooser')?.value || '').trim() === activeEvent) {
         pitEntries.unshift({ id: sub.savedId, submissionId, queueId: sub.queueId, eventKey: activeEvent, team, scout: currentUserName || 'Scout', scoutEmail: currentUserEmail || '', time: new Date(nowMs).toLocaleTimeString(), createdAtMs: nowMs, details });
         saveScoutingEventCache(activeEvent);
@@ -1143,6 +1230,7 @@ async function deleteMatchEntry(i) {
   } else if (entry) {
     removeQueuedEntry('/api/scout', entry);
   }
+  _scoutingDataMutationSeq++;
   const curIdx = matchEntries.indexOf(entry);
   if (curIdx !== -1) matchEntries.splice(curIdx, 1);
   saveScoutingEventCache((document.getElementById('eventChooser')?.value || '').trim());
@@ -1156,6 +1244,7 @@ async function deletePitEntry(i) {
   } else if (entry) {
     removeQueuedEntry('/api/pit', entry);
   }
+  _scoutingDataMutationSeq++;
   const curIdx = pitEntries.indexOf(entry);
   if (curIdx !== -1) pitEntries.splice(curIdx, 1);
   saveScoutingEventCache((document.getElementById('eventChooser')?.value || '').trim());
@@ -1165,6 +1254,7 @@ function openDeleteAllModal() {
   document.getElementById('delete-all-modal').style.display = 'flex';
 }
 function resetLocalScoutingState() {
+  _scoutingDataMutationSeq++;
   matchEntries.length = 0;
   pitEntries.length = 0;
   publishedAssignments = [];
@@ -1206,7 +1296,9 @@ function editScoutingEntry(kind, idx, detailRowId) {
   const isTr = row.tagName === 'TR';
   row.style.display = isTr ? 'table-row' : 'block';
   const d = normalizeDetails(entry.details);
-  const colSpan = rowId.startsWith('ins-') ? 9 : (kind === 'pit' ? 4 : 6);
+  const colSpan = rowId.startsWith('ins-')
+    ? (8 + (typeof getActiveRankedTasks === 'function' ? getActiveRankedTasks().length : 1))
+    : (kind === 'pit' ? 4 : 6);
   const scopeKey = rowId.startsWith('ins-') ? `ins-${kind}-${idx}` : `${kind}-${idx}`;
   const containerId = `edit-form-${scopeKey}`;
   const targetMetrics = scoutingMetrics.map((m, i) =>({ m, i })).filter(x =>x.m.target === kind);
@@ -1216,14 +1308,14 @@ function editScoutingEntry(kind, idx, detailRowId) {
   const errId = `edit-err-${scopeKey}`;
   const innerHtml = `
     <div id="${errId}" style="display:none; padding:0.55rem 0.75rem; border-radius:6px; margin-bottom:0.5rem; font-size:0.84rem;"></div>
-    <div id="${containerId}" data-entry-id="${escHtml(entry.id ?? '')}" data-queue-id="${escHtml(entry.queueId ?? '')}" style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.85rem; margin-bottom:0.65rem;">
+    <div id="${containerId}" data-entry-id="${escHtml(entry.id ?? '')}" data-queue-id="${escHtml(entry.queueId ?? '')}" data-submission-id="${escHtml(entry.submissionId ?? '')}" style="background:var(--surface); border:1px solid var(--border); border-radius:8px; padding:0.85rem; margin-bottom:0.65rem;">
       ${targetMetrics.map(({ m, i }) => renderFieldHTML({ ...m, target: kind }, `edit-${scopeKey}-${i}`, containerId)).join('')}
       ${extraFields.length ? `<div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.5rem; margin-top:0.5rem;">
         ${extraFields.map(([k, v], fi) => `<div><label class="muted" style="font-size:0.75rem; display:block;">${escHtml(k)}</label><input type="text" data-edit-key="${escHtml(k)}" data-edit-is-array="${Array.isArray(v) ? '1' : '0'}" id="edit-${scopeKey}-extra-${fi}" value="${escHtml(Array.isArray(v) ? v.join(', ') : String(v ?? ''))}" style="margin:0; padding:0.3rem 0.5rem; font-size:0.84rem;" /></div>`).join('')}
       </div>` : ''}
     </div>
     <div style="display:flex; gap:0.4rem;">
-      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx}, '${escHtml(rowId)}')">Save Changes</button>
+      <button class="btn btn-sm" onclick="saveEditedEntry('${kind}', ${idx}, '${escJsAttr(rowId)}')">Save Changes</button>
       <button class="btn btn-secondary btn-sm" onclick="${rowId.startsWith('ins-') ? 'renderInsights()' : 'renderScoutingData()'}">Cancel</button>
     </div>`;
   row.innerHTML = isTr ? `<td colspan="${colSpan}" style="padding:0.85rem;">${innerHtml}</td>` : innerHtml;
@@ -1323,9 +1415,18 @@ async function saveEditedEntry(kind, idx, rowId) {
   if (!container) return;
   const entryIdAttr = container.dataset.entryId || '';
   const queueIdAttr = container.dataset.queueId || '';
-  const entry = (entryIdAttr ? list.find(e => String(e.id) === entryIdAttr) : null)
-    || (queueIdAttr ? list.find(e => e.queueId === queueIdAttr) : null)
-    || list[idx];
+  const submissionIdAttr = container.dataset.submissionId || '';
+  const hasIdentityAttr = Boolean(entryIdAttr || queueIdAttr || submissionIdAttr);
+  let entry = (entryIdAttr ? list.find(e => e.id !== null && e.id !== undefined && String(e.id) === entryIdAttr) : null)
+    || (queueIdAttr ? list.find(e => e.queueId && String(e.queueId) === queueIdAttr) : null)
+    || (submissionIdAttr ? list.find(e => e.submissionId && String(e.submissionId) === submissionIdAttr) : null);
+  if (!entry) {
+    if (hasIdentityAttr) {
+      showFormMsg(errId, 'This entry was refreshed or removed in the background. Please click Cancel and reopen Edit.', true);
+      return;
+    }
+    entry = list[idx];
+  }
   if (!entry) return;
   if (!validateScoutingForm(containerId, errId)) return;
   const updated = collectFormDetails(containerId);
@@ -1345,23 +1446,31 @@ async function saveEditedEntry(kind, idx, rowId) {
       await apiFetch(kind === 'pit' ? '/api/pit' : '/api/scout', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: entry.id, data_json: JSON.stringify(updated) })
+        body: JSON.stringify({ id: entry.id, data_json: JSON.stringify(updated) }),
+        silent: true
       });
     } else if (!simMode && typeof getOfflineQueue === 'function') {
       const targetUrl = kind === 'pit' ? '/api/pit' : '/api/scout';
       const ev = (entry.eventKey || document.getElementById('eventChooser')?.value || '').trim();
       const q = getOfflineQueue().map(item =>
         removeMatchingQueueItem(item, targetUrl, ev, entry)
-          ? { ...item, body: { ...item.body, data_json: JSON.stringify(updated) } }
+          ? { ...item, editRev: (item.editRev || 0) + 1, body: { ...item.body, data_json: JSON.stringify(updated) } }
           : item
       );
       saveOfflineQueue(q);
     }
+    _scoutingDataMutationSeq++;
     entry.details = updated;
     saveScoutingEventCache((entry.eventKey || document.getElementById('eventChooser')?.value || '').trim());
     if (kind === 'match') rebuildTeamAutoHistory();
     refreshDependentViews();
-  } catch (_) {}
+  } catch (err) {
+    if (err?.isAuthExpired || err?.status === 401) {
+      authSessionExpired = true;
+      updateNetworkStatus(isOffline);
+    }
+    showFormMsg(errId, String(err?.message || 'Failed to save changes.'), true);
+  }
 }
 function renderScoutingData() {
   const mt = document.getElementById('data-match-tbody');
@@ -1485,7 +1594,7 @@ renderScoutingData();
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#94a3b8';
       ctx.font = '11px sans-serif';
-      const label = getActiveSeasonConfig().label || 'Field';
+      const label = (typeof getActiveSeasonConfig === 'function' ? getActiveSeasonConfig().label : '') || 'Field';
       ctx.fillText(rebuiltFieldImgError ? `${label} image unavailable offline.` : `Loading ${label} Image...`, 14, h / 2);
     }
   }
@@ -1618,9 +1727,17 @@ renderScoutingData();
 
   async function hydrateOfflineQueueFromIdb() {
     try {
-      const legacyRaw = localStorage.getItem('frc806_offline_queue');
-      const lsRevRaw = localStorage.getItem('frc806_offline_queue_rev');
-      const lsEnv = legacyRaw ? _unwrapQueueEnvelope(JSON.parse(legacyRaw), lsRevRaw) : { rev: -1, items: [] };
+      let legacyRaw = null;
+      let lsRevRaw = null;
+      let lsParsed = null;
+      try {
+        legacyRaw = localStorage.getItem('frc806_offline_queue');
+        lsRevRaw = localStorage.getItem('frc806_offline_queue_rev');
+        if (legacyRaw) lsParsed = JSON.parse(legacyRaw);
+      } catch (_) {
+        lsParsed = null;
+      }
+      const lsEnv = lsParsed !== null ? _unwrapQueueEnvelope(lsParsed, lsRevRaw) : { rev: -1, items: [] };
       const [idbRaw, idbRevRaw] = await Promise.all([
         idbGet(IDB_QUEUE_KEY),
         idbGet(IDB_QUEUE_REV_KEY)
@@ -1659,7 +1776,7 @@ renderScoutingData();
         await idbSet(IDB_QUEUE_KEY, finalItems);
         await idbSet(IDB_QUEUE_REV_KEY, finalRev);
       }
-      if (finalRev > lsEnv.rev || (legacyRaw && !Array.isArray(JSON.parse(legacyRaw)))) {
+      if (finalRev > lsEnv.rev || (legacyRaw && !Array.isArray(lsParsed))) {
         try {
           localStorage.setItem('frc806_offline_queue', JSON.stringify(finalItems));
           localStorage.setItem('frc806_offline_queue_rev', String(finalRev));
@@ -1689,10 +1806,26 @@ renderScoutingData();
     const nextRev = Math.max(Date.now(), _offlineQueueRev + 1);
     _offlineQueueCache = clean;
     _offlineQueueRev = nextRev;
+    const serialized = JSON.stringify(clean);
+    let lsSaved = false;
     try {
-      localStorage.setItem('frc806_offline_queue', JSON.stringify(clean));
+      localStorage.setItem('frc806_offline_queue', serialized);
       localStorage.setItem('frc806_offline_queue_rev', String(nextRev));
-    } catch (_) {}
+      lsSaved = true;
+    } catch (_) {
+      // Attempt to free disposable event caches if localStorage quota is full
+      clearAllScoutingEventCaches();
+      try {
+        localStorage.setItem('frc806_offline_queue', serialized);
+        localStorage.setItem('frc806_offline_queue_rev', String(nextRev));
+        lsSaved = true;
+      } catch (_) {
+        lsSaved = false;
+      }
+    }
+    if (!lsSaved && clean.length > 0 && typeof showGlobalError === 'function') {
+      showGlobalError('Browser storage is full — offline queue kept in IndexedDB only. Sync or export via QR soon.');
+    }
     idbSet(IDB_QUEUE_KEY, clean).catch(() => {});
     idbSet(IDB_QUEUE_REV_KEY, nextRev).catch(() => {});
     updateNetworkStatus(isOffline);
@@ -1733,17 +1866,61 @@ renderScoutingData();
         // Re-check item still exists in live queue (may have been deleted/edited mid-sync)
         const liveItem = getOfflineQueue().find(x => x?.clientId === item?.clientId);
         if (!liveItem) continue;
+        const sentEditRev = liveItem.editRev || 0;
+        const sentDataJson = liveItem.body?.data_json;
         try {
-          await apiFetch(liveItem.url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(liveItem.body),
-            silent: true
-          });
-          completedIds.add(liveItem.clientId);
-          if (liveItem.url === '/api/scout') syncedMatches++;
-          else if (liveItem.url === '/api/pit') syncedPits++;
-          if (liveItem.body && liveItem.body.team_num) syncedTeams.push('Team ' + liveItem.body.team_num);
+          let syncedId = liveItem._syncedId !== undefined && liveItem._syncedId !== null ? liveItem._syncedId : null;
+          if (syncedId !== null) {
+            await apiFetch(liveItem.url, {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: syncedId, data_json: sentDataJson }),
+              silent: true
+            });
+          } else {
+            const resData = await apiFetch(liveItem.url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(liveItem.body),
+              silent: true
+            });
+            if (resData && resData.id !== undefined && resData.id !== null) syncedId = resData.id;
+          }
+          authSessionExpired = false;
+          // Check whether the scout edited this queued entry while the request was in flight
+          const afterItem = getOfflineQueue().find(x => x?.clientId === liveItem.clientId);
+          const editedInFlight = Boolean(
+            afterItem && ((afterItem.editRev || 0) !== sentEditRev || afterItem.body?.data_json !== sentDataJson)
+          );
+          if (editedInFlight && syncedId !== null) {
+            const putRev = afterItem.editRev || 0;
+            const putDataJson = afterItem.body?.data_json;
+            try {
+              await apiFetch(liveItem.url, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ id: syncedId, data_json: putDataJson }),
+                silent: true
+              });
+              const afterPut = getOfflineQueue().find(x => x?.clientId === liveItem.clientId);
+              if (afterPut && ((afterPut.editRev || 0) !== putRev || afterPut.body?.data_json !== putDataJson)) {
+                saveOfflineQueue(getOfflineQueue().map(x => x?.clientId === liveItem.clientId ? { ...x, _syncedId: syncedId } : x));
+              } else {
+                completedIds.add(liveItem.clientId);
+              }
+            } catch (putErr) {
+              if (putErr?.isAuthExpired || putErr?.status === 401) authSessionExpired = true;
+              // Persist server row id so the next sync retries via PUT instead of duplicating/losing edits
+              saveOfflineQueue(getOfflineQueue().map(x => x?.clientId === liveItem.clientId ? { ...x, _syncedId: syncedId } : x));
+            }
+          } else {
+            completedIds.add(liveItem.clientId);
+          }
+          if (completedIds.has(liveItem.clientId)) {
+            if (liveItem.url === '/api/scout') syncedMatches++;
+            else if (liveItem.url === '/api/pit') syncedPits++;
+            if (liveItem.body && liveItem.body.team_num) syncedTeams.push('Team ' + liveItem.body.team_num);
+          }
         } catch (err) {
           const isAuthOrNet = Boolean(
             err?.isNetworkError
@@ -1752,6 +1929,9 @@ renderScoutingData();
             || err?.status === 401
           );
           if (isAuthOrNet) {
+            if (err?.isAuthExpired || err?.status === 401) {
+              authSessionExpired = true;
+            }
             // Stop loop immediately — session expired, captive portal, or offline
             break;
           }
@@ -1825,16 +2005,22 @@ renderScoutingData();
   const _scoutingEtags = { scout: {}, pit: {} };
   let isPollingScoutingData = false;
   async function pollD1ScoutingData() {
-    if (document.hidden || !isLoggedIn || !navigator.onLine || simMode || isSyncingOfflineQueue || isPollingScoutingData) return;
+    if (document.hidden || !isLoggedIn || !navigator.onLine || simMode || authSessionExpired || isSyncingOfflineQueue || isPollingScoutingData) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (!ev) return;
+    const startSeq = _scoutingDataMutationSeq;
     isPollingScoutingData = true;
     try {
       const fetchWithEtag = async (kind, path) => {
         const headers = {};
         const prev = _scoutingEtags[kind][ev];
         if (prev) headers['If-None-Match'] = prev;
-        const res = await fetch(path + '?event=' + encodeURIComponent(ev), { headers, credentials: 'same-origin' });
+        const res = await fetch(path + '?event=' + encodeURIComponent(ev), { headers, credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
+        if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400) || res.status === 401) {
+          authSessionExpired = true;
+          updateNetworkStatus(isOffline);
+          return null;
+        }
         const nextEtag = res.headers.get('ETag');
         if (res.status === 304 || !res.ok) return null;
         const json = await res.json().catch(() => null);
@@ -1846,7 +2032,7 @@ renderScoutingData();
         fetchWithEtag('scout', '/api/scout').catch(() => null),
         fetchWithEtag('pit', '/api/pit').catch(() => null)
       ]);
-      if (simMode || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
+      if (simMode || _scoutingDataMutationSeq !== startSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
       if (mData) {
         matchEntries.length = 0;
         mData.results.forEach(r => {
@@ -2068,10 +2254,11 @@ renderScoutingData();
     const caption = document.getElementById('qr-code-caption');
     if (!stage || !svgBox) return;
     stage.style.display = 'block';
+    const byteLen = typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(payloadStr).length : payloadStr.length;
     try {
       if (window.FRC806QR && typeof window.FRC806QR.encodeToSvg === 'function') {
         svgBox.innerHTML = window.FRC806QR.encodeToSvg(payloadStr, { pixelSize: 220, margin: 2 });
-        if (caption) caption.textContent = `Ready to scan (${payloadStr.length} bytes) · ID: ${item?.body?.submission_id || item.clientId}`;
+        if (caption) caption.textContent = `Ready to scan (${byteLen} bytes) · ID: ${item?.body?.submission_id || item.clientId}`;
       } else {
         svgBox.innerHTML = '<span class="muted">QR encoder unavailable — use Copy JSON Payload.</span>';
       }
@@ -2289,33 +2476,10 @@ renderScoutingData();
           }
         }
       };
-      if (typeof BarcodeDetector !== 'undefined') {
-        const detector = new BarcodeDetector({ formats: ['qr_code'] });
-        let detectInFlight = false;
-        setQrScanProgress('Searching for QR code...', 25, true);
-        _qrScanTimer = setInterval(async () => {
-          if (detectInFlight || sessionId !== _qrScanSessionId || !video || video.readyState < 2) return;
-          detectInFlight = true;
-          try {
-            const codes = await detector.detect(video);
-            if (sessionId !== _qrScanSessionId) return;
-            if (codes && codes.length && codes[0].rawValue) {
-              missedTicks = 0;
-              setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
-              stopQrScanner(true);
-              parseAndQueueQrPayload(codes[0].rawValue);
-              return;
-            }
-            updateSearchProgress(0);
-          } catch (_) {
-            updateSearchProgress(0);
-          } finally {
-            detectInFlight = false;
-          }
-        }, 350);
-        return;
-      }
-      if (window.FRC806QRDecode && typeof window.FRC806QRDecode.decodeImageData === 'function') {
+      const startBuiltInCanvasScanner = () => {
+        if (sessionId !== _qrScanSessionId) return false;
+        if (!(window.FRC806QRDecode && typeof window.FRC806QRDecode.decodeImageData === 'function')) return false;
+        if (_qrScanTimer) { clearInterval(_qrScanTimer); _qrScanTimer = null; }
         const canvas = document.createElement('canvas');
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         setQrScanProgress('Searching for QR code...', 25, true);
@@ -2347,8 +2511,45 @@ renderScoutingData();
             updateSearchProgress(0);
           }
         }, 350);
-        return;
+        return true;
+      };
+      if (typeof BarcodeDetector !== 'undefined') {
+        let detector = null;
+        try {
+          detector = new BarcodeDetector({ formats: ['qr_code'] });
+        } catch (_) {
+          detector = null;
+        }
+        if (detector) {
+          let detectInFlight = false;
+          setQrScanProgress('Searching for QR code...', 25, true);
+          _qrScanTimer = setInterval(async () => {
+            if (detectInFlight || sessionId !== _qrScanSessionId || !video || video.readyState < 2) return;
+            detectInFlight = true;
+            try {
+              const codes = await detector.detect(video);
+              if (sessionId !== _qrScanSessionId) return;
+              if (codes && codes.length && codes[0].rawValue) {
+                missedTicks = 0;
+                setQrScanProgress('QR code detected!', 100, true, 'var(--green)');
+                stopQrScanner(true);
+                parseAndQueueQrPayload(codes[0].rawValue);
+                return;
+              }
+              updateSearchProgress(0);
+            } catch (_) {
+              if (sessionId !== _qrScanSessionId) return;
+              // If native BarcodeDetector fails at runtime, seamlessly fall back to built-in canvas decoder
+              if (startBuiltInCanvasScanner()) return;
+              updateSearchProgress(0);
+            } finally {
+              detectInFlight = false;
+            }
+          }, 350);
+          return;
+        }
       }
+      if (startBuiltInCanvasScanner()) return;
       stopQrScanner();
       showQrModalMsg('Camera opened, but QR decoding is unavailable. Paste the JSON payload below.', true);
     } catch (err) {
@@ -2394,16 +2595,26 @@ renderScoutingData();
   function updateNetworkStatus(offline) {
     isOffline = Boolean(offline);
     const qLen = getOfflineQueue().length;
-    const label = isOffline
-      ? (qLen >0 ? `Offline (Queued: ${qLen})` : 'Offline')
-      : (qLen >0 ? (isSyncingOfflineQueue ? `Syncing ${qLen}...` : `${qLen} Queued (Auto-sync)`) : 'Online');
-    setQueueBadges(label, (isOffline || qLen >0) ? 'badge badge-warn' : 'badge badge-ok');
+    let label;
+    if (isOffline) {
+      label = qLen > 0 ? `Offline (Queued: ${qLen})` : 'Offline';
+    } else if (authSessionExpired) {
+      label = qLen > 0 ? `Session expired · ${qLen} Queued — Reload to sync` : 'Session expired — Reload to sign in';
+    } else {
+      label = qLen > 0 ? (isSyncingOfflineQueue ? `Syncing ${qLen}...` : `${qLen} Queued (Auto-sync)`) : 'Online';
+    }
+    const isWarn = isOffline || authSessionExpired || qLen > 0;
+    setQueueBadges(label, isWarn ? 'badge badge-warn' : 'badge badge-ok');
     const hdrBadge = document.getElementById('header-queue-badge');
     if (hdrBadge) {
-      if (isOffline || qLen >0) {
-        hdrBadge.textContent = isOffline
-          ? (qLen >0 ? `Offline · ${qLen} Queued` : 'Offline')
-          : (isSyncingOfflineQueue ? `Syncing ${qLen}...` : `${qLen} Queued (Auto-sync)`);
+      if (isWarn) {
+        if (isOffline) {
+          hdrBadge.textContent = qLen > 0 ? `Offline · ${qLen} Queued` : 'Offline';
+        } else if (authSessionExpired) {
+          hdrBadge.textContent = qLen > 0 ? `Session expired · ${qLen} Queued — Reload to sync` : 'Session expired — Reload to sign in';
+        } else {
+          hdrBadge.textContent = isSyncingOfflineQueue ? `Syncing ${qLen}...` : `${qLen} Queued (Auto-sync)`;
+        }
         hdrBadge.className = 'badge badge-warn';
         hdrBadge.style.display = '';
       } else {
@@ -2417,16 +2628,16 @@ renderScoutingData();
   });
   window.addEventListener('online', () =>{
     updateNetworkStatus(false);
-    if (isLoggedIn) syncOfflineQueue();
+    if (isLoggedIn && !authSessionExpired) syncOfflineQueue();
   });
   document.addEventListener('visibilitychange', () =>{
-    if (!document.hidden && isLoggedIn && navigator.onLine && !simMode) {
+    if (!document.hidden && isLoggedIn && navigator.onLine && !simMode && !authSessionExpired) {
       if (getOfflineQueue().length > 0) syncOfflineQueue();
       pollD1ScoutingData();
     }
   });
   setInterval(() =>{
-    if (!document.hidden && isLoggedIn && navigator.onLine && !simMode && !isSyncingOfflineQueue && getOfflineQueue().length >0) {
+    if (!document.hidden && isLoggedIn && navigator.onLine && !simMode && !authSessionExpired && !isSyncingOfflineQueue && getOfflineQueue().length >0) {
       syncOfflineQueue();
     }
   }, 15000);
@@ -2545,7 +2756,7 @@ renderScoutingData();
         modal.style.display = 'none';
         return;
       }
-      document.querySelectorAll('#mainNav .nav-group.open').forEach(g => g.classList.remove('open'));
+      closeAllNavGroups();
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();

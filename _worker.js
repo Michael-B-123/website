@@ -136,7 +136,8 @@ async function fetchJwks(teamDomain, { forceRefresh = false } = {}) {
     }
   }
   const lastFail = jwksFailAt.get(teamDomain) || 0;
-  if (!forceRefresh && lastFail && (now - lastFail) < JWKS_FAIL_RETRY_MS && !cached) {
+  const hasFreshCache = Boolean(cached && (now - cached.fetchedAt) < JWKS_TTL_MS);
+  if (!forceRefresh && lastFail && (now - lastFail) < JWKS_FAIL_RETRY_MS && !hasFreshCache) {
     return null;
   }
   if (forceRefresh && cached) {
@@ -150,6 +151,7 @@ async function fetchJwks(teamDomain, { forceRefresh = false } = {}) {
       signal: ctrl.signal
     });
     if (!res.ok) {
+      cancelResponseBody(res);
       jwksFailAt.set(teamDomain, now);
       return null;
     }
@@ -344,10 +346,11 @@ async function resolveAccessAuth(request, env) {
   }
 
   const headerEmail = (request.headers.get('Cf-Access-Authenticated-User-Email') || '').toLowerCase().trim();
-  const email = headerEmail
+  const rawEmail = headerEmail
     || decodeJwtEmail(request.headers.get('Cf-Access-Jwt-Assertion') || '')
     || decodeJwtEmail(getCookie(request.headers.get('Cookie') || '', 'CF_Authorization'))
     || '';
+  const email = (EMAIL_RE.test(rawEmail) && rawEmail.length <= 254) ? rawEmail : '';
   return {
     email,
     verified: false,
@@ -375,6 +378,8 @@ async function runD1MigrationsIfNeeded(db) {
     currentVer = 0;
   }
   if (currentVer >= D1_SCHEMA_VERSION) return;
+
+  let migrationOk = true;
 
   if (currentVer < 1) {
     // 1. Drop legacy tables removed in commit 028729e.
@@ -426,7 +431,10 @@ async function runD1MigrationsIfNeeded(db) {
               .bind(JSON.stringify(scObj)).run();
           }
         }
-      } catch (_) {}
+      } catch (err) {
+        migrationOk = false;
+        console.warn('D1 v1 season_configs migration skipped due to JSON parse error:', err);
+      }
     }
 
     // 5. Strip obsolete JSON key from app_settings.global_tuning (commit dcc32e0).
@@ -441,7 +449,10 @@ async function runD1MigrationsIfNeeded(db) {
           await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('global_tuning', ?)")
             .bind(JSON.stringify(gtObj)).run();
         }
-      } catch (_) {}
+      } catch (err) {
+        migrationOk = false;
+        console.warn('D1 v1 global_tuning migration skipped due to JSON parse error:', err);
+      }
     }
   }
 
@@ -516,7 +527,10 @@ async function runD1MigrationsIfNeeded(db) {
               .bind(JSON.stringify(scObj)).run();
           }
         }
-      } catch (_) {}
+      } catch (err) {
+        migrationOk = false;
+        console.warn('D1 v2 season_configs migration skipped due to JSON parse error:', err);
+      }
     }
 
     // Migrate 'maxClimb' inside global app_settings.leaderboard_cols.
@@ -531,7 +545,10 @@ async function runD1MigrationsIfNeeded(db) {
           await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('leaderboard_cols', ?)")
             .bind(JSON.stringify([...new Set(mapped)])).run();
         }
-      } catch (_) {}
+      } catch (err) {
+        migrationOk = false;
+        console.warn('D1 v2 leaderboard_cols migration skipped due to JSON parse error:', err);
+      }
     }
   }
 
@@ -559,12 +576,17 @@ async function runD1MigrationsIfNeeded(db) {
               .bind(JSON.stringify(scObj)).run();
           }
         }
-      } catch (_) {}
+      } catch (err) {
+        migrationOk = false;
+        console.warn('D1 v3 season_configs migration skipped due to JSON parse error:', err);
+      }
     }
   }
 
-  await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('d1_schema_version', ?)")
-    .bind(String(D1_SCHEMA_VERSION)).run();
+  if (migrationOk) {
+    await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('d1_schema_version', ?)")
+      .bind(String(D1_SCHEMA_VERSION)).run();
+  }
 }
 
 async function ensureSchema(db) {
@@ -852,6 +874,7 @@ async function proxyJsonApi({ apiKey, requireKey = true, missingMsg, url, header
     if (fresh) fetchOpts.cf = { cacheTtl: 0 };
     res = await fetch(url, fetchOpts);
     if (res.status >= 300 && res.status < 400) {
+      cancelResponseBody(res);
       return jsonErr(`${label} upstream returned an unexpected redirect (HTTP ${res.status}).`, 502);
     }
     text = await res.text();
@@ -988,21 +1011,19 @@ function normalizeTeamNumWorker(val) {
 function normalizeMatchLabelWorker(raw) {
   const s = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
   if (!s) return '';
-  if (/^\d+$/.test(s)) return `Q${s}`;
-  let m = s.match(/^QM(\d+)$/);
-  if (m) return `Q${m[1]}`;
-  m = s.match(/^Q(\d+)$/);
-  if (m) return `Q${m[1]}`;
-  m = s.match(/^P(\d+)$/);
-  if (m) return `SF${m[1]}-1`;
-  m = s.match(/^SF(\d+)-(\d+)$/);
-  if (m) return `SF${m[1]}-${m[2]}`;
-  m = s.match(/^QF(\d+)-(\d+)$/);
-  if (m) return `QF${m[1]}-${m[2]}`;
-  m = s.match(/^F(\d+)$/);
-  if (m) return `F${m[1]}`;
-  m = s.match(/^F1-(\d+)$/);
-  if (m) return `F${m[1]}`;
+  if (/^\d+$/.test(s)) return `Q${parseInt(s, 10)}`;
+  let m = s.match(/^(?:QM|Q)0*(\d+)$/);
+  if (m) return `Q${parseInt(m[1], 10)}`;
+  m = s.match(/^PR0*(\d+)$/);
+  if (m) return `PR${parseInt(m[1], 10)}`;
+  m = s.match(/^P0*(\d+)$/);
+  if (m) return `SF${parseInt(m[1], 10)}-1`;
+  m = s.match(/^F0*1-0*(\d+)$/);
+  if (m) return `F${parseInt(m[1], 10)}`;
+  m = s.match(/^F0*(\d+)$/);
+  if (m) return `F${parseInt(m[1], 10)}`;
+  m = s.match(/^(EF|QF|SF|F)0*(\d+)-0*(\d+)$/);
+  if (m) return `${m[1]}${parseInt(m[2], 10)}-${parseInt(m[3], 10)}`;
   return s;
 }
 
@@ -1054,7 +1075,10 @@ async function getTbaPositionMapCached(eventKey, env) {
       redirect: 'manual',
       signal: ctrl.signal
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      cancelResponseBody(res);
+      return null;
+    }
     const data = await res.json();
     if (!Array.isArray(data)) return null;
     const map = buildTbaPositionMap(data);
@@ -1352,6 +1376,8 @@ async function handleUsers(request, url, env) {
       const existingRoleMap = new Map(
         (existingRows || []).map(r => [String(r.email || '').toLowerCase().trim(), r.role])
       );
+      const envAdmins = new Set(parseEmailList(env.ADMIN_EMAILS));
+      const envLeads = new Set(parseEmailList(env.LEAD_EMAILS));
       const upserts = new Map();
       let skipped = 0;
       for (const u of body.users) {
@@ -1360,8 +1386,9 @@ async function handleUsers(request, url, env) {
         if (!EMAIL_RE.test(email) || email.length > 254) { skipped++; continue; }
         if (u.name !== undefined && u.name !== null && typeof u.name !== 'string') { skipped++; continue; }
         if (u.role !== undefined && !VALID_ROLES.includes(u.role)) { skipped++; continue; }
-        const role = u.role === undefined ? (existingRoleMap.get(email) || 'scout') : u.role;
-        const name = (typeof u.name === 'string' ? u.name.trim().slice(0, 120) : '') || email.split('@')[0];
+        const fallbackRole = existingRoleMap.get(email) || (envAdmins.has(email) ? 'admin' : (envLeads.has(email) ? 'scouting_lead' : 'scout'));
+        const role = u.role === undefined ? fallbackRole : u.role;
+        const name = (typeof u.name === 'string' ? truncateCodePoints(u.name.trim(), 120) : '') || email.split('@')[0];
         if (email === caller && role !== 'admin') {
           return jsonErr('You cannot demote yourself from Admin.', 400);
         }
@@ -1389,7 +1416,15 @@ async function handleUsers(request, url, env) {
     let role = body.role;
     if (role === undefined) {
       const existing = await env.DB.prepare('SELECT role FROM team_users WHERE LOWER(email) = ?').bind(email).first();
-      role = existing?.role || 'scout';
+      if (existing?.role) {
+        role = existing.role;
+      } else if (parseEmailList(env.ADMIN_EMAILS).includes(email)) {
+        role = 'admin';
+      } else if (parseEmailList(env.LEAD_EMAILS).includes(email)) {
+        role = 'scouting_lead';
+      } else {
+        role = 'scout';
+      }
     }
     const name = (typeof body.name === 'string' ? body.name.trim() : '') || email.split('@')[0];
     if (email === caller && role !== 'admin') {
@@ -1542,9 +1577,20 @@ async function handleSettings(request, env) {
       }
       stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('theme_mode', body.theme_mode));
     }
+    const containsForbiddenKey = (val, depth = 0) => {
+      if (val === null || typeof val !== 'object') return false;
+      if (depth > 16) return true;
+      if (Array.isArray(val)) return val.some(item => containsForbiddenKey(item, depth + 1));
+      for (const k of Object.keys(val)) {
+        if (FORBIDDEN_KEYS.has(k)) return true;
+        if (containsForbiddenKey(val[k], depth + 1)) return true;
+      }
+      return false;
+    };
     let nextFormVersion = null;
     if (body.scouting_metrics !== undefined) {
       if (!Array.isArray(body.scouting_metrics)) return jsonErr('scouting_metrics must be an array.', 400);
+      if (containsForbiddenKey(body.scouting_metrics)) return jsonErr('Forbidden or overly nested key detected in scouting_metrics.', 400);
       for (let i = 0; i < body.scouting_metrics.length; i++) {
         const m = body.scouting_metrics[i];
         if (!isPlainObject(m) || typeof m.name !== 'string' || !m.name.trim() || !['match', 'pit'].includes(m.target) || typeof m.type !== 'string' || !m.type.trim()) {
@@ -1600,16 +1646,6 @@ async function handleSettings(request, env) {
       if (exceedsMaxBytes(lockedJson)) return jsonErr('locked_events exceeds maximum allowed size of 256 KB.', 413);
       stmts.push(env.DB.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind('locked_events', lockedJson));
     }
-    const containsForbiddenKey = (val, depth = 0) => {
-      if (val === null || typeof val !== 'object') return false;
-      if (depth > 16) return true;
-      if (Array.isArray(val)) return val.some(item => containsForbiddenKey(item, depth + 1));
-      for (const k of Object.keys(val)) {
-        if (FORBIDDEN_KEYS.has(k)) return true;
-        if (containsForbiddenKey(val[k], depth + 1)) return true;
-      }
-      return false;
-    };
     const seasonKeyRe = /^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$/;
     if (body.active_season !== undefined) {
       if (body.active_season === null) {
@@ -2016,11 +2052,12 @@ async function handleFieldImage(request, url, env, ctx) {
   }
 
   const storeInEdgeCache = (res) => {
-    if (!edgeCache || !res || res.status !== 200) return;
+    if (!edgeCache || !res || res.status !== 200) return null;
     const putPromise = Promise.resolve().then(() => edgeCache.put(cacheKey, res)).catch(err => {
       console.warn('Edge cache put failed for field.png:', err);
     });
     if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
+    return putPromise;
   };
 
   const bucket = env.ASSET_BUCKET;
@@ -2063,7 +2100,9 @@ async function handleFieldImage(request, url, env, ctx) {
           }
           _fieldR2Backoff.delete(bucket);
           if (typeof obj.size === 'number') baseHeaders['Content-Length'] = String(obj.size);
-          return { hit: true, streamBody: obj.body, streamClaimed: false, headers: baseHeaders };
+          const streamRes = new Response(obj.body, { status: 200, headers: baseHeaders });
+          const edgeCachePutPromise = edgeCache ? storeInEdgeCache(streamRes.clone()) : null;
+          return { hit: true, streamRes, streamClaimed: false, edgeCachePutPromise, headers: baseHeaders };
         } catch (r2Err) {
           _fieldR2Backoff.set(bucket, Date.now() + FIELD_R2_MISS_BACKOFF_MS);
           console.warn('ASSET_BUCKET read failed, falling back to assets:', r2Err);
@@ -2081,11 +2120,36 @@ async function handleFieldImage(request, url, env, ctx) {
         const res = new Response(r2Result.bytes, { status: 200, headers: r2Result.headers });
         return buildReply(res, isLeader ? 'r2' : 'r2-cache');
       }
-      if (r2Result.streamBody && !r2Result.streamClaimed) {
+      if (r2Result.streamRes && !r2Result.streamClaimed) {
         r2Result.streamClaimed = true;
-        const fullRes = new Response(r2Result.streamBody, { status: 200, headers: r2Result.headers });
-        if (edgeCache) storeInEdgeCache(fullRes.clone());
-        return buildReply(fullRes, 'r2');
+        return buildReply(r2Result.streamRes, 'r2');
+      }
+      if (r2Result.streamRes) {
+        if (edgeCache && r2Result.edgeCachePutPromise) {
+          try {
+            await r2Result.edgeCachePutPromise;
+            const cachedAfterPut = await edgeCache.match(cacheKey);
+            if (cachedAfterPut) {
+              return buildReply(cachedAfterPut, 'r2-cache');
+            }
+          } catch (_) {}
+        }
+        try {
+          const directObj = await bucket.get('field.png');
+          if (directObj) {
+            const ct = sanitizeImageContentType(directObj.httpMetadata?.contentType);
+            const etag = directObj.httpEtag || '';
+            const headers = {
+              ...SECURITY_HEADERS,
+              'Content-Type': ct,
+              'Cache-Control': `public, max-age=${FIELD_BROWSER_CACHE_SECONDS}, s-maxage=${FIELD_EDGE_CACHE_SECONDS}`,
+              'X-Field-Source': 'r2'
+            };
+            if (etag) headers['ETag'] = etag;
+            if (typeof directObj.size === 'number') headers['Content-Length'] = String(directObj.size);
+            return buildReply(new Response(directObj.body, { status: 200, headers }), 'r2');
+          }
+        } catch (_) {}
       }
     }
   }
@@ -2102,7 +2166,7 @@ async function handleFieldImage(request, url, env, ctx) {
     if (edgeCache) storeInEdgeCache(out.clone());
     return buildReply(out, 'assets');
   }
-  return withResponseHeaders(fallbackRes);
+  return buildReply(fallbackRes);
 }
 
 export default {
@@ -2112,9 +2176,18 @@ export default {
     const isDisabled = String(env.SITE_ENABLED || '').trim().toLowerCase() === 'false';
 
     if (isDisabled) {
-      if (isApiPath) return jsonErr('Site is currently unavailable.', 503);
+      const isHead = request.method === 'HEAD';
+      if (isApiPath) {
+        if (isHead) {
+          return new Response(null, {
+            status: 503,
+            headers: { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=UTF-8', 'Cache-Control': 'no-store' }
+          });
+        }
+        return jsonErr('Site is currently unavailable.', 503);
+      }
       return new Response(
-        `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /><title>Site Unavailable</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#94a3b8;font-family:system-ui,sans-serif}.box{text-align:center;padding:2rem}h1{color:#e2e8f0;font-size:1.25rem;margin:0 0 .5rem}</style></head><body><div class="box"><h1>Site Unavailable</h1><p>This service is currently offline.</p></div></body></html>`,
+        isHead ? null : `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width,initial-scale=1.0" /><title>Site Unavailable</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0f172a;color:#94a3b8;font-family:system-ui,sans-serif}.box{text-align:center;padding:2rem}h1{color:#e2e8f0;font-size:1.25rem;margin:0 0 .5rem}</style></head><body><div class="box"><h1>Site Unavailable</h1><p>This service is currently offline.</p></div></body></html>`,
         { status: 503, headers: { ...SECURITY_HEADERS, 'Content-Type': 'text/html; charset=UTF-8', 'Cache-Control': 'no-store' } }
       );
     }

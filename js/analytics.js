@@ -155,14 +155,15 @@
     if (!probField) return null;
     const probYes = b.problemsYesValue || 'Yes';
     const gt = getGlobalTuning();
-    const recentCount = Math.max(0, Number(gt.reliabilityRecentCount) || 4);
+    const rawRec = Number(gt.reliabilityRecentCount);
+    const recentCount = Number.isFinite(rawRec) ? Math.max(0, Math.floor(rawRec)) : 4;
     const recentW = Math.max(1, Number(gt.reliabilityRecentWeight) || 2);
     const rows = getTeamOfficialMatches(teamNum);
     if (!rows.length) return null;
     const sorted = [...rows].sort((a, bRow) => matchSortKey(a.match) - matchSortKey(bRow.match));
     let okW = 0, totW = 0;
     sorted.forEach((m, idx) =>{
-      const w = idx >= sorted.length - recentCount ? recentW : 1;
+      const w = (recentCount > 0 && idx >= sorted.length - recentCount) ? recentW : 1;
       totW += w;
       if (String(readFieldVal(normalizeDetails(m.details), probField) || '') !== probYes) okW += w;
     });
@@ -290,21 +291,28 @@
     return asBadge ? '' : '<span class="muted">—</span>';
   }
   const _tbaStatsFetchState = {};
+  const _tbaStatsByEv = {};
   function ensureTbaStats(ev, key, onDone) {
     if (!ev || typeof loadTBAInsightsForTeam !== 'function') return;
-    if (!_tbaStatsFetchState[key]) _tbaStatsFetchState[key] = { fetching: false, attemptedEv: {} };
-    const st = _tbaStatsFetchState[key];
-    const canTry = !st.attemptedEv[ev] || (Date.now() - st.attemptedEv[ev]) > 30000;
-    if (!isStatsCacheFresh(tbaStatsCache[ev]) && !st.fetching && canTry) {
-      st.fetching = true;
-      st.attemptedEv[ev] = Date.now();
-      loadTBAInsightsForTeam(false).finally(() => {
-        st.fetching = false;
-        if (typeof onDone === 'function') onDone();
-      });
-    }
+    if (isStatsCacheFresh(tbaStatsCache[ev])) return;
+    if (!_tbaStatsByEv[ev]) _tbaStatsByEv[ev] = { fetching: false, attemptedAt: 0, callbacks: new Map() };
+    const evSt = _tbaStatsByEv[ev];
+    if (typeof onDone === 'function') evSt.callbacks.set(key || '_anon', onDone);
+    if (evSt.fetching) return;
+    const canTry = !evSt.attemptedAt || (Date.now() - evSt.attemptedAt) > 30000;
+    if (!canTry) return;
+    evSt.fetching = true;
+    evSt.attemptedAt = Date.now();
+    loadTBAInsightsForTeam(false).finally(() => {
+      evSt.fetching = false;
+      const cbs = Array.from(evSt.callbacks.values());
+      evSt.callbacks.clear();
+      if ((document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
+      cbs.forEach(fn => { try { fn(); } catch (_) {} });
+    });
   }
   function resetTbaStatsAttempt(ev) {
+    if (ev && _tbaStatsByEv[ev]) _tbaStatsByEv[ev].attemptedAt = 0;
     Object.values(_tbaStatsFetchState).forEach(st => { if (st?.attemptedEv && ev) delete st.attemptedEv[ev]; });
   }
   function parseTimeToMins(str) {
@@ -374,6 +382,18 @@
       if (dtField && readFieldVal(pitD, dtField) && drivetrainTypes.size && [...drivetrainTypes].some(dt =>dt !== String(readFieldVal(pitD, dtField)))) {
         flags.push(`Pit lists ${dtField} "${readFieldVal(pitD, dtField)}", but matches have ${[...drivetrainTypes].join(', ')}`);
       }
+      getActiveRankedTasks(cfg).forEach(task => {
+        if (!task.pitField) return;
+        const pitVal = readFieldVal(pitD, task.pitField);
+        const ranks = task.ranks || {};
+        if (typeof pitVal !== 'string' || !Object.hasOwn(ranks, pitVal)) return;
+        const pitRank = Number(ranks[pitVal]);
+        if (!Number.isFinite(pitRank)) return;
+        const matchMax = getTeamTaskMax(teamNum, task);
+        if (matchMax.rank > pitRank) {
+          flags.push(`Pit lists ${task.pitField} "${pitVal}", but match scouting achieved "${matchMax.label}"`);
+        }
+      });
       if (matches.length >= 2) {
         if (canScoreKey || capsKey) {
           const capRaw = capsKey ? readFieldVal(pitD, capsKey) : '';
@@ -383,7 +403,9 @@
           const canScoreField = canScoreKey ? String(readFieldVal(pitD, canScoreKey) || '').trim().toLowerCase() : '';
           const hasCaps = capList.length > 0;
           const capMatchesPrimary = Boolean(capsKey && primaryCapVal && capList.includes(primaryCapVal));
-          const canShoot = canScoreField === 'yes' || (canScoreField !== 'no' && capMatchesPrimary);
+          const canShoot = (capsKey && primaryCapVal && hasCaps)
+            ? (canScoreField !== 'no' && capMatchesPrimary)
+            : (canScoreField === 'yes' || (canScoreField !== 'no' && capMatchesPrimary));
           const cantShoot = canScoreField === 'no' || (capsKey && primaryCapVal && hasCaps && !capMatchesPrimary) || (capList.includes('None') && !canShoot);
           if (unitRules.length) {
             const totalUnits = matches.reduce((s, m) =>{
@@ -605,7 +627,7 @@
             const delBtnM = canDelM ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button>` : '';
             const drvCell = insDrvF ? (readFieldVal(d, insDrvF) ?? '—') : '—';
             const spdCell = insSpdF ? (readFieldVal(d, insSpdF) ?? '—') : '—';
-            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(evSc.auto)}</td><td>${escHtml(evSc.tele)}</td>${taskCells}<td>${escHtml(drvCell)}</td><td>${escHtml(spdCell)}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
+            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td data-ins-match="${escHtml(m.match)}">${matchCell}</td><td>${escHtml(evSc.auto)}</td><td>${escHtml(evSc.tele)}</td>${taskCells}<td>${escHtml(drvCell)}</td><td>${escHtml(spdCell)}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
               `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="${insColSpan}" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
           }).join('') + '</tbody></table></div>';
       })()}
@@ -847,6 +869,17 @@
         const d = normalizeDetails(m.details);
         const raw = readFieldVal(d, col.field);
         if (raw === undefined || raw === null || raw === '') return;
+        if (Array.isArray(raw)) {
+          const clean = raw.map(x => String(x ?? '').trim().toLowerCase()).filter(Boolean);
+          if (!clean.length) return;
+          total++;
+          if (targetVal) {
+            if (clean.some(s => s === targetVal)) matches++;
+          } else {
+            if (clean.some(s => s !== 'no' && s !== 'false' && s !== '0' && s !== 'none')) matches++;
+          }
+          return;
+        }
         total++;
         if (targetVal) {
           if (String(raw).trim().toLowerCase() === targetVal) matches++;
@@ -861,8 +894,8 @@
     tm.forEach(m => {
       const d = normalizeDetails(m.details);
       const raw = readFieldVal(d, col.field);
-      if (raw === undefined || raw === null || raw === '') return;
-      const n = Number(raw);
+      if (raw === undefined || raw === null || raw === '' || Array.isArray(raw) || typeof raw === 'boolean') return;
+      const n = toStrictFiniteNumber(raw);
       if (Number.isFinite(n)) vals.push(n);
     });
     if (!vals.length) return null;
@@ -871,8 +904,14 @@
     return vals.reduce((a, b) => a + b, 0) / vals.length;
   }
   function applyLeaderboardColOrder(order) {
-    const allMeta = getAllLeaderboardColsMeta();
-    const valid = new Set(allMeta.map(c => c.key));
+    const activeMeta = getAllLeaderboardColsMeta();
+    const valid = new Set(activeMeta.map(c => c.key));
+    if (typeof seasonConfigs === 'object' && seasonConfigs) {
+      Object.values(seasonConfigs).forEach(sc => {
+        if (!sc || typeof sc !== 'object') return;
+        getAllLeaderboardColsMeta(sc).forEach(c => valid.add(c.key));
+      });
+    }
     const seen = new Set();
     const next = [];
     const srcList = Array.isArray(order) ? order : leaderboardColOrder;
@@ -880,7 +919,7 @@
       const k = rawK === 'maxClimb' ? 'task_climb' : rawK;
       if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
     });
-    allMeta.forEach(c => { if (!seen.has(c.key)) { seen.add(c.key); next.push(c.key); } });
+    activeMeta.forEach(c => { if (!seen.has(c.key)) { seen.add(c.key); next.push(c.key); } });
     leaderboardColOrder = next;
   }
   function getLeaderboardColBindingInfo(key, cfg) {
@@ -1007,9 +1046,13 @@
   }
   function moveLeaderboardCol(idx, dir) {
     applyLeaderboardColOrder();
+    const cols = getOrderedLeaderboardCols();
     const swap = idx + dir;
-    if (swap < 0 || swap >= leaderboardColOrder.length) return;
-    [leaderboardColOrder[idx], leaderboardColOrder[swap]] = [leaderboardColOrder[swap], leaderboardColOrder[idx]];
+    if (idx < 0 || idx >= cols.length || swap < 0 || swap >= cols.length) return;
+    const posA = leaderboardColOrder.indexOf(cols[idx].key);
+    const posB = leaderboardColOrder.indexOf(cols[swap].key);
+    if (posA === -1 || posB === -1) return;
+    [leaderboardColOrder[posA], leaderboardColOrder[posB]] = [leaderboardColOrder[posB], leaderboardColOrder[posA]];
     renderCustomizeLeaderboard();
   }
   async function saveLeaderboardColOrder() {
@@ -1052,8 +1095,12 @@
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprData = tbaStatsCache[ev]?.oprs || {};
     const rankData = tbaStatsCache[ev]?.rankings || {};
-    ensureTbaStats(ev, 'lb', () => renderLeaderboard());
+    ensureTbaStats(ev, 'lb', () => { if (isViewActive('leaderboard')) renderLeaderboard(); });
     const cols = getActiveLeaderboardCols();
+    if (!cols.some(c => c.key === leaderboardSort.col)) {
+      leaderboardSort.col = cols.find(c => c.key === 'derivedOpr')?.key || cols[0]?.key || 'num';
+      leaderboardSort.dir = (leaderboardSort.col === 'num' || leaderboardSort.col === 'name') ? 'asc' : 'desc';
+    }
     thead.innerHTML = '<tr>' + cols.map(c => {
       const active = leaderboardSort.col === c.key;
       const arrow = active ? (leaderboardSort.dir === 'asc' ? '▲' : '▼') : '⇅';
@@ -1121,9 +1168,9 @@
     const { col, dir } = leaderboardSort;
     rows.sort((a, b) =>{
       const va = a[col], vb = b[col];
-      if (va === null && vb === null) return a.num - b.num;
-      if (va === null) return 1;
-      if (vb === null) return -1;
+      if (va == null && vb == null) return a.num - b.num;
+      if (va == null) return 1;
+      if (vb == null) return -1;
       if (typeof va === 'string') {
         const cmp = va.localeCompare(vb);
         return dir === 'asc' ? cmp : -cmp;
@@ -1221,13 +1268,14 @@
     picklistNotes = { ...snap.notes };
     picklistOverrides = JSON.parse(JSON.stringify(snap.overrides));
   }
+  let picklistConfirmedSnap = null;
   function resetPicklistState() {
     pickedTeamsSet.clear();
     picklistNotes = {};
     picklistOverrides = {};
+    picklistConfirmedSnap = null;
   }
-  let picklistSaveSeq = 0;
-  let picklistLoadSeq = 0;
+  let picklistStateSeq = 0;
   async function savePicklistState(prevSnap) {
     if (simMode) return true;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
@@ -1242,7 +1290,10 @@
       showGlobalError('Scouting Lead or Admin access required to modify the picklist.');
       return false;
     }
-    const mySeq = ++picklistSaveSeq;
+    if (!picklistConfirmedSnap && prevSnap) {
+      picklistConfirmedSnap = prevSnap;
+    }
+    const mySeq = ++picklistStateSeq;
     const payload = { event_key: ev, picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides };
     try {
       const res = await apiFetch('/api/picklist', {
@@ -1250,41 +1301,50 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
       });
-      if (mySeq === picklistSaveSeq && (document.getElementById('eventChooser')?.value || '').trim() === ev) {
+      if (mySeq === picklistStateSeq && (document.getElementById('eventChooser')?.value || '').trim() === ev) {
         if (res && Array.isArray(res.picked)) pickedTeamsSet = new Set(res.picked.map(String));
         if (res && res.notes && typeof res.notes === 'object' && !Array.isArray(res.notes)) picklistNotes = { ...res.notes };
         if (res && res.overrides && typeof res.overrides === 'object' && !Array.isArray(res.overrides)) picklistOverrides = { ...res.overrides };
-        lsSetJson('frc806_cache_picklist_' + ev, { picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides });
+        picklistConfirmedSnap = snapshotPicklistState();
+        lsSetJson('frc806_cache_picklist_' + ev, picklistConfirmedSnap);
       }
       return true;
-    } catch (_) {
-      if (prevSnap && mySeq === picklistSaveSeq && (document.getElementById('eventChooser')?.value || '').trim() === ev) {
-        restorePicklistState(prevSnap);
-        renderPicklist();
+    } catch (err) {
+      if (mySeq === picklistStateSeq && (document.getElementById('eventChooser')?.value || '').trim() === ev) {
+        const rollback = picklistConfirmedSnap || prevSnap;
+        if (rollback) {
+          restorePicklistState(rollback);
+          renderPicklist();
+        }
+        if (Number(err?.status) === 409) {
+          loadPicklist();
+        }
       }
       return false;
     }
   }
   async function loadPicklist() {
     if (simMode) { renderPicklist(); return; }
-    const mySeq = ++picklistLoadSeq;
+    const mySeq = ++picklistStateSeq;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (ev) {
       try {
         const data = await apiFetch('/api/picklist?event=' + encodeURIComponent(ev), { silent: true });
-        if (mySeq !== picklistLoadSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
+        if (mySeq !== picklistStateSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
         pickedTeamsSet = new Set((data?.picked || []).map(String));
         picklistNotes = (data?.notes && typeof data.notes === 'object' && !Array.isArray(data.notes)) ? data.notes : {};
         picklistOverrides = (data?.overrides && typeof data.overrides === 'object' && !Array.isArray(data.overrides)) ? data.overrides : {};
-        lsSetJson('frc806_cache_picklist_' + ev, { picked: Array.from(pickedTeamsSet), notes: picklistNotes, overrides: picklistOverrides });
+        picklistConfirmedSnap = snapshotPicklistState();
+        lsSetJson('frc806_cache_picklist_' + ev, picklistConfirmedSnap);
       } catch (err) {
-        if (mySeq !== picklistLoadSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
-        if (err?.isNetworkError) {
+        if (mySeq !== picklistStateSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
+        if (err?.isNetworkError || (typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && err?.isAuthExpired)) {
           const cached = lsGetJson('frc806_cache_picklist_' + ev, null);
           if (cached) {
             pickedTeamsSet = new Set((cached.picked || []).map(String));
             picklistNotes = (cached.notes && typeof cached.notes === 'object' && !Array.isArray(cached.notes)) ? cached.notes : {};
             picklistOverrides = (cached.overrides && typeof cached.overrides === 'object' && !Array.isArray(cached.overrides)) ? cached.overrides : {};
+            picklistConfirmedSnap = snapshotPicklistState();
           }
         } else if (typeof showGlobalError === 'function') {
           showGlobalError(err?.message || 'Failed to load picklist.');
@@ -1360,7 +1420,7 @@
     const oprData = tbaStatsCache[ev]?.oprs || {};
     const dprMap = oprData.dprs || {};
     const ccwmMap = oprData.ccwms || {};
-    ensureTbaStats(ev, 'pl', () => renderPicklist());
+    ensureTbaStats(ev, 'pl', () => { if (isViewActive('picklist')) renderPicklist(); });
     if (!teams.length) {
       renderPicklist._last = null;
       if (statusEl) statusEl.textContent = 'No teams loaded. Select an event in Event Manager.';
@@ -1383,7 +1443,8 @@
     const relBonusMax = Number.isFinite(Number(gt.reliabilityBonusMax)) ? Number(gt.reliabilityBonusMax) : 20;
     const dnpProbCut = Math.max(1, Number(gt.dnpProblemThreshold) || 2);
     const dnpRelCut = Number.isFinite(Number(gt.dnpReliabilityThreshold)) ? Number(gt.dnpReliabilityThreshold) : 65;
-    const relRecentCount = Math.max(0, Number(gt.reliabilityRecentCount) || 4);
+    const rawRelRec = Number(gt.reliabilityRecentCount);
+    const relRecentCount = Number.isFinite(rawRelRec) ? Math.max(0, Math.floor(rawRelRec)) : 4;
     const dw = gt.defaultWeights || { opr: 1, auto: 0, rel: 0 };
 
     const medDpr = getMedianEventDpr(ev);
@@ -1407,15 +1468,15 @@
       const v = parseFloat(document.getElementById(id)?.value ?? String(fallback));
       return Number.isFinite(v) ? v : fallback;
     };
-    const dwOpr = Number.isFinite(Number(dw.opr)) ? Number(dw.opr) : 1;
-    const dwAuto = Number.isFinite(Number(dw.auto)) ? Number(dw.auto) : 0;
-    const dwRel = Number.isFinite(Number(dw.rel)) ? Number(dw.rel) : 0;
+    const dwOpr = Number.isFinite(Number(dw.opr)) ? Math.max(0, Math.min(2, Number(dw.opr))) : 1;
+    const dwAuto = Number.isFinite(Number(dw.auto)) ? Math.max(0, Math.min(2, Number(dw.auto))) : 0;
+    const dwRel = Number.isFinite(Number(dw.rel)) ? Math.max(0, Math.min(2, Number(dw.rel))) : 0;
     const wOpr = safeWeight('pw-opr', dwOpr);
     const wAuto = safeWeight('pw-auto', dwAuto);
     const wRel = safeWeight('pw-rel', dwRel);
     const setWVal = (id, v) =>{ const el = document.getElementById(id); if (el) el.textContent = v.toFixed(1); };
     setWVal('pw-opr-val', wOpr); setWVal('pw-auto-val', wAuto); setWVal('pw-rel-val', wRel);
-    const customWeightsActive = (Math.abs(wOpr - dwOpr) > 1e-6 || Math.abs(wAuto - dwAuto) > 1e-6 || Math.abs(wRel - dwRel) > 1e-6);
+    const customWeightsActive = (Math.abs(wOpr - 1) > 1e-6 || Math.abs(wAuto) > 1e-6 || Math.abs(wRel) > 1e-6);
 
     const off = [], def = [], dnp = [];
     teams.forEach(t =>{
@@ -1449,7 +1510,7 @@
       const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: taskVals[0]?.value || '—', taskVals, rel, derivedVal, autoVal: split.auto, teleVal: split.tele, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: (customWeightsActive && hasAnyData) ? weightedScore : null };
 
       const tmSorted = [...tm].sort((a, bRow) => matchSortKey(a.match) - matchSortKey(bRow.match));
-      const recentProbCount = probField
+      const recentProbCount = (probField && relRecentCount > 0)
         ? tmSorted.slice(-relRecentCount).filter(m => String(readFieldVal(normalizeDetails(m.details), probField) || '') === probYes).length
         : 0;
       const isTop16 = top16Set.has(String(t.num));
@@ -1523,14 +1584,14 @@
       }
       const reasonPills = pillsArr.join('');
       const overrideBtn = canNote
-        ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem; ${item.manualOverride ? 'border-color:var(--yellow); color:var(--yellow);' : ''}" onclick="togglePicklistDnpOverride('${escHtml(item.num)}', ${isInDnp}, event)" title="${item.manualOverride ? 'Clear manual DNP override' : (isInDnp ? 'Restore team from DNP' : 'Force team into DNP')}">${item.manualOverride ? 'Clear Override' : (isInDnp ? 'Un-DNP' : 'DNP')}</button>`
+        ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem; ${item.manualOverride ? 'border-color:var(--yellow); color:var(--yellow);' : ''}" onclick="togglePicklistDnpOverride('${escJsAttr(item.num)}', ${isInDnp}, event)" title="${item.manualOverride ? 'Clear manual DNP override' : (isInDnp ? 'Restore team from DNP' : 'Force team into DNP')}">${item.manualOverride ? 'Clear Override' : (isInDnp ? 'Un-DNP' : 'DNP')}</button>`
         : '';
-      return `<div${canNote ? ` onclick="togglePicklistTeam('${escHtml(item.num)}')"` : ''} style="${canNote ? 'cursor:pointer; ' : ''}background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
+      return `<div${canNote ? ` onclick="togglePicklistTeam('${escJsAttr(item.num)}')"` : ''} style="${canNote ? 'cursor:pointer; ' : ''}background:var(--surface); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.65rem; ${isPicked ? 'opacity:0.45; text-decoration:line-through;' : ''}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem;">
           <strong>#${idx + 1} Team ${escHtml(item.num)} — ${escHtml(item.name)}</strong>
           <div style="display:flex; gap:0.25rem; align-items:center; flex-wrap:wrap;">
             ${overrideBtn}
-            ${canNote ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem;" onclick="editPicklistNote('${escHtml(item.num)}', event)" title="Add/edit note">Note</button>` : ''}
+            ${canNote ? `<button class="btn btn-secondary btn-sm" style="padding:0.1rem 0.35rem; font-size:0.72rem;" onclick="editPicklistNote('${escJsAttr(item.num)}', event)" title="Add/edit note">Note</button>` : ''}
             ${isPicked ? '<span class="badge badge-warn">Picked</span>' : ''}
           </div>
         </div>
@@ -1548,13 +1609,18 @@
     dnpEl.innerHTML = renderList(dnp, 'No DNP teams.', true);
   }
   function resetPicklistWeights() {
-    const dw = getGlobalTuning().defaultWeights || { opr: 1, auto: 0, rel: 0 };
-    const defaults = {
-      'pw-opr': String(dw.opr ?? 1),
-      'pw-auto': String(dw.auto ?? 0),
-      'pw-rel': String(dw.rel ?? 0)
-    };
-    Object.entries(defaults).forEach(([id, v]) =>{ const el = document.getElementById(id); if (el) el.value = v; });
+    if (typeof applyDefaultPicklistSliders === 'function') {
+      applyDefaultPicklistSliders();
+    } else {
+      const dw = getGlobalTuning().defaultWeights || { opr: 1, auto: 0, rel: 0 };
+      const clampW = (v, fb) => { const n = Number(v); return Number.isFinite(n) ? Math.max(0, Math.min(2, n)) : fb; };
+      const defaults = {
+        'pw-opr': String(clampW(dw.opr, 1)),
+        'pw-auto': String(clampW(dw.auto, 0)),
+        'pw-rel': String(clampW(dw.rel, 0))
+      };
+      Object.entries(defaults).forEach(([id, v]) =>{ const el = document.getElementById(id); if (el) el.value = v; });
+    }
     renderPicklist();
   }
   function exportPicklistCSV() {
@@ -1831,6 +1897,7 @@ async function refreshPitDisplay() {
     }
     if (sEl) sEl.textContent = 'Nexus Sync (' + ev + '): ' + new Date().toLocaleTimeString();
   } catch (err) {
+    if (mySeq !== pitDisplaySeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
     window._lastPitAllianceTeams = [];
     if (mEl) mEl.textContent = '—';
     if (qEl) qEl.textContent = 'Est. Queue: —';
@@ -2026,7 +2093,7 @@ setInterval(() =>{
       const matchLink = vInfo.url
         ? `<a href="${escHtml(vInfo.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${vInfo.isVideo ? 'Open match video on YouTube' : 'Open match page on TBA'}">${escHtml(lbl)} ${linkLbl}</a>`
         : `<strong>${escHtml(lbl)}</strong>`;
-      return `<tr style="cursor:pointer;" onclick="selectMatchForOverlay('${escHtml(m.key || lbl)}')" title="Click to preview auto paths in overlay">
+      return `<tr style="cursor:pointer;" onclick="selectMatchForOverlay('${escJsAttr(m.key || lbl)}')" title="Click to preview auto paths in overlay">
         <td>${matchLink}${scoutAlert}</td>
         <td style="${isRed806 ? 'background:rgba(239,68,68,0.14); border-radius:4px;' : ''}">${fmtTeams(rKeys)}</td>
         <td style="${isBlue806 ? 'background:rgba(56,189,248,0.14); border-radius:4px;' : ''}">${fmtTeams(bKeys)}</td>
@@ -2166,7 +2233,7 @@ setInterval(() =>{
     legendEl.innerHTML = entries.map(en =>{
       const cnt = (teamAutoHistory[String(en.team)] || []).length;
       return `<label style="display:inline-flex; align-items:center; gap:0.35rem; margin:0; cursor:pointer; background:var(--surface-2); border:1px solid var(--border); padding:0.25rem 0.55rem; border-radius:999px; font-size:0.8rem;">
-        <input type="checkbox" ${en.enabled ? 'checked' : ''} onchange="toggleMatchOverlayTeam('${escHtml(en.team)}', this.checked)" style="width:auto; margin:0;" />
+        <input type="checkbox" ${en.enabled ? 'checked' : ''} onchange="toggleMatchOverlayTeam('${escJsAttr(en.team)}', this.checked)" style="width:auto; margin:0;" />
         <span style="width:10px; height:10px; border-radius:50%; background:${en.color}; display:inline-block;"></span>
         <strong>${escHtml(en.team)}</strong>
         <span class="muted">${cnt ? `${cnt} path${cnt === 1 ? '' : 's'}` : 'no auto path'}</span>
@@ -2213,7 +2280,9 @@ setInterval(() =>{
     const teamSel = document.getElementById('matchTeamSelect');
     if (!matchInput || !posSel || !teamSel) return false;
     const rawMatch = matchInput.value.trim().toUpperCase();
-    const lookupKey = /^\d+$/.test(rawMatch) ? 'Q' + rawMatch : rawMatch;
+    const lookupKey = /^\d+$/.test(rawMatch)
+      ? ('Q' + String(parseInt(rawMatch, 10)))
+      : (typeof normalizeMatchLabel === 'function' ? normalizeMatchLabel(rawMatch) : rawMatch);
     const pos = posSel.value;
     if (!lookupKey || !pos || lookupKey.startsWith('PR')) {
       teamSel.disabled = false;
@@ -2357,34 +2426,42 @@ setInterval(() =>{
     if (!c) return;
     drawRebuiltField(c);
     const ctx = c.getContext('2d');
+    const w = c.width, h = c.height;
     if (wbMatchOverlay) {
       ctx.save();
-      ctx.font = 'bold 16px system-ui, sans-serif';
+      const boxW = Math.min(210, Math.max(110, Math.floor((w - 30) / 2)));
+      const fontSize = boxW < 155 ? 12 : 16;
+      const lineStep = boxW < 155 ? 16 : 20;
+      const boxH = 18 + lineStep * 3 + 14;
+      ctx.font = `bold ${fontSize}px system-ui, sans-serif`;
       ctx.textBaseline = 'top';
       const { label, redTeams, blueTeams } = wbMatchOverlay;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
-      ctx.fillRect(10, 10, 210, 92);
-      ctx.fillRect(c.width - 220, 10, 210, 92);
+      ctx.fillRect(10, 10, boxW, boxH);
+      ctx.fillRect(w - boxW - 10, 10, boxW, boxH);
       ctx.fillStyle = '#f87171';
-      ctx.fillText(`RED (${label || 'Next'})`, 20, 18);
+      ctx.fillText(`RED (${label || 'Next'})`, 18, 16, boxW - 16);
       redTeams.slice(0, 3).forEach((t, i) =>{
         ctx.fillStyle = String(t) === '806' ? '#fde047' : '#ffffff';
-        ctx.fillText(`R${i + 1}: ${t}`, 20, 40 + i * 20);
+        ctx.fillText(`R${i + 1}: ${t}`, 18, 16 + (i + 1) * lineStep, boxW - 16);
       });
       ctx.fillStyle = '#38bdf8';
-      ctx.fillText(`BLUE (${label || 'Next'})`, c.width - 210, 18);
+      ctx.fillText(`BLUE (${label || 'Next'})`, w - boxW - 2, 16, boxW - 16);
       blueTeams.slice(0, 3).forEach((t, i) =>{
         ctx.fillStyle = String(t) === '806' ? '#fde047' : '#ffffff';
-        ctx.fillText(`B${i + 1}: ${t}`, c.width - 210, 40 + i * 20);
+        ctx.fillText(`B${i + 1}: ${t}`, w - boxW - 2, 16 + (i + 1) * lineStep, boxW - 16);
       });
       ctx.restore();
     }
     wbStrokes.forEach(s =>{
       if (!Array.isArray(s.pts) || !s.pts.length) return;
+      const isNorm = Boolean(s.norm);
+      const toPx = pt => isNorm ? [pt[0] * w, pt[1] * h] : [pt[0], pt[1]];
+      const p0 = toPx(s.pts[0]);
       if (s.pts.length === 1) {
         ctx.fillStyle = s.color;
         ctx.beginPath();
-        ctx.arc(s.pts[0][0], s.pts[0][1], 2.5, 0, Math.PI * 2);
+        ctx.arc(p0[0], p0[1], 2.5, 0, Math.PI * 2);
         ctx.fill();
         return;
       }
@@ -2393,8 +2470,11 @@ setInterval(() =>{
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(s.pts[0][0], s.pts[0][1]);
-      for (let i = 1; i < s.pts.length; i++) ctx.lineTo(s.pts[i][0], s.pts[i][1]);
+      ctx.moveTo(p0[0], p0[1]);
+      for (let i = 1; i < s.pts.length; i++) {
+        const pi = toPx(s.pts[i]);
+        ctx.lineTo(pi[0], pi[1]);
+      }
       ctx.stroke();
     });
   }
@@ -2445,28 +2525,30 @@ setInterval(() =>{
     if (!c) return;
     let wbPointerId = null;
     const ctx = c.getContext('2d');
-    const getPos = e => {
+    const getNormPos = e => {
       const r = c.getBoundingClientRect();
       if (!r.width || !r.height) return null;
-      return [(e.clientX - r.left) * (c.width / r.width), (e.clientY - r.top) * (c.height / r.height)];
+      const nx = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+      const ny = Math.max(0, Math.min(1, (e.clientY - r.top) / r.height));
+      return [nx, ny];
     };
     c.addEventListener('pointerdown', e => {
       if (wbPointerId !== null || (e.pointerType === 'mouse' && e.button !== 0)) return;
-      const pos = getPos(e);
+      const pos = getNormPos(e);
       if (!pos) return;
       wbPointerId = e.pointerId;
-      c.setPointerCapture?.(e.pointerId);
+      try { c.setPointerCapture?.(e.pointerId); } catch (_) {}
       wbDrawing = true;
-      wbCurrent = { color: wbColor, pts: [pos] };
+      wbCurrent = { color: wbColor, norm: true, pts: [pos] };
       wbStrokes.push(wbCurrent);
       ctx.fillStyle = wbColor;
       ctx.beginPath();
-      ctx.arc(pos[0], pos[1], 2.5, 0, Math.PI * 2);
+      ctx.arc(pos[0] * c.width, pos[1] * c.height, 2.5, 0, Math.PI * 2);
       ctx.fill();
     });
     c.addEventListener('pointermove', e => {
       if (!wbDrawing || !wbCurrent || e.pointerId !== wbPointerId) return;
-      const pos = getPos(e);
+      const pos = getNormPos(e);
       if (!pos) return;
       const prev = wbCurrent.pts[wbCurrent.pts.length - 1];
       wbCurrent.pts.push(pos);
@@ -2475,18 +2557,22 @@ setInterval(() =>{
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(prev[0], prev[1]);
-      ctx.lineTo(pos[0], pos[1]);
+      ctx.moveTo(prev[0] * c.width, prev[1] * c.height);
+      ctx.lineTo(pos[0] * c.width, pos[1] * c.height);
       ctx.stroke();
     });
     const endWb = e => {
       if (e && wbPointerId !== null && e.pointerId !== undefined && e.pointerId !== wbPointerId) return;
+      if (wbPointerId !== null) {
+        try { c.releasePointerCapture?.(wbPointerId); } catch (_) {}
+      }
       wbDrawing = false;
       wbCurrent = null;
       wbPointerId = null;
     };
     window.addEventListener('pointerup', endWb);
     c.addEventListener('pointercancel', endWb);
+    c.addEventListener('lostpointercapture', endWb);
     rebuiltFieldImg.addEventListener('load', renderWhiteboard);
     renderWhiteboard();
   })();
@@ -2499,6 +2585,29 @@ setInterval(() =>{
     if (yt) return { url: `https://www.youtube.com/watch?v=${encodeURIComponent(yt.key)}`, isVideo: true };
     if (m?.key) return { url: `https://www.thebluealliance.com/match/${encodeURIComponent(m.key)}`, isVideo: false };
     return ev ? { url: `https://www.thebluealliance.com/event/${encodeURIComponent(ev)}#results`, isVideo: false } : { url: '', isVideo: false };
+  }
+
+  function refreshInsightsMatchLinks(ev) {
+    if (!ev || !Array.isArray(tbaMatchesCache[ev]) || !tbaMatchesCache[ev].length) return;
+    const cells = document.querySelectorAll('#insights-content td[data-ins-match]');
+    if (!cells.length) return;
+    const tbaByLabel = new Map();
+    for (let i = 0; i < tbaMatchesCache[ev].length; i++) {
+      const tmObj = tbaMatchesCache[ev][i];
+      const lbl = normalizeMatchLabel(tmObj);
+      if (lbl && !tbaByLabel.has(lbl)) tbaByLabel.set(lbl, tmObj);
+    }
+    cells.forEach(td => {
+      const rawM = td.getAttribute('data-ins-match') || '';
+      if (!rawM) return;
+      const mNorm = normalizeMatchLabel(rawM);
+      const tbaM = tbaByLabel.get(mNorm) || null;
+      const vInfo = (isPracticeMatch(rawM) && !tbaM) ? { url: '', isVideo: false } : getMatchVideoInfo(tbaM, ev);
+      const linkLabel = vInfo.isVideo ? '▶' : 'TBA';
+      td.innerHTML = vInfo.url
+        ? `<a href="${escHtml(vInfo.url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--accent); font-weight:700; text-decoration:none;" title="${vInfo.isVideo ? 'Open match video on YouTube' : 'Open match / event on TBA'}">${escHtml(rawM)} ${linkLabel}</a>`
+        : `<strong>${escHtml(rawM)}</strong>`;
+    });
   }
 
   async function loadTBAInsightsForTeam(forceRefresh, opts) {
@@ -2515,6 +2624,7 @@ setInterval(() =>{
 
     const cached = tbaStatsCache[ev];
     const isFresh = isStatsCacheFresh(cached);
+    let newlyFetchedMatches = false;
     if (!isFresh || forceRefresh) {
       if (box) box.textContent = 'Loading TBA stats...';
       const qsFresh = forceRefresh ? '&fresh=1' : '';
@@ -2542,9 +2652,12 @@ setInterval(() =>{
           ? fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches' + qsFresh)
           : Promise.resolve(null)
       ]);
+      // Race guard: discard stale fetch if event switched or newer request superseded this one
+      if (mySeq !== tbaInsightsSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
       if (matchesP && matchesP.ok && Array.isArray(matchesP.data)) {
         tbaMatchesCache[ev] = matchesP.data;
         tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), matchesAt: Date.now(), hasVideos: true };
+        newlyFetchedMatches = true;
       }
       const oprs = oprsP.ok ? oprsP.data : null;
       const coprs = coprsP.ok ? coprsP.data : null;
@@ -2617,6 +2730,9 @@ setInterval(() =>{
         if (tbaError) parts.push('TBA (' + tbaError + ')');
         if (sbError) parts.push('Statbotics (' + sbError + ')');
         showGlobalError('Stats refresh issue: ' + parts.join(' | '));
+      }
+      if (newlyFetchedMatches && typeof isViewActive === 'function' && isViewActive('insights')) {
+        refreshInsightsMatchLinks(ev);
       }
     }
 

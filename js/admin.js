@@ -226,6 +226,20 @@
       if (!r.width || !r.height) return null;
       return [(e.clientX - r.left) * (canvas.width / r.width), (e.clientY - r.top) * (canvas.height / r.height)];
     };
+    const applyStyle = () => {
+      ctx.strokeStyle = '#f97316';
+      ctx.fillStyle = '#f97316';
+      ctx.lineWidth = 4;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+    };
+    canvas._resetDrawing = () => {
+      if (activePointerId !== null) {
+        try { canvas.releasePointerCapture?.(activePointerId); } catch (_) {}
+      }
+      drawing = false;
+      activePointerId = null;
+    };
     canvas.addEventListener('pointerdown', e =>{
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       if (drawing && activePointerId !== null && e.pointerId !== activePointerId) return;
@@ -234,20 +248,14 @@
       const [x, y] = pos;
       drawing = true;
       activePointerId = e.pointerId;
-      canvas.setPointerCapture?.(e.pointerId);
+      try { canvas.setPointerCapture?.(e.pointerId); } catch (_) {}
       canvas.dataset.marked = 'true';
       if (!canvas._strokes) canvas._strokes = [];
       canvas._strokes.push([[x / canvas.width, y / canvas.height]]);
-      ctx.strokeStyle = '#f97316';
-      ctx.fillStyle = '#f97316';
-      ctx.lineWidth = 4;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      applyStyle();
       ctx.beginPath();
       ctx.arc(x, y, 2, 0, Math.PI * 2);
       ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(x, y);
       if (typeof onMark === 'function') onMark();
     });
     canvas.addEventListener('pointermove', e =>{
@@ -255,17 +263,37 @@
       const pos = getPos(e);
       if (!pos) return;
       const [x, y] = pos;
+      const curStroke = (canvas._strokes && canvas._strokes.length) ? canvas._strokes[canvas._strokes.length - 1] : null;
+      const prevNorm = curStroke && curStroke.length ? curStroke[curStroke.length - 1] : null;
+      applyStyle();
+      ctx.beginPath();
+      if (prevNorm) ctx.moveTo(prevNorm[0] * canvas.width, prevNorm[1] * canvas.height);
+      else ctx.moveTo(x, y);
       ctx.lineTo(x, y);
       ctx.stroke();
-      if (canvas._strokes && canvas._strokes.length) canvas._strokes[canvas._strokes.length - 1].push([x / canvas.width, y / canvas.height]);
+      if (curStroke) curStroke.push([x / canvas.width, y / canvas.height]);
     });
     const stop = e =>{
       if (activePointerId !== null && e && e.pointerId !== undefined && e.pointerId !== activePointerId) return;
+      if (activePointerId !== null) {
+        try { canvas.releasePointerCapture?.(activePointerId); } catch (_) {}
+      }
       drawing = false;
       activePointerId = null;
     };
+    const onWindowPointerUp = e => {
+      if (!canvas.isConnected) {
+        window.removeEventListener('pointerup', onWindowPointerUp);
+        drawing = false;
+        activePointerId = null;
+        return;
+      }
+      stop(e);
+    };
     canvas.addEventListener('pointerup', stop);
     canvas.addEventListener('pointercancel', stop);
+    canvas.addEventListener('lostpointercapture', stop);
+    window.addEventListener('pointerup', onWindowPointerUp);
   }
 
   function initFieldDrawCanvases() {
@@ -352,7 +380,7 @@
       return `<div class="scout-field" data-type="field" data-name="${safeName}" ${condAttr} style="margin-bottom:0.75rem; width:fit-content; max-width:100%;${condStyle}">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.3rem;">
           <div><label style="color:var(--text); margin:0;">${safeName} ${reqStar}</label>${subHtml}</div>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="const c=this.closest('.scout-field').querySelector('canvas');c._strokes=[];c.dataset.marked='false';drawRebuiltField(c);updateConditionalFields('${cid}');">Clear</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="const c=this.closest('.scout-field').querySelector('canvas');if(c){c._resetDrawing?.();c._strokes=[];c.dataset.marked='false';drawRebuiltField(c);}updateConditionalFields('${cid}');">Clear</button>
         </div>
         <div style="background:#0d131d; border:1px solid var(--border); border-radius:8px; padding:0.5rem; display:inline-block; max-width:100%;">
           <canvas class="field-draw-canvas" width="520" height="260" style="display:block; width:100%; max-width:520px; height:auto; border:1px dashed var(--border); cursor:crosshair; touch-action:none;"></canvas>
@@ -403,12 +431,7 @@
     return Boolean(m && getFieldBindingReasons(m.target, m.name).length > 0);
   }
 
-  function renderScoutingMetrics() {
-    document.getElementById('custom-scouting-metrics').innerHTML =
-      scoutingMetrics.map((m, i) =>m.target === 'match' ? renderFieldHTML(m, i) : '').join('');
-    document.getElementById('custom-pit-metrics').innerHTML =
-      scoutingMetrics.map((m, i) =>m.target === 'pit' ? renderFieldHTML(m, i) : '').join('');
-
+  function renderAdminMetricsLists() {
     const renderList = (target) =>{
       const items = scoutingMetrics.map((m, i) =>({ m, i })).filter(x =>x.m.target === target);
       return items.map(({ m, i }, pos) =>{
@@ -417,7 +440,7 @@
         const lockTitle = locked ? `Locked by Season Config (${reasons.join(', ')})` : '';
         return `
         <div id="metric-row-${i}" style="display:flex; justify-content:space-between; align-items:center; gap:0.4rem; background:var(--surface-2); padding:0.35rem 0.6rem; border-radius:6px; font-size:0.82rem; flex-wrap:wrap;">
-          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${m.type})</span>${locked ? ` <span class="badge" title="${escHtml(lockTitle)}">🔒</span>` : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
+          <span style="flex:1;">${escHtml(m.name)} <span class="muted">(${escHtml(m.type)})</span>${locked ? ` <span class="badge" title="${escHtml(lockTitle)}">🔒</span>` : ''} ${m.showIf ? '<span class="badge badge-warn">if prev="' + escHtml(m.showIf) + '"</span>' : ''}</span>
           <div style="display:flex; gap:0.2rem;">
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, -1, '${target}')" ${pos === 0 ? 'disabled' : ''}>↑</button>
             <button class="btn btn-secondary btn-sm" onclick="moveScoutingMetric(${i}, 1, '${target}')" ${pos === items.length - 1 ? 'disabled' : ''}>↓</button>
@@ -428,14 +451,23 @@
       `;
       }).join('') || '<span class="muted" style="font-size:0.82rem;">No fields yet.</span>';
     };
+    const mEl = document.getElementById('admin-metrics-match');
+    const pEl = document.getElementById('admin-metrics-pit');
+    if (mEl) mEl.innerHTML = renderList('match');
+    if (pEl) pEl.innerHTML = renderList('pit');
+    updateFormUndoBtn();
+  }
 
-    document.getElementById('admin-metrics-match').innerHTML = renderList('match');
-    document.getElementById('admin-metrics-pit').innerHTML = renderList('pit');
+  function renderScoutingMetrics() {
+    document.getElementById('custom-scouting-metrics').innerHTML =
+      scoutingMetrics.map((m, i) =>m.target === 'match' ? renderFieldHTML(m, i) : '').join('');
+    document.getElementById('custom-pit-metrics').innerHTML =
+      scoutingMetrics.map((m, i) =>m.target === 'pit' ? renderFieldHTML(m, i) : '').join('');
+    renderAdminMetricsLists();
     clearCanvas();
     initFieldDrawCanvases();
     updateConditionalFields('custom-scouting-metrics');
     updateConditionalFields('custom-pit-metrics');
-    updateFormUndoBtn();
   }
 
   const formUndoStack = [];
@@ -501,8 +533,8 @@
           <input type="text" id="edit-opts-${idx}" value="${esc((m.opts||[]).join(', '))}" placeholder="Options (comma-sep)" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
         </div>
         <div id="edit-range-wrap-${idx}" style="display:${m.type==='range'?'flex':'none'}; gap:0.4rem;">
-          <input type="number" id="edit-min-${idx}" value="${m.min ?? 1}" placeholder="Min" style="margin:0;" />
-          <input type="number" id="edit-max-${idx}" value="${m.max ?? 10}" placeholder="Max" style="margin:0;" />
+          <input type="number" id="edit-min-${idx}" value="${esc(m.min ?? 1)}" placeholder="Min" style="margin:0;" />
+          <input type="number" id="edit-max-${idx}" value="${esc(m.max ?? 10)}" placeholder="Max" style="margin:0;" />
         </div>
         <input type="text" id="edit-showif-${idx}" value="${esc(m.showIf)}" placeholder="Only show if previous answer is... (optional)" ${locked ? 'disabled' : ''} style="margin:0; ${locked ? 'opacity:0.6;' : ''}" />
         <label style="display:flex; align-items:center; gap:0.4rem; font-size:0.82rem; cursor:${locked ? 'not-allowed' : 'pointer'}; ${locked ? 'opacity:0.6;' : ''}">
@@ -782,7 +814,7 @@ async function saveScoutingForm() {
       : '';
 
     const makeSelect = (selected) =>`
-      <select class="sched-cell-select" onchange="updateRowBusyStates(this.closest('tr'))" style="margin:0; padding:0.25rem 0.4rem; font-size:0.85rem;">
+      <select class="sched-cell-select" onchange="updateRowBusyStates(this.closest('tr'))" style="margin:0;">
         ${selected === '—' ? '<option value="—" selected>—</option>' : '<option value="—">—</option>'}
         ${scouts.map(s =>`<option value="${escHtml(s)}" ${s === selected ? 'selected' : ''}>${escHtml(s)}</option>`).join('')}
       </select>`;
@@ -1060,15 +1092,24 @@ async function saveScoutingForm() {
         });
       lsSetJson('frc806_cache_teams_' + key, cleanTeams);
       const sel = document.getElementById('eventChooser');
+      const prevEv = sel.value;
+      let addedOpt = null;
       if (![...sel.options].some(o => o.value === key)) {
         const opt = document.createElement('option');
         opt.value = key;
         opt.textContent = key + (data.name ? ' (' + data.name + ')' : '');
         sel.appendChild(opt);
+        addedOpt = opt;
       }
       sel.value = key;
+      try {
+        await onEventChange(false, cleanTeams, { throwOnSaveError: true });
+      } catch (saveErr) {
+        if (addedOpt) addedOpt.remove();
+        sel.value = prevEv;
+        throw saveErr;
+      }
       input.value = '';
-      await onEventChange(false, cleanTeams);
       msg.style.color = 'var(--green)';
       msg.textContent = '✓ Added and activated event "' + key + '".';
     } catch (err) {
@@ -1126,8 +1167,10 @@ async function saveScoutingForm() {
     }
   }
   let eventChangeSeq = 0;
-  async function onEventChange(skipSave, preloadedTeams) {
+  async function onEventChange(skipSave, preloadedTeams, opts) {
     const myEventSeq = ++eventChangeSeq;
+    const cachedOnly = Boolean(opts?.cachedOnly)
+      || (typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && typeof authSessionExpired !== 'undefined' && authSessionExpired);
     const sel = document.getElementById('eventChooser');
     const ev = (sel?.value || '').trim();
     if (simMode) {
@@ -1154,9 +1197,12 @@ async function saveScoutingForm() {
         await apiFetch('/api/settings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ active_event: ev, events })
+          body: JSON.stringify({ active_event: ev, events }),
+          silent: Boolean(opts?.throwOnSaveError)
         });
-      } catch (_) {}
+      } catch (err) {
+        if (opts?.throwOnSaveError) throw err;
+      }
       if (myEventSeq !== eventChangeSeq) return;
     }
 
@@ -1168,20 +1214,20 @@ async function saveScoutingForm() {
     }
     if (typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
     if (ev) {
-      if (!isOffline && typeof fetchTbaMatchesCached === 'function') {
+      if (!isOffline && !cachedOnly && typeof fetchTbaMatchesCached === 'function') {
         fetchTbaMatchesCached(ev).then(() => {
           if (myEventSeq === eventChangeSeq && typeof syncMatchTeamFromTBA === 'function') syncMatchTeamFromTBA();
         }).catch(() => {});
       }
       let loadedTeams = false;
       let tbaErrMsg = '';
-      let tbaNetworkErr = false;
+      let tbaSilentFallback = cachedOnly;
       if (Array.isArray(preloadedTeams)) {
         teams.length = 0;
         teams.push(...preloadedTeams);
         loadedTeams = true;
         if (typeof renderTeams === 'function') renderTeams();
-      } else try {
+      } else if (!cachedOnly) try {
         const tList = await apiFetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=teams/simple', { silent: true });
         if (myEventSeq !== eventChangeSeq) return;
         if (!Array.isArray(tList)) {
@@ -1200,7 +1246,11 @@ async function saveScoutingForm() {
         if (typeof renderTeams === 'function') renderTeams();
       } catch (err) {
         if (myEventSeq !== eventChangeSeq) return;
-        tbaNetworkErr = Boolean(err?.isNetworkError);
+        if (err?.isAuthExpired || err?.status === 401) {
+          authSessionExpired = true;
+          if (typeof updateNetworkStatus === 'function') updateNetworkStatus(isOffline);
+        }
+        tbaSilentFallback = Boolean(err?.isNetworkError || (typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && (err?.isAuthExpired || err?.status === 401)));
         tbaErrMsg = err?.message || 'Failed to reach TBA.';
       }
       if (myEventSeq !== eventChangeSeq) return;
@@ -1210,13 +1260,13 @@ async function saveScoutingForm() {
           teams.length = 0;
           teams.push(...cachedTeams);
           if (typeof renderTeams === 'function') renderTeams();
-          if (!tbaNetworkErr) {
+          if (!tbaSilentFallback) {
             showGlobalError(`Failed to load TBA teams for ${ev} (${tbaErrMsg}). Showing cached team list.`);
           }
         } else {
           teams.length = 0;
           if (typeof renderTeams === 'function') renderTeams();
-          if (!tbaNetworkErr) {
+          if (!tbaSilentFallback) {
             showGlobalError(`Failed to load TBA teams for ${ev} (${tbaErrMsg}). No cached teams available.`);
           }
         }
@@ -1226,7 +1276,7 @@ async function saveScoutingForm() {
       if (typeof renderTeams === 'function') renderTeams();
     }
 
-    if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev);
+    if (typeof loadD1ScoutingData === 'function') await loadD1ScoutingData(ev, cachedOnly ? { cachedOnly: true } : undefined);
     if (myEventSeq !== eventChangeSeq) return;
     if (!skipSave && typeof logAudit === 'function') logAudit('Switched active TBA event to ' + (ev || 'none'));
     if (isViewActive('pitdisplay') && typeof refreshPitDisplay === 'function') refreshPitDisplay();
@@ -1394,6 +1444,7 @@ async function saveScoutingForm() {
         if (msgEl) { msgEl.style.color = 'var(--muted)'; msgEl.textContent = 'Restoring to D1...'; }
         const sectionErrors = [];
         const notesParts = [];
+        let eventsSavedOk = !hasEvents;
         if (hasEvents) {
           const validEvents = d.events.filter(x => x && typeof x.key === 'string' && x.key.trim()).map(x => ({ key: x.key.trim(), label: String(x.label || x.name || x.key).trim() }));
           if (validEvents.length) {
@@ -1401,6 +1452,7 @@ async function saveScoutingForm() {
               const payload = { events: validEvents };
               if (ev) payload.active_event = ev;
               await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload), silent: true });
+              eventsSavedOk = true;
               if (evChooser) {
                 evChooser.innerHTML = '<option value="">-- No Event Selected --</option>';
                 validEvents.forEach(item => {
@@ -1411,11 +1463,12 @@ async function saveScoutingForm() {
                 });
               }
             } catch (err) {
+              eventsSavedOk = false;
               sectionErrors.push('Events: ' + (err?.message || 'Error'));
             }
           }
         }
-        if (ev && evChooser) {
+        if (ev && evChooser && eventsSavedOk) {
           if (![...evChooser.options].some(o => o.value === ev)) {
             const opt = document.createElement('option');
             opt.value = ev;
@@ -1425,6 +1478,10 @@ async function saveScoutingForm() {
           evChooser.value = ev;
           if (ev !== currentEv) {
             try { localStorage.setItem('frc806_active_event', ev); } catch (_) {}
+            if (!hasEvents) {
+              const eventsList = [...evChooser.options].filter(o => o.value).map(o => ({ key: o.value, label: o.textContent }));
+              await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ active_event: ev, events: eventsList }), silent: true }).catch(() => {});
+            }
           }
         }
         if (hasTheme) {
@@ -1456,16 +1513,66 @@ async function saveScoutingForm() {
             }
           }
         }
-        if (Array.isArray(d.teams) && d.teams.length) {
+        const restoredTeams = Array.isArray(d.teams) && d.teams.length > 0;
+        if (restoredTeams) {
           const validTeams = d.teams.filter(t => t && toFiniteNonNeg(t.num) > 0).map(t => ({ num: String(t.num).trim(), name: String(t.name || ('Team ' + t.num)) }));
           if (validTeams.length) {
             teams.length = 0;
             teams.push(...validTeams);
+            if (ev) lsSetJson('frc806_cache_teams_' + ev, teams);
+            renderTeams();
+          }
+        } else if (ev && ev !== currentEv && eventsSavedOk) {
+          if (typeof tbaMatchLookup === 'object') Object.keys(tbaMatchLookup).forEach(k => delete tbaMatchLookup[k]);
+          if (typeof resetTbaStatsAttempt === 'function') resetTbaStatsAttempt(ev);
+          try {
+            const tList = await apiFetch('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=teams/simple', { silent: true });
+            if (Array.isArray(tList)) {
+              teams.length = 0;
+              tList
+                .filter(t => t && toFiniteNonNeg(t.team_number) > 0)
+                .sort((a, b) => toFiniteNonNeg(a.team_number) - toFiniteNonNeg(b.team_number))
+                .forEach(t => {
+                  const num = String(toFiniteNonNeg(t.team_number));
+                  teams.push({ num, name: t.nickname || t.name || ('Team ' + num) });
+                });
+              lsSetJson('frc806_cache_teams_' + ev, teams);
+              renderTeams();
+            }
+          } catch (_) {
+            const cachedT = lsGetJson('frc806_cache_teams_' + ev, null);
+            teams.length = 0;
+            if (Array.isArray(cachedT)) teams.push(...cachedT);
             renderTeams();
           }
         }
         if (Array.isArray(d.scoutingMetrics) && d.scoutingMetrics.length) {
-          const validMetrics = d.scoutingMetrics.filter(m => m && typeof m === 'object' && m.name && m.target && m.type);
+          const allowedMetricTypes = new Set(['slider', 'range', 'multi', 'single', 'field', 'text', 'pos_int', 'pos_dec']);
+          const validMetrics = d.scoutingMetrics
+            .filter(m => m && typeof m === 'object' && !Array.isArray(m) && typeof m.name === 'string' && m.name.trim() && (m.target === 'match' || m.target === 'pit') && allowedMetricTypes.has(m.type))
+            .map(m => {
+              const out = {
+                target: m.target,
+                name: m.name.trim(),
+                type: m.type,
+                required: m.required !== false
+              };
+              if (typeof m.subtitle === 'string' && m.subtitle.trim()) out.subtitle = m.subtitle.trim();
+              if (typeof m.showIf === 'string' && m.showIf.trim()) out.showIf = m.showIf.trim();
+              if (m.type === 'slider') {
+                const v = Number(m.val);
+                out.val = Number.isFinite(v) ? Math.max(1, Math.min(5, v)) : 3;
+              } else if (m.type === 'range') {
+                const mn = Number(m.min);
+                const mx = Number(m.max);
+                out.min = Number.isFinite(mn) ? mn : 1;
+                out.max = Number.isFinite(mx) ? mx : 10;
+              } else if (m.type === 'multi' || m.type === 'single') {
+                out.opts = Array.isArray(m.opts) ? m.opts.map(o => String(o ?? '').trim()).filter(Boolean) : [];
+                if (!out.opts.length) out.opts = m.type === 'single' ? ['Yes', 'No'] : ['Option 1', 'Option 2'];
+              }
+              return out;
+            });
           if (validMetrics.length) {
             try {
               const mRes = await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scouting_metrics: validMetrics, scouting_metrics_updated_at: new Date().toISOString() }), silent: true });
@@ -1474,6 +1581,8 @@ async function saveScoutingForm() {
               }
               scoutingMetrics.length = 0;
               scoutingMetrics.push(...validMetrics);
+              formUndoStack.length = 0;
+              formDirty = false;
               renderScoutingMetrics();
             } catch (err) {
               sectionErrors.push('Forms: ' + (err?.message || 'Error'));
@@ -1497,9 +1606,9 @@ async function saveScoutingForm() {
                 });
                 if (Object.keys(nextCfgs).length) seasonConfigs = nextCfgs;
               }
-              if (typeof scObj.activeSeason === 'string' && seasonConfigs[scObj.activeSeason.trim()]) {
+              if (typeof scObj.activeSeason === 'string' && Object.hasOwn(seasonConfigs, scObj.activeSeason.trim())) {
                 activeSeasonKey = scObj.activeSeason.trim();
-              } else if (!seasonConfigs[activeSeasonKey]) {
+              } else if (!Object.hasOwn(seasonConfigs, activeSeasonKey)) {
                 activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
               }
               settingsPayload.active_season = activeSeasonKey;
@@ -1522,7 +1631,7 @@ async function saveScoutingForm() {
             if (hasSeasonConfig && typeof markSeasonConfigDirty === 'function') markSeasonConfigDirty(false);
             if (hasGlobalConfig && typeof markGlobalConfigDirty === 'function') markGlobalConfigDirty(false);
             if (hasGlobalConfig && typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
-            if (hasSeasonConfig && typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+            if (hasSeasonConfig && typeof renderAdminMetricsLists === 'function') renderAdminMetricsLists();
             if (hasSeasonConfig && typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
             if (hasGlobalConfig && typeof renderGlobalConfig === 'function' && isViewActive('admin-global')) renderGlobalConfig();
             if (hasSeasonConfig) notesParts.push('Season Config restored');
@@ -1613,6 +1722,7 @@ async function saveScoutingForm() {
           }
         } finally {
           // Re-apply event lock states AFTER event data writes complete so locked events don't block restoring their own data.
+          let locksRestored = false;
           if (hasLocks) {
             const cleanLocks = [...new Set(d.lockedEvents.filter(k => typeof k === 'string' && k.trim()).map(k => k.trim().toLowerCase()))];
             try {
@@ -1620,10 +1730,12 @@ async function saveScoutingForm() {
               lockedEventsSet.clear();
               cleanLocks.forEach(k => lockedEventsSet.add(k));
               if (typeof updateLockEventBtn === 'function') updateLockEventBtn(ev);
+              locksRestored = true;
             } catch (err) {
               sectionErrors.push('Locks: ' + (err?.message || 'Error'));
             }
-          } else if (tempUnlocked && wasEventLocked) {
+          }
+          if (!locksRestored && tempUnlocked && wasEventLocked) {
             const relock = [...new Set([...lockedEventsSet, evLower])];
             try {
               await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ locked_events: relock }), silent: true });
@@ -1706,12 +1818,13 @@ async function saveScoutingForm() {
       try { data = JSON.parse(text); } catch (_) {}
 
       if (kind === 'd1') {
+        const d1Ok = Boolean(res.ok && data && data.counts);
         if (statusEl) {
           statusEl.textContent = `D1 — HTTP ${res.status}`;
-          statusEl.style.color = res.ok ? 'var(--green)' : 'var(--red)';
+          statusEl.style.color = d1Ok ? 'var(--green)' : 'var(--red)';
         }
         if (outEl) {
-          if (res.ok && data && data.counts) {
+          if (d1Ok) {
             const lines = Object.entries(data.counts).map(([tbl, cnt]) =>`${tbl.padEnd(20)} ${cnt} row(s)`);
             outEl.textContent = [
               `Endpoint:          /api/d1-stats`,
@@ -1721,19 +1834,21 @@ async function saveScoutingForm() {
               ...lines
             ].join('\n');
           } else {
-            outEl.textContent = `Endpoint:          /api/d1-stats\nHTTP Code:         ${res.status}\nAPI Key / Binding: ${res.status === 503 ? '✗ DB Binding Not Configured' : '✗ Error'}\nQuery Status:      ${(data && (data.error || data.Error)) || 'Failed to load table counts'}`;
+            const detail = (data && (data.error || data.Error)) || (res.ok ? 'Unexpected non-JSON or missing counts response' : 'Failed to load table counts');
+            outEl.textContent = `Endpoint:          /api/d1-stats\nHTTP Code:         ${res.status}\nAPI Key / Binding: ${res.status === 503 ? '✗ DB Binding Not Configured' : '✗ Error'}\nQuery Status:      ${detail}`;
           }
         }
         return;
       }
 
       if (kind === 'r2') {
+        const r2Valid = Boolean(res.ok && data && typeof data.bound === 'boolean');
         if (statusEl) {
           statusEl.textContent = `R2 — HTTP ${res.status}`;
-          statusEl.style.color = (res.ok && data?.bound) ? 'var(--green)' : (res.ok ? 'var(--yellow)' : 'var(--red)');
+          statusEl.style.color = (r2Valid && data.bound) ? 'var(--green)' : (r2Valid ? 'var(--yellow)' : 'var(--red)');
         }
         if (outEl) {
-          if (res.ok && data) {
+          if (r2Valid) {
             const bindLine = data.bound
               ? `✓ ${data.bindingName || 'ASSET_BUCKET'} Binding Connected`
               : `○ ${data.bindingName || 'ASSET_BUCKET'} Not Configured (falling back to Pages assets)`;
@@ -1758,7 +1873,8 @@ async function saveScoutingForm() {
             if (data.edgeCached && data.contentType) lines.push(`Content-Type:      ${data.contentType}`);
             outEl.textContent = lines.join('\n');
           } else {
-            outEl.textContent = `Endpoint:          /api/r2-status\nHTTP Code:         ${res.status}\nQuery Status:      ${(data && (data.error || data.Error)) || 'Failed to check R2 status'}`;
+            const detail = (data && (data.error || data.Error)) || (res.ok ? 'Unexpected non-JSON or malformed R2 status response' : 'Failed to check R2 status');
+            outEl.textContent = `Endpoint:          /api/r2-status\nHTTP Code:         ${res.status}\nQuery Status:      ${detail}`;
           }
         }
         return;
@@ -1812,24 +1928,32 @@ async function saveScoutingForm() {
       let jwtLine = '';
       if (kind === 'auth') {
         const jv = data?.jwt_verification || null;
-        if (jv?.enabled && jv?.verified) {
-          keyStatus = '✓ Cloudflare Access (RS256 Verified)';
-          jwtLine = 'JWT Verification:  ✓ RS256 Signature, Issuer & Audience Verified';
-        } else if (jv?.enabled && !jv?.verified) {
-          keyStatus = '✗ Cloudflare Access (JWT Verification Failed)';
-          jwtLine = `JWT Verification:  ✗ Failed (${jv.reason || 'unverified'})`;
-        } else if (jv?.mode === 'misconfigured') {
-          keyStatus = '⚠ Cloudflare Access (Partial Config)';
-          jwtLine = 'JWT Verification:  ✗ Misconfigured (set both CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD)';
-        } else if (jv) {
-          keyStatus = '✓ Cloudflare Access';
-          jwtLine = 'JWT Verification:  ○ Disabled (CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD not set)';
+        if (!res.ok && !jv) {
+          keyStatus = `✗ Server Error (HTTP ${res.status})`;
+          queryStatus = '✗ ' + (errMsg || `HTTP ${res.status}`);
+        } else if (res.ok && data === null) {
+          keyStatus = '✗ Unexpected Non-JSON Response';
+          queryStatus = `✗ HTTP ${res.status} did not return valid JSON`;
         } else {
-          keyStatus = '✓ Cloudflare Access';
+          if (jv?.enabled && jv?.verified) {
+            keyStatus = '✓ Cloudflare Access (RS256 Verified)';
+            jwtLine = 'JWT Verification:  ✓ RS256 Signature, Issuer & Audience Verified';
+          } else if (jv?.enabled && !jv?.verified) {
+            keyStatus = '✗ Cloudflare Access (JWT Verification Failed)';
+            jwtLine = `JWT Verification:  ✗ Failed (${jv.reason || 'unverified'})`;
+          } else if (jv?.mode === 'misconfigured') {
+            keyStatus = '⚠ Cloudflare Access (Partial Config)';
+            jwtLine = 'JWT Verification:  ✗ Misconfigured (set both CF_ACCESS_TEAM_DOMAIN and CF_ACCESS_AUD)';
+          } else if (jv) {
+            keyStatus = '✓ Cloudflare Access';
+            jwtLine = 'JWT Verification:  ○ Disabled (CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD not set)';
+          } else {
+            keyStatus = '✓ Cloudflare Access';
+          }
+          queryStatus = (data && data.authenticated)
+            ? `✓ Signed in as ${data.email} (${data.role})`
+            : ('✗ ' + (errMsg || 'Not authenticated'));
         }
-        queryStatus = (data && data.authenticated)
-          ? `✓ Signed in as ${data.email} (${data.role})`
-          : '✗ Not authenticated';
       }
 
       const isStatboticsBadShape = kind === 'statbotics' && res.ok && !Array.isArray(data);
@@ -1931,14 +2055,28 @@ async function saveScoutingForm() {
       }
     }
   }
-  async function loadD1ScoutingData(eventKey) {
+  async function loadD1ScoutingData(eventKey, opts) {
     if (simMode) return;
     const seq = ++loadD1Seq;
+    const cachedOnly = Boolean(opts?.cachedOnly)
+      || (typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && typeof authSessionExpired !== 'undefined' && authSessionExpired);
     const ev = (eventKey !== undefined ? eventKey : (document.getElementById('eventChooser')?.value || '')).trim();
     if (!ev) {
       matchEntries.length = 0;
       pitEntries.length = 0;
       Object.keys(teamAutoHistory).forEach(k => delete teamAutoHistory[k]);
+      refreshDependentViews();
+      return;
+    }
+    if (cachedOnly) {
+      matchEntries.length = 0;
+      const cachedM = lsGetJson('frc806_cache_scout_' + ev, []);
+      if (Array.isArray(cachedM)) matchEntries.push(...cachedM);
+      pitEntries.length = 0;
+      const cachedP = lsGetJson('frc806_cache_pit_' + ev, []);
+      if (Array.isArray(cachedP)) pitEntries.push(...cachedP);
+      hydrateOfflineQueueIntoEntries(ev);
+      rebuildTeamAutoHistory();
       refreshDependentViews();
       return;
     }
@@ -1981,7 +2119,14 @@ async function saveScoutingForm() {
       }
     } else {
       const err = mSettled.reason;
-      if (!err?.isNetworkError) hasNonNetworkErr = true;
+      const isAuthExp = Boolean(err?.isAuthExpired || err?.status === 401);
+      if (isAuthExp) {
+        authSessionExpired = true;
+        if (typeof updateNetworkStatus === 'function') updateNetworkStatus(isOffline);
+      }
+      if (!err?.isNetworkError && !(typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && isAuthExp)) {
+        hasNonNetworkErr = true;
+      }
       errors.push(err?.message || 'Failed to load /api/scout');
     }
 
@@ -2011,7 +2156,14 @@ async function saveScoutingForm() {
       }
     } else {
       const err = pSettled.reason;
-      if (!err?.isNetworkError) hasNonNetworkErr = true;
+      const isAuthExp = Boolean(err?.isAuthExpired || err?.status === 401);
+      if (isAuthExp) {
+        authSessionExpired = true;
+        if (typeof updateNetworkStatus === 'function') updateNetworkStatus(isOffline);
+      }
+      if (!err?.isNetworkError && !(typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && isAuthExp)) {
+        hasNonNetworkErr = true;
+      }
       errors.push(err?.message || 'Failed to load /api/pit');
     }
 
@@ -2039,9 +2191,11 @@ async function saveScoutingForm() {
     }
   }
 
-  async function restoreActiveEvent() {
+  async function restoreActiveEvent(opts) {
     const sel = document.getElementById('eventChooser');
     if (!sel) return;
+    const cachedOnly = Boolean(opts?.cachedOnly)
+      || (typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && typeof authSessionExpired !== 'undefined' && authSessionExpired);
     let activeEv = '';
     let settingsOk = false;
     const applySettingsObj = settings =>{
@@ -2055,10 +2209,15 @@ async function saveScoutingForm() {
         const d1Time = Date.parse(settings.scouting_metrics_updated_at || '') || 0;
         const codeTime = Date.parse(CODE_FORM_UPDATED_AT) || 0;
         if (d1Time > codeTime) {
-          scoutingMetrics.length = 0;
-          scoutingMetrics.push(...settings.scouting_metrics);
-          formUndoStack.length = 0;
-          if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+          const prevJson = JSON.stringify(scoutingMetrics);
+          const nextJson = JSON.stringify(settings.scouting_metrics);
+          if (prevJson !== nextJson) {
+            scoutingMetrics.length = 0;
+            scoutingMetrics.push(...settings.scouting_metrics);
+            formUndoStack.length = 0;
+            formDirty = false;
+            if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+          }
         }
       }
       if (Array.isArray(settings.locked_events)) {
@@ -2069,17 +2228,19 @@ async function saveScoutingForm() {
       if (settings.season_configs && typeof settings.season_configs === 'object' && !Array.isArray(settings.season_configs) && Object.keys(settings.season_configs).length) {
         const nextCfgs = {};
         Object.entries(settings.season_configs).forEach(([k, v]) => {
-          if (typeof k === 'string' && k.trim()) nextCfgs[k.trim()] = mergeSeasonConfig(v);
+          if (typeof k === 'string' && k.trim() && !['__proto__', 'constructor', 'prototype'].includes(k.trim())) {
+            nextCfgs[k.trim()] = mergeSeasonConfig(v);
+          }
         });
         if (Object.keys(nextCfgs).length) {
           seasonConfigs = nextCfgs;
           seasonChanged = true;
         }
       }
-      if (typeof settings.active_season === 'string' && settings.active_season.trim() && seasonConfigs[settings.active_season.trim()]) {
+      if (typeof settings.active_season === 'string' && settings.active_season.trim() && Object.hasOwn(seasonConfigs, settings.active_season.trim())) {
         activeSeasonKey = settings.active_season.trim();
         seasonChanged = true;
-      } else if (!seasonConfigs[activeSeasonKey]) {
+      } else if (!Object.hasOwn(seasonConfigs, activeSeasonKey)) {
         activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
         seasonChanged = true;
       }
@@ -2097,7 +2258,7 @@ async function saveScoutingForm() {
         if (typeof markSeasonConfigDirty === 'function') markSeasonConfigDirty(false);
         if (typeof markGlobalConfigDirty === 'function') markGlobalConfigDirty(false);
         if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
-        if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+        if (typeof renderAdminMetricsLists === 'function') renderAdminMetricsLists();
         if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
         if (typeof renderGlobalConfig === 'function' && isViewActive('admin-global')) renderGlobalConfig();
       }
@@ -2127,15 +2288,24 @@ async function saveScoutingForm() {
         if (settingsOk || !storedEv) activeEv = String(settings.active_event).trim();
       }
     };
-    try {
-      const settings = await apiFetch('/api/settings', { silent: true });
-      settingsOk = true;
-      lsSetJson('frc806_cache_settings', settings);
-      applySettingsObj(settings);
-      if (settings && settings.active_event) activeEv = String(settings.active_event).trim();
-    } catch (_) {
+    if (cachedOnly) {
       const cached = lsGetJson('frc806_cache_settings', null);
       if (cached) applySettingsObj(cached);
+    } else {
+      try {
+        const settings = await apiFetch('/api/settings', { silent: true });
+        settingsOk = true;
+        lsSetJson('frc806_cache_settings', settings);
+        applySettingsObj(settings);
+        if (settings && settings.active_event) activeEv = String(settings.active_event).trim();
+      } catch (err) {
+        if (err?.isAuthExpired || err?.status === 401) {
+          authSessionExpired = true;
+          if (typeof updateNetworkStatus === 'function') updateNetworkStatus(isOffline);
+        }
+        const cached = lsGetJson('frc806_cache_settings', null);
+        if (cached) applySettingsObj(cached);
+      }
     }
 
     if (!settingsOk && !activeEv) activeEv = (localStorage.getItem('frc806_active_event') || '').trim();
@@ -2148,7 +2318,7 @@ async function saveScoutingForm() {
       sel.appendChild(opt);
     }
     sel.value = activeEv;
-    await onEventChange(true);
+    await onEventChange(true, undefined, cachedOnly ? { cachedOnly: true } : undefined);
   }
 
 // --- Admin User Management ---
@@ -2353,9 +2523,11 @@ async function saveScoutingForm() {
     return active;
   }
 
-  async function loadPublishedSchedule() {
+  async function loadPublishedSchedule(opts) {
     const container = document.getElementById('published-schedule-container');
     if (!container) return;
+    const cachedOnly = Boolean(opts?.cachedOnly)
+      || (typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && typeof authSessionExpired !== 'undefined' && authSessionExpired);
     const renderRows = rows =>{
       if (!rows.length) {
         publishedAssignments = [];
@@ -2406,6 +2578,11 @@ async function saveScoutingForm() {
       </table></div>`;
       if (typeof updateScoutAssignment === 'function') updateScoutAssignment();
     };
+    if (cachedOnly) {
+      const cached = lsGetJson('frc806_cache_schedule', null);
+      renderRows(Array.isArray(cached) ? cached : []);
+      return;
+    }
     try {
       const data = await apiFetch('/api/schedule', { silent: true });
       const rows = Array.isArray(data?.results) ? data.results : [];
@@ -2413,10 +2590,16 @@ async function saveScoutingForm() {
       else lsRemove('frc806_cache_schedule');
       renderRows(rows);
     } catch (err) {
-      const cached = err?.isNetworkError ? lsGetJson('frc806_cache_schedule', null) : null;
+      const isAuthExp = Boolean(err?.isAuthExpired || err?.status === 401);
+      if (isAuthExp) {
+        authSessionExpired = true;
+        if (typeof updateNetworkStatus === 'function') updateNetworkStatus(isOffline);
+      }
+      const silentFallback = Boolean(err?.isNetworkError || (typeof isCachedOfflineSession !== 'undefined' && isCachedOfflineSession && isAuthExp));
+      const cached = silentFallback ? lsGetJson('frc806_cache_schedule', null) : null;
       if (Array.isArray(cached) && cached.length) {
         renderRows(cached);
-      } else if (!err?.isNetworkError) {
+      } else if (!silentFallback) {
         const msg = `Failed to load scouting schedule: ${err?.message || 'Error'}`;
         container.innerHTML = `<p style="color:var(--red);">${escHtml(msg)}</p>`;
         if (typeof showGlobalError === 'function') showGlobalError(msg);
@@ -2427,6 +2610,7 @@ async function saveScoutingForm() {
 // --- Simulation Mode (Local-only synthetic scouting data) ---
   async function enterSimMode() {
     const msgEl = document.getElementById('addEventMsg');
+    if (simMode) return;
     if (!teams.length) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Select or add an event with teams first.'; }
       return;
@@ -2436,6 +2620,7 @@ async function saveScoutingForm() {
       if (msgEl) { msgEl.style.color = 'var(--muted)'; msgEl.textContent = 'Loading TBA stats for simulation...'; }
       await loadTBAInsightsForTeam(false);
     }
+    if ((document.getElementById('eventChooser')?.value || '').trim() !== ev || simMode || !teams.length) return;
     simMode = true;
     loadD1Seq++;
     const banner = document.getElementById('sim-mode-banner');

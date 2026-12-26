@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#000000" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -24,7 +24,7 @@
     </div>
 
     <div class="edge-status">
-      <select id="roleSelect" class="auth-only inline-control" style="display:none;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="scout">Scout</option></select>
+      <select id="roleSelect" class="auth-only inline-control" aria-label="Preview Role" style="display:none;"><option value="admin">Admin</option><option value="scouting_lead">Scouting Lead</option><option value="scout">Scout</option></select>
       <button class="btn btn-sm auth-only" id="confirmRoleBtn" style="display:none;" onclick="renderAdmin(); if (typeof isViewActive === 'function' && isViewActive('insights')) renderInsights();">Confirm Role</button>
       <span id="header-queue-badge" class="badge badge-warn" style="display:none;" title="Offline submissions will auto-sync when back online"></span>
       <span id="userBadge" class="badge badge-ok" style="display:none;">Signed In</span>
@@ -34,7 +34,7 @@
 
   <nav id="mainNav" style="flex-direction:row; gap:0.45rem; align-items:center; flex-wrap:wrap; display:none;">
     <div class="nav-group">
-      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Scout ▾</button>
+      <button type="button" class="nav-btn nav-toggle" aria-haspopup="true" aria-expanded="false" onclick="toggleNavGroup(this, event)">Scout ▾</button>
       <div class="nav-menu">
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match', this)">Match</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('pit', this)">Pit</button>
@@ -43,7 +43,7 @@
       </div>
     </div>
     <div class="nav-group">
-      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Analytics ▾</button>
+      <button type="button" class="nav-btn nav-toggle" aria-haspopup="true" aria-expanded="false" onclick="toggleNavGroup(this, event)">Analytics ▾</button>
       <div class="nav-menu">
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('insights', this)">Insights</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('leaderboard', this)">Leaderboard</button>
@@ -52,7 +52,7 @@
       </div>
     </div>
     <div class="nav-group">
-      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Strategy ▾</button>
+      <button type="button" class="nav-btn nav-toggle" aria-haspopup="true" aria-expanded="false" onclick="toggleNavGroup(this, event)">Strategy ▾</button>
       <div class="nav-menu">
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('match-schedule', this)">Match Schedule</button>
         <button class="nav-btn auth-only" style="display:none;" onclick="switchView('set-alliances', this)">Alliances</button>
@@ -61,7 +61,7 @@
       </div>
     </div>
     <div class="nav-group">
-      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Lead ▾</button>
+      <button type="button" class="nav-btn nav-toggle" aria-haspopup="true" aria-expanded="false" onclick="toggleNavGroup(this, event)">Lead ▾</button>
       <div class="nav-menu">
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('customize-leaderboard', this)">Leaderboard Columns</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-builder', this)">Form Builder</button>
@@ -69,7 +69,7 @@
       </div>
     </div>
     <div class="nav-group">
-      <button type="button" class="nav-btn nav-toggle" onclick="toggleNavGroup(this, event)">Admin ▾</button>
+      <button type="button" class="nav-btn nav-toggle" aria-haspopup="true" aria-expanded="false" onclick="toggleNavGroup(this, event)">Admin ▾</button>
       <div class="nav-menu">
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('event-manager', this)">Events</button>
         <button class="nav-btn auth-only admin-only" style="display:none;" onclick="switchView('admin-users', this)">Users</button>
@@ -130,7 +130,7 @@
       </div>
       <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
         <span class="badge badge-ok" id="scout-assignment-badge" style="display:none;"></span>
-        <select id="matchPosSelect" class="inline-control">
+        <select id="matchPosSelect" class="inline-control" aria-label="Alliance Position">
           <option value="">Position...</option>
           <option value="Red 1">Red 1</option>
           <option value="Red 2">Red 2</option>
@@ -139,8 +139,8 @@
           <option value="Blue 2">Blue 2</option>
           <option value="Blue 3">Blue 3</option>
         </select>
-        <input type="text" id="matchNumSelect" placeholder="Match (ex. PR3, Q15, P7)" style="width:170px; margin:0;" />
-        <select id="matchTeamSelect" class="inline-control">
+        <input type="text" id="matchNumSelect" aria-label="Match Number" placeholder="Match (ex. PR3, Q15, P7)" style="width:170px; margin:0;" />
+        <select id="matchTeamSelect" class="inline-control" aria-label="Team Number">
           <option value="">-- No Teams Loaded --</option>
         </select>
         <span class="badge badge-ok" id="queue-badge">Online</span>
@@ -164,7 +164,7 @@
         <p class="muted">Offline-first pit interview form.</p>
       </div>
       <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
-        <select id="pitTeamSelect" class="inline-control"></select>
+        <select id="pitTeamSelect" class="inline-control" aria-label="Pit Scouting Team"></select>
         <span class="badge badge-ok" id="pit-queue-badge">Online</span>
         <button class="btn btn-secondary btn-sm" onclick="clearPitForm()">Clear Form</button>
         <button class="btn btn-sm" onclick="savePitReport()">Save Pit Report</button>
@@ -353,7 +353,7 @@
         <h2>Team Scouting Insights (Pit + Match)</h2>
         <p class="muted">Combined Match Scouting, Pit Scouting, and official TBA statistics.</p>
       </div>
-      <select id="insightsTeamSelect" class="inline-control" onchange="renderInsights()"><option value="">-- No Teams Loaded --</option></select>
+      <select id="insightsTeamSelect" class="inline-control" aria-label="Select Team for Insights" onchange="renderInsights()"><option value="">-- No Teams Loaded --</option></select>
     </div>
     <div id="insights-content"></div>
   </section>
@@ -448,7 +448,7 @@
       <h2>Event Manager</h2>
       <p class="muted" style="font-size:0.9rem;">Select or add a TBA event by its exact event key (e.g., <code>2026nytr</code>).</p>
       <div style="display:flex; gap:0.5rem; align-items:center; flex-wrap:wrap; margin-top:0.75rem;">
-        <select id="eventChooser" class="inline-control" onchange="onEventChange()" style="padding:0.4rem 2rem 0.4rem 0.6rem;" title="Active TBA Event"><option value="">-- No Event Selected --</option></select>
+        <select id="eventChooser" class="inline-control" aria-label="Active TBA Event" onchange="onEventChange()" style="padding:0.4rem 2rem 0.4rem 0.6rem;" title="Active TBA Event"><option value="">-- No Event Selected --</option></select>
         <input id="newEventKeyInput" type="text" placeholder="Exact TBA key (e.g. 2026nytr)" style="width:220px; margin:0; padding:0.4rem 0.6rem;">
         <button class="btn btn-sm" onclick="addTBAEvent()">+ Add Event</button>
         <button class="btn btn-sm" style="background:var(--red); color:#fff;" onclick="deleteSelectedEvent()">Delete Event</button>
@@ -465,11 +465,11 @@
   <section id="view-admin-builder" class="view"><div class="card">
     <h3>Scouting Form Builder</h3>
     <div style="display:flex; gap:0.4rem; margin-bottom:0.5rem; flex-wrap:wrap;">
-      <select id="new-metric-target" class="inline-control">
+      <select id="new-metric-target" class="inline-control" aria-label="Form Target">
         <option value="match">Match</option>
         <option value="pit">Pit</option>
       </select>
-      <select id="new-metric-type" class="inline-control" onchange="toggleBuilderInputs()">
+      <select id="new-metric-type" class="inline-control" aria-label="Field Type" onchange="toggleBuilderInputs()">
         <option value="slider">Slider (1-5)</option>
         <option value="range">Range (Min-Max)</option>
         <option value="multi">Multiple Choice</option>
