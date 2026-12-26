@@ -345,7 +345,93 @@ async function extractAccessEmail(request, env) {
   return (await resolveAccessAuth(request, env)).email;
 }
 
+const D1_SCHEMA_VERSION = 1; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
 const schemaReady = new WeakSet();
+
+async function runD1MigrationsIfNeeded(db) {
+  let currentVer = 0;
+  try {
+    const row = await db.prepare("SELECT value FROM app_settings WHERE key = 'd1_schema_version'").first();
+    const parsed = parseInt(row?.value, 10);
+    if (Number.isFinite(parsed) && parsed > 0) currentVer = parsed;
+  } catch (_) {
+    currentVer = 0;
+  }
+  if (currentVer >= D1_SCHEMA_VERSION) return;
+
+  if (currentVer < 1) {
+    // 1. Drop legacy tables removed in commit 028729e.
+    await db.batch([
+      db.prepare('DROP TABLE IF EXISTS resources'),
+      db.prepare('DROP TABLE IF EXISTS inventory_items'),
+      // 2. Delete obsolete app_settings keys removed in commit 6e21552.
+      db.prepare("DELETE FROM app_settings WHERE key LIKE 'alliance\\_sim\\_%' ESCAPE '\\'"),
+      db.prepare("DELETE FROM app_settings WHERE key LIKE 'alliances\\_%' ESCAPE '\\'")
+    ]);
+
+    // 3. Drop legacy team_users.access_level column removed in commit 028729e (if present).
+    try {
+      const userColsRes = await db.prepare('PRAGMA table_info(team_users)').all();
+      const userCols = Array.isArray(userColsRes?.results) ? userColsRes.results : [];
+      if (userCols.some(c => String(c?.name || '').toLowerCase() === 'access_level')) {
+        await db.prepare('ALTER TABLE team_users DROP COLUMN access_level').run();
+      }
+    } catch (_) {
+      // Ignore if D1/SQLite rejects DROP COLUMN on legacy table definition.
+    }
+
+    // 4. Strip obsolete JSON keys from app_settings.season_configs (commits fa15d81, dcc32e0).
+    const scRow = await db.prepare("SELECT value FROM app_settings WHERE key = 'season_configs'").first();
+    if (scRow && typeof scRow.value === 'string' && scRow.value.trim()) {
+      try {
+        const scObj = JSON.parse(scRow.value);
+        if (scObj && typeof scObj === 'object' && !Array.isArray(scObj)) {
+          let changed = false;
+          for (const cfg of Object.values(scObj)) {
+            if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+            if (cfg.bindings && typeof cfg.bindings === 'object' && !Array.isArray(cfg.bindings)) {
+              for (const oldKey of ['pitThroughputField', 'pitBpsHighThreshold', 'pitBpsLowThreshold']) {
+                if (Object.prototype.hasOwnProperty.call(cfg.bindings, oldKey)) {
+                  delete cfg.bindings[oldKey];
+                  changed = true;
+                }
+              }
+            }
+            if (cfg.picklistSeasonal && typeof cfg.picklistSeasonal === 'object' && !Array.isArray(cfg.picklistSeasonal)) {
+              if (Object.prototype.hasOwnProperty.call(cfg.picklistSeasonal, 'climbBonusPerRank')) {
+                delete cfg.picklistSeasonal.climbBonusPerRank;
+                changed = true;
+              }
+            }
+          }
+          if (changed) {
+            await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('season_configs', ?)")
+              .bind(JSON.stringify(scObj)).run();
+          }
+        }
+      } catch (_) {}
+    }
+
+    // 5. Strip obsolete JSON key from app_settings.global_tuning (commit dcc32e0).
+    const gtRow = await db.prepare("SELECT value FROM app_settings WHERE key = 'global_tuning'").first();
+    if (gtRow && typeof gtRow.value === 'string' && gtRow.value.trim()) {
+      try {
+        const gtObj = JSON.parse(gtRow.value);
+        if (gtObj && typeof gtObj === 'object' && !Array.isArray(gtObj)
+          && gtObj.defaultWeights && typeof gtObj.defaultWeights === 'object' && !Array.isArray(gtObj.defaultWeights)
+          && Object.prototype.hasOwnProperty.call(gtObj.defaultWeights, 'climb')) {
+          delete gtObj.defaultWeights.climb;
+          await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('global_tuning', ?)")
+            .bind(JSON.stringify(gtObj)).run();
+        }
+      } catch (_) {}
+    }
+  }
+
+  await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('d1_schema_version', ?)")
+    .bind(String(D1_SCHEMA_VERSION)).run();
+}
+
 async function ensureSchema(db) {
   if (!db || schemaReady.has(db)) return;
   await db.batch([
@@ -399,6 +485,7 @@ async function ensureSchema(db) {
       if (!/UNIQUE constraint failed/i.test(String(err?.message || ''))) throw err;
     }
   }
+  await runD1MigrationsIfNeeded(db);
   schemaReady.add(db);
 }
 

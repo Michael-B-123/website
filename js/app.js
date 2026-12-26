@@ -1101,6 +1101,7 @@
     if (id === 'admin-scheduler' && typeof prefillSchedulerScouts === 'function') prefillSchedulerScouts();
     if (id === 'admin-audit' && typeof loadAuditLog === 'function') loadAuditLog();
     if (id === 'admin-season' && typeof renderSeasonConfig === 'function') renderSeasonConfig();
+    if (id === 'admin-global' && typeof renderGlobalConfig === 'function') renderGlobalConfig();
     if (id === 'pitdisplay' && typeof refreshPitDisplay === 'function') refreshPitDisplay();
     if (id === 'match-schedule' && typeof renderMatchSchedule === 'function') renderMatchSchedule(false);
     if (id === 'leaderboard' && typeof renderLeaderboard === 'function') renderLeaderboard();
@@ -5352,6 +5353,7 @@ setInterval(() =>{
             if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
             if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
             if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
+            if (typeof renderGlobalConfig === 'function' && isViewActive('admin-global')) renderGlobalConfig();
             notesParts.push('Season Config restored');
           } catch (err) {
             seasonConfigs = prevSeasonConfigs;
@@ -6179,6 +6181,7 @@ setInterval(() =>{
         if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
         if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
         if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
+        if (typeof renderGlobalConfig === 'function' && isViewActive('admin-global')) renderGlobalConfig();
       }
       if (Array.isArray(settings.events)) {
         const validKeys = new Set();
@@ -8106,6 +8109,7 @@ setInterval(() =>{
   let seasonActiveTab = 'scoring';
   let seasonTestSample = {};
   let seasonConfigDirty = false;
+  let globalConfigDirty = false;
   const _SEASON_FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const _NUMERIC_METRIC_TYPES = ['pos_int', 'pos_dec', 'int', 'num', 'number', 'double', 'float', 'slider', 'range'];
 
@@ -8113,6 +8117,11 @@ setInterval(() =>{
     seasonConfigDirty = Boolean(dirty);
     const badge = document.getElementById('season-dirty-badge');
     if (badge) badge.style.display = seasonConfigDirty ? 'inline-block' : 'none';
+  }
+  function markGlobalConfigDirty(dirty = true) {
+    globalConfigDirty = Boolean(dirty);
+    const badge = document.getElementById('global-dirty-badge');
+    if (badge) badge.style.display = globalConfigDirty ? 'inline-block' : 'none';
   }
   function getFirstNumericMatchMetric() {
     const numSet = new Set(_NUMERIC_METRIC_TYPES);
@@ -8357,8 +8366,7 @@ setInterval(() =>{
     const payload = {
       exportedAt: new Date().toISOString(),
       activeSeason: activeSeasonKey,
-      seasonConfigs,
-      globalTuning
+      seasonConfigs
     };
     const fname = `frc806_season_config_${activeSeasonKey.replace(/[^a-zA-Z0-9_-]/g, '_')}_${new Date().toISOString().slice(0, 10)}.json`;
     downloadBlob(JSON.stringify(payload, null, 2), fname, 'application/json');
@@ -8471,7 +8479,7 @@ setInterval(() =>{
       const n = Number(val);
       if (Number.isFinite(n)) gt[prop] = n;
     }
-    markSeasonConfigDirty(true);
+    markGlobalConfigDirty(true);
     persistSeasonCache();
     updateSeasonBlendPreview();
     refreshDependentViews();
@@ -8496,7 +8504,7 @@ setInterval(() =>{
     el.innerHTML = `Auto: <strong>${res.auto.toFixed(1)}</strong> pts · Teleop: <strong>${res.tele.toFixed(1)}</strong> pts · Total: <strong>${res.total.toFixed(1)}</strong> pts`;
   }
   function updateSeasonBlendPreview() {
-    const el = document.getElementById('season-blend-preview');
+    const el = document.getElementById('global-blend-preview') || document.getElementById('season-blend-preview');
     if (!el) return;
     const gt = getGlobalTuning();
     if (gt.oprBlendSource === 'scouting_only') {
@@ -8522,16 +8530,35 @@ setInterval(() =>{
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           active_season: activeSeasonKey,
-          season_configs: seasonConfigs,
-          global_tuning: globalTuning
+          season_configs: seasonConfigs
         })
       });
       markSeasonConfigDirty(false);
-      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Saved "${activeSeasonKey}" and global tuning to D1.`; }
+      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Saved season config "${activeSeasonKey}" to D1.`; }
       if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
       refreshDependentViews();
     } catch (err) {
       if (msg) { msg.style.color = 'var(--red)'; msg.textContent = err?.message || 'Failed to save season config.'; }
+    }
+  }
+  async function saveGlobalConfigToD1() {
+    const msg = document.getElementById('global-save-msg');
+    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = 'Saving global config to D1...'; }
+    persistSeasonCache();
+    try {
+      await apiFetch('/api/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          global_tuning: globalTuning
+        })
+      });
+      markGlobalConfigDirty(false);
+      if (msg) { msg.style.color = 'var(--green)'; msg.textContent = 'Saved global config to D1.'; }
+      if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
+      refreshDependentViews();
+    } catch (err) {
+      if (msg) { msg.style.color = 'var(--red)'; msg.textContent = err?.message || 'Failed to save global config.'; }
     }
   }
   document.addEventListener('keydown', e => {
@@ -8539,6 +8566,9 @@ setInterval(() =>{
       if (typeof isViewActive === 'function' && isViewActive('admin-season')) {
         e.preventDefault();
         saveSeasonConfigToD1();
+      } else if (typeof isViewActive === 'function' && isViewActive('admin-global')) {
+        e.preventDefault();
+        saveGlobalConfigToD1();
       }
     }
   });
@@ -8712,28 +8742,6 @@ setInterval(() =>{
     } else if (seasonActiveTab === 'tuning') {
       bodyHtml = `
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">OPR Blend Tuning${scopeBadge('Global', true)}</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Controls how scouted scores blend with external metrics (TBA takes priority over Statbotics by default).</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(195px, 1fr)); gap:0.65rem; margin-bottom:0.75rem;">
-            <label style="font-size:0.82rem; margin:0;">Max TBA/SB Blend Share (0–1)<input id="gt-oprBlendMaxWeight" type="number" min="0" max="1" step="0.05" value="${escHtml(gt.oprBlendMaxWeight)}" oninput="updateGlobalTuningVal('oprBlendMaxWeight', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Max fraction from TBA/SB vs scouting.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Matches Until Max Blend<input id="gt-oprBlendRampMatches" type="number" min="1" step="1" value="${escHtml(gt.oprBlendRampMatches)}" oninput="updateGlobalTuningVal('oprBlendRampMatches', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Official matches before full external share.</small></label>
-            <label style="font-size:0.82rem; margin:0;">External Stats Priority<select id="gt-oprBlendSource" onchange="updateGlobalTuningVal('oprBlendSource', this.value)">
-              <option value="tba_or_sb" ${gt.oprBlendSource === 'tba_or_sb' ? 'selected' : ''}>TBA or Statbotics</option>
-              <option value="tba_only" ${gt.oprBlendSource === 'tba_only' ? 'selected' : ''}>TBA Only</option>
-              <option value="sb_only" ${gt.oprBlendSource === 'sb_only' ? 'selected' : ''}>Statbotics Only</option>
-              <option value="scouting_only" ${gt.oprBlendSource === 'scouting_only' ? 'selected' : ''}>Scouting Only</option>
-            </select></label>
-            <label style="font-size:0.82rem; margin:0;">Blend Ramp Curve<select id="gt-oprBlendCurve" onchange="updateGlobalTuningVal('oprBlendCurve', this.value)">
-              <option value="linear" ${gt.oprBlendCurve !== 'sqrt' ? 'selected' : ''}>Linear</option>
-              <option value="sqrt" ${gt.oprBlendCurve === 'sqrt' ? 'selected' : ''}>Square Root</option>
-            </select><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Square Root ramps faster early on.</small></label>
-          </div>
-          <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.65rem;">
-            <strong style="font-size:0.85rem; display:block; margin-bottom:0.35rem;">OPR Blend Preview</strong>
-            <div id="season-blend-preview" style="display:flex; flex-wrap:wrap; gap:0.35rem; font-size:0.82rem;"></div>
-          </div>
-        </div>
-        <div class="card" style="margin-bottom:1rem;">
           <h3 style="margin:0 0 0.25rem 0;">Seasonal TBA COPR Keys${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Component OPR keys returned by The Blue Alliance for this game's Auto and Teleop split.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:0.65rem;">
@@ -8743,36 +8751,12 @@ setInterval(() =>{
             <label style="font-size:0.82rem; margin:0;">Auto Tower Subtract Key<input type="text" value="${escHtml(copr.autoTowerSubtract || '')}" oninput="updateSeasonCoprKey('autoTowerSubtract', this.value)" /></label>
           </div>
         </div>
-        <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Trend &amp; Reliability${scopeBadge('Global', true)}</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">How recent matches are weighted for trend arrows and reliability percentage.</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Trend Arrow Threshold (pts)${scopeBadge('Season', false)}<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Diff needed for up/down arrow.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Min Matches for Trend<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Matches before trend arrow shows.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Recent Matches in Trend<input type="number" min="1" value="${escHtml(gt.trendWindow)}" oninput="updateGlobalTuningVal('trendWindow', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Window averaged for trend delta.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Recent Matches Window<input type="number" min="0" value="${escHtml(gt.reliabilityRecentCount)}" oninput="updateGlobalTuningVal('reliabilityRecentCount', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Used for Reliability % &amp; Auto-DNP.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Recent Match Multiplier<input type="number" min="1" value="${escHtml(gt.reliabilityRecentWeight)}" oninput="updateGlobalTuningVal('reliabilityRecentWeight', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Weight multiplier in recent window.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Max Reliability Slider Bonus<input type="number" min="0" value="${escHtml(gt.reliabilityBonusMax)}" oninput="updateGlobalTuningVal('reliabilityBonusMax', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Max pts at 100% reliability.</small></label>
-          </div>
-        </div>
-        <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; Auto-DNP Rules${scopeBadge('Global', true)}</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Thresholds for auto-sorting teams into Defense and flagging Do Not Pick.</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Defense Auto-Sort Cutoff${scopeBadge('Season', false)}<input type="number" step="0.5" value="${escHtml(ps.defScoreCutoff ?? -5)}" oninput="updateSeasonPicklistVal('defScoreCutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Negative = fewer pts allowed than median.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Recent Problems for Auto-DNP<input type="number" min="1" value="${escHtml(gt.dnpProblemThreshold)}" oninput="updateGlobalTuningVal('dnpProblemThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Problem matches in recent window.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Min Reliability % (Auto-DNP)<input type="number" min="0" max="100" value="${escHtml(gt.dnpReliabilityThreshold)}" oninput="updateGlobalTuningVal('dnpReliabilityThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Below this % flags Auto-DNP.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Defense-Exempt Top Rank<input type="number" min="1" value="${escHtml(gt.top16Cutoff)}" oninput="updateGlobalTuningVal('top16Cutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Protected from stat-only Defense sort.</small></label>
-            <label style="font-size:0.82rem; margin:0;">Auto-DNP Rank Cutoff<input type="number" min="1" value="${escHtml(gt.top32Cutoff)}" oninput="updateGlobalTuningVal('top32Cutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Non-defense teams below rank = DNP.</small></label>
-          </div>
-        </div>
         <div class="card">
-          <h3 style="margin:0 0 0.25rem 0;">Default Picklist Slider Weights${scopeBadge('Global', true)}</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Starting values for the Picklist sliders and Reset button (clamped 0.0–2.0).</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Default Scoring Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Default Auto Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.auto ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.auto', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Default Reliability Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.rel ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.rel', this.value)" /></label>
+          <h3 style="margin:0 0 0.25rem 0;">Seasonal Picklist Thresholds${scopeBadge('Season', false)}</h3>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Point thresholds that scale with this game's scoring range. Shared blending, reliability, and Auto-DNP settings live in the <strong>Global Config</strong> tab.</p>
+          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
+            <label style="font-size:0.82rem; margin:0;">Trend Arrow Threshold (pts)<input type="number" step="0.5" value="${escHtml(ps.trendDeltaThreshold ?? 2)}" oninput="updateSeasonPicklistVal('trendDeltaThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Diff needed for up/down arrow.</small></label>
+            <label style="font-size:0.82rem; margin:0;">Defense Auto-Sort Cutoff<input type="number" step="0.5" value="${escHtml(ps.defScoreCutoff ?? -5)}" oninput="updateSeasonPicklistVal('defScoreCutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Negative = fewer pts allowed than median.</small></label>
           </div>
         </div>
       `;
@@ -8882,7 +8866,7 @@ setInterval(() =>{
         <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.75rem;">
           <div>
             <h2 style="margin:0 0 0.25rem 0;">Season Config <span id="season-dirty-badge" class="badge badge-warn" style="display:${seasonConfigDirty ? 'inline-block' : 'none'}; font-size:0.72rem; vertical-align:middle; margin-left:0.35rem;">Unsaved changes</span></h2>
-            <p class="muted" style="font-size:0.86rem; margin:0;">Customize scoring rules, analytics field bindings, OPR blending, picklist cutoffs, and simulation defaults per season. Press <code>Ctrl+S</code> to save.</p>
+            <p class="muted" style="font-size:0.86rem; margin:0;">Customize scoring rules, analytics field bindings, TBA COPR keys, leaderboard columns, and simulation defaults per season. Shared tuning lives in <strong>Global Config</strong>. Press <code>Ctrl+S</code> to save.</p>
           </div>
           <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
             <button type="button" class="btn btn-secondary btn-sm" onclick="exportSeasonConfigJSON()">Export JSON</button>
@@ -8901,7 +8885,7 @@ setInterval(() =>{
         <div id="season-save-msg" class="muted" style="font-size:0.84rem; margin-bottom:0.65rem;"></div>
         <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('scoring')}" onclick="setSeasonConfigTab('scoring')">Scoring &amp; Bindings</button>
-          <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('tuning')}" onclick="setSeasonConfigTab('tuning')">OPR &amp; Picklist Tuning</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('tuning')}" onclick="setSeasonConfigTab('tuning')">TBA &amp; Thresholds</button>
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('leaderboard')}" onclick="setSeasonConfigTab('leaderboard')">Leaderboard Columns</button>
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('sim')}" onclick="setSeasonConfigTab('sim')">Simulation Tuning</button>
         </div>
@@ -8909,7 +8893,6 @@ setInterval(() =>{
       ${bodyHtml}
     `;
     updateSeasonTestPreview();
-    updateSeasonBlendPreview();
   }
 
   function importSeasonConfigJSON(input) {
@@ -8977,6 +8960,148 @@ setInterval(() =>{
         refreshDependentViews();
         const afterMsg = document.getElementById('season-save-msg');
         if (afterMsg) { afterMsg.style.color = 'var(--green)'; afterMsg.textContent = summary; }
+      } catch (err) {
+        if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Import failed: ' + (err?.message || 'Invalid JSON file.'); }
+      } finally {
+        input.value = '';
+      }
+    };
+    reader.readAsText(file);
+  }
+
+  function renderGlobalConfig() {
+    const root = document.getElementById('admin-global-content');
+    if (!root) return;
+    const gt = getGlobalTuning();
+    const scopeBadge = (txt, isGlobal) => `<span class="badge" style="font-size:0.68rem; margin-left:0.35rem; vertical-align:middle; ${isGlobal ? 'background:rgba(56,189,248,0.16); color:var(--cyan); border:1px solid rgba(56,189,248,0.35);' : ''}">${txt}</span>`;
+    root.innerHTML = `
+      <div class="card" style="margin-bottom:1rem;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:0.75rem; margin-bottom:0.5rem;">
+          <div>
+            <h2 style="margin:0 0 0.25rem 0;">Global Config <span id="global-dirty-badge" class="badge badge-warn" style="display:${globalConfigDirty ? 'inline-block' : 'none'}; font-size:0.72rem; vertical-align:middle; margin-left:0.35rem;">Unsaved changes</span></h2>
+            <p class="muted" style="font-size:0.86rem; margin:0;">Shared math, OPR blending, reliability, Auto-DNP, and default picklist weights that apply across <strong>all</strong> seasons. Press <code>Ctrl+S</code> to save.</p>
+          </div>
+          <div style="display:flex; gap:0.4rem; flex-wrap:wrap; align-items:center;">
+            <button type="button" class="btn btn-secondary btn-sm" onclick="exportGlobalConfigJSON()">Export JSON</button>
+            <label class="btn btn-secondary btn-sm" style="cursor:pointer; display:inline-flex; align-items:center; margin:0;">Import JSON <input type="file" id="global-import-file" accept=".json,application/json" onchange="importGlobalConfigJSON(this)" class="sr-only" /></label>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="resetGlobalConfigToDefault()">Reset Defaults</button>
+            <button type="button" class="btn btn-sm" onclick="saveGlobalConfigToD1()">Save Global Config</button>
+          </div>
+        </div>
+        <div id="global-save-msg" class="muted" style="font-size:0.84rem;"></div>
+      </div>
+
+      <div class="card" style="margin-bottom:1rem;">
+        <h3 style="margin:0 0 0.25rem 0;">OPR Blend Tuning${scopeBadge('Global', true)}</h3>
+        <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Controls how scouted scores blend with external metrics (TBA takes priority over Statbotics by default).</p>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(195px, 1fr)); gap:0.65rem; margin-bottom:0.75rem;">
+          <label style="font-size:0.82rem; margin:0;">Max TBA/SB Blend Share (0–1)<input id="gt-oprBlendMaxWeight" type="number" min="0" max="1" step="0.05" value="${escHtml(gt.oprBlendMaxWeight)}" oninput="updateGlobalTuningVal('oprBlendMaxWeight', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Max fraction from TBA/SB vs scouting.</small></label>
+          <label style="font-size:0.82rem; margin:0;">Matches Until Max Blend<input id="gt-oprBlendRampMatches" type="number" min="1" step="1" value="${escHtml(gt.oprBlendRampMatches)}" oninput="updateGlobalTuningVal('oprBlendRampMatches', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Official matches before full external share.</small></label>
+          <label style="font-size:0.82rem; margin:0;">External Stats Priority<select id="gt-oprBlendSource" onchange="updateGlobalTuningVal('oprBlendSource', this.value)">
+            <option value="tba_or_sb" ${gt.oprBlendSource === 'tba_or_sb' ? 'selected' : ''}>TBA or Statbotics</option>
+            <option value="tba_only" ${gt.oprBlendSource === 'tba_only' ? 'selected' : ''}>TBA Only</option>
+            <option value="sb_only" ${gt.oprBlendSource === 'sb_only' ? 'selected' : ''}>Statbotics Only</option>
+            <option value="scouting_only" ${gt.oprBlendSource === 'scouting_only' ? 'selected' : ''}>Scouting Only</option>
+          </select></label>
+          <label style="font-size:0.82rem; margin:0;">Blend Ramp Curve<select id="gt-oprBlendCurve" onchange="updateGlobalTuningVal('oprBlendCurve', this.value)">
+            <option value="linear" ${gt.oprBlendCurve !== 'sqrt' ? 'selected' : ''}>Linear</option>
+            <option value="sqrt" ${gt.oprBlendCurve === 'sqrt' ? 'selected' : ''}>Square Root</option>
+          </select><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Square Root ramps faster early on.</small></label>
+        </div>
+        <div style="background:var(--surface-2); border:1px solid var(--border); border-radius:8px; padding:0.65rem;">
+          <strong style="font-size:0.85rem; display:block; margin-bottom:0.35rem;">OPR Blend Preview</strong>
+          <div id="global-blend-preview" style="display:flex; flex-wrap:wrap; gap:0.35rem; font-size:0.82rem;"></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:1rem;">
+        <h3 style="margin:0 0 0.25rem 0;">Trend &amp; Reliability${scopeBadge('Global', true)}</h3>
+        <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">How recent matches are weighted for trend arrows and reliability percentage across all seasons.</p>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(190px, 1fr)); gap:0.65rem;">
+          <label style="font-size:0.82rem; margin:0;">Min Matches for Trend<input type="number" min="2" value="${escHtml(gt.trendMinMatches)}" oninput="updateGlobalTuningVal('trendMinMatches', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Matches before trend arrow shows.</small></label>
+          <label style="font-size:0.82rem; margin:0;">Recent Matches in Trend<input type="number" min="1" value="${escHtml(gt.trendWindow)}" oninput="updateGlobalTuningVal('trendWindow', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Window averaged for trend delta.</small></label>
+          <label style="font-size:0.82rem; margin:0;">Recent Matches Window<input type="number" min="0" value="${escHtml(gt.reliabilityRecentCount)}" oninput="updateGlobalTuningVal('reliabilityRecentCount', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Used for Reliability % &amp; Auto-DNP.</small></label>
+          <label style="font-size:0.82rem; margin:0;">Recent Match Multiplier<input type="number" min="1" value="${escHtml(gt.reliabilityRecentWeight)}" oninput="updateGlobalTuningVal('reliabilityRecentWeight', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Weight multiplier in recent window.</small></label>
+          <label style="font-size:0.82rem; margin:0;">Max Reliability Slider Bonus<input type="number" min="0" value="${escHtml(gt.reliabilityBonusMax)}" oninput="updateGlobalTuningVal('reliabilityBonusMax', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Max pts at 100% reliability.</small></label>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom:1rem;">
+        <h3 style="margin:0 0 0.25rem 0;">Picklist Cutoffs &amp; Auto-DNP Rules${scopeBadge('Global', true)}</h3>
+        <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Rank and reliability thresholds for auto-sorting teams into Defense and flagging Do Not Pick.</p>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
+          <label style="font-size:0.82rem; margin:0;">Recent Problems for Auto-DNP<input type="number" min="1" value="${escHtml(gt.dnpProblemThreshold)}" oninput="updateGlobalTuningVal('dnpProblemThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Problem matches in recent window.</small></label>
+          <label style="font-size:0.82rem; margin:0;">Min Reliability % (Auto-DNP)<input type="number" min="0" max="100" value="${escHtml(gt.dnpReliabilityThreshold)}" oninput="updateGlobalTuningVal('dnpReliabilityThreshold', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Below this % flags Auto-DNP.</small></label>
+          <label style="font-size:0.82rem; margin:0;">Defense-Exempt Top Rank<input type="number" min="1" value="${escHtml(gt.top16Cutoff)}" oninput="updateGlobalTuningVal('top16Cutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Protected from stat-only Defense sort.</small></label>
+          <label style="font-size:0.82rem; margin:0;">Auto-DNP Rank Cutoff<input type="number" min="1" value="${escHtml(gt.top32Cutoff)}" oninput="updateGlobalTuningVal('top32Cutoff', this.value)" /><small class="muted" style="font-weight:400; display:block; margin-top:-0.5rem;">Non-defense teams below rank = DNP.</small></label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3 style="margin:0 0 0.25rem 0;">Default Picklist Slider Weights${scopeBadge('Global', true)}</h3>
+        <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Starting values for the Picklist sliders and Reset button (clamped 0.0–2.0).</p>
+        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:0.65rem;">
+          <label style="font-size:0.82rem; margin:0;">Default Scoring Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.opr ?? 1)}" oninput="updateGlobalTuningVal('defaultWeights.opr', this.value)" /></label>
+          <label style="font-size:0.82rem; margin:0;">Default Auto Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.auto ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.auto', this.value)" /></label>
+          <label style="font-size:0.82rem; margin:0;">Default Reliability Weight<input type="number" min="0" max="2" step="0.1" value="${escHtml(gt.defaultWeights?.rel ?? 0)}" oninput="updateGlobalTuningVal('defaultWeights.rel', this.value)" /></label>
+        </div>
+      </div>
+    `;
+    updateSeasonBlendPreview();
+  }
+
+  function resetGlobalConfigToDefault() {
+    if (!confirm('Reset all Global Config tuning settings to defaults? (Season configs will NOT be changed.)')) return;
+    globalTuning = deepClone(DEFAULT_GLOBAL_TUNING);
+    markGlobalConfigDirty(true);
+    persistSeasonCache();
+    if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
+    renderGlobalConfig();
+    refreshDependentViews();
+    const msg = document.getElementById('global-save-msg');
+    if (msg) { msg.style.color = 'var(--muted)'; msg.textContent = 'Reset to defaults. Click Save Global Config to persist in D1.'; }
+  }
+
+  function exportGlobalConfigJSON() {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      globalTuning
+    };
+    const fname = `frc806_global_config_${new Date().toISOString().slice(0, 10)}.json`;
+    downloadBlob(JSON.stringify(payload, null, 2), fname, 'application/json');
+    const msg = document.getElementById('global-save-msg');
+    if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Exported ${fname}.`; }
+  }
+
+  function importGlobalConfigJSON(input) {
+    const file = input?.files?.[0];
+    if (!file) return;
+    const msgEl = document.getElementById('global-save-msg');
+    const reader = new FileReader();
+    reader.onerror = () => {
+      if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Failed to read JSON file.'; }
+      input.value = '';
+    };
+    reader.onload = e => {
+      try {
+        const raw = JSON.parse(e.target.result);
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+          throw new Error('Config JSON must be an object.');
+        }
+        const gtObj = (raw.globalTuning && typeof raw.globalTuning === 'object' && !Array.isArray(raw.globalTuning))
+          ? raw.globalTuning
+          : ((raw.global_tuning && typeof raw.global_tuning === 'object' && !Array.isArray(raw.global_tuning)) ? raw.global_tuning : raw);
+        if (!gtObj || typeof gtObj !== 'object' || Array.isArray(gtObj)) {
+          throw new Error('Unrecognized JSON format. Expected globalTuning object.');
+        }
+        globalTuning = mergeGlobalTuning(gtObj);
+        markGlobalConfigDirty(true);
+        persistSeasonCache();
+        if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
+        renderGlobalConfig();
+        refreshDependentViews();
+        const afterMsg = document.getElementById('global-save-msg');
+        if (afterMsg) { afterMsg.style.color = 'var(--green)'; afterMsg.textContent = 'Imported global config. Click Save Global Config to persist in D1.'; }
       } catch (err) {
         if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = 'Import failed: ' + (err?.message || 'Invalid JSON file.'); }
       } finally {
