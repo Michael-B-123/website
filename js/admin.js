@@ -1283,8 +1283,12 @@ async function saveScoutingForm() {
       }
     }
     if (inc('bk-season')) {
-      data.seasonConfig = { activeSeason: activeSeasonKey, seasonConfigs, globalTuning };
+      data.seasonConfig = { activeSeason: activeSeasonKey, seasonConfigs };
       included.push('Season Config');
+    }
+    if (inc('bk-global')) {
+      data.globalTuning = globalTuning;
+      included.push('Global Config');
     }
     if (inc('bk-theme')) {
       let color = '#ffffff', mode = 'dark';
@@ -1361,11 +1365,13 @@ async function saveScoutingForm() {
         const hasMatchOrPit = (Array.isArray(d.matchEntries) && d.matchEntries.length > 0) || (Array.isArray(d.pitEntries) && d.pitEntries.length > 0);
         const hasSched = (Array.isArray(d.rawScheduleRows) && d.rawScheduleRows.length > 0) || (Array.isArray(d.publishedAssignments) && d.publishedAssignments.length > 0);
         const hasPicklist = Boolean(d.picklist && typeof d.picklist === 'object' && !Array.isArray(d.picklist) && (Array.isArray(d.picklist.picked) || (d.picklist.notes && typeof d.picklist.notes === 'object') || (d.picklist.overrides && typeof d.picklist.overrides === 'object')));
-        const hasSeasonConfig = Boolean(d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig));
+        const hasSeasonConfig = Boolean(d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig) && ((d.seasonConfig.seasonConfigs && typeof d.seasonConfig.seasonConfigs === 'object' && !Array.isArray(d.seasonConfig.seasonConfigs) && Object.keys(d.seasonConfig.seasonConfigs).length) || typeof d.seasonConfig.activeSeason === 'string'));
+        const hasGlobalConfig = Boolean((d.globalTuning && typeof d.globalTuning === 'object' && !Array.isArray(d.globalTuning)) || (d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig) && d.seasonConfig.globalTuning && typeof d.seasonConfig.globalTuning === 'object' && !Array.isArray(d.seasonConfig.globalTuning)));
         const found = [];
         if (hasEvents) found.push(`Events (${d.events.length})`);
         if (hasLocks) found.push(`Locks (${d.lockedEvents.length})`);
         if (hasSeasonConfig) found.push('Season Config');
+        if (hasGlobalConfig) found.push('Global Config');
         if (Array.isArray(d.teams) && d.teams.length) found.push(`Teams (${d.teams.length})`);
         if (Array.isArray(d.matchEntries)) found.push(`Match Entries (${d.matchEntries.length})`);
         if (Array.isArray(d.pitEntries)) found.push(`Pit Reports (${d.pitEntries.length})`);
@@ -1474,48 +1480,58 @@ async function saveScoutingForm() {
             }
           }
         }
-        if (d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig)) {
+        if (hasSeasonConfig || hasGlobalConfig) {
           const prevSeasonConfigs = deepClone(seasonConfigs);
           const prevActiveSeasonKey = activeSeasonKey;
           const prevGlobalTuning = deepClone(globalTuning);
           try {
-            const scObj = d.seasonConfig;
-            if (scObj.seasonConfigs && typeof scObj.seasonConfigs === 'object' && !Array.isArray(scObj.seasonConfigs) && Object.keys(scObj.seasonConfigs).length) {
-              const nextCfgs = {};
-              Object.entries(scObj.seasonConfigs).forEach(([k, v]) => {
-                if (typeof k === 'string' && k.trim() && !['__proto__', 'constructor', 'prototype'].includes(k.trim())) {
-                  nextCfgs[k.trim()] = mergeSeasonConfig(v);
-                }
-              });
-              if (Object.keys(nextCfgs).length) seasonConfigs = nextCfgs;
+            const settingsPayload = {};
+            const scObj = (d.seasonConfig && typeof d.seasonConfig === 'object' && !Array.isArray(d.seasonConfig)) ? d.seasonConfig : null;
+            if (hasSeasonConfig && scObj) {
+              if (scObj.seasonConfigs && typeof scObj.seasonConfigs === 'object' && !Array.isArray(scObj.seasonConfigs) && Object.keys(scObj.seasonConfigs).length) {
+                const nextCfgs = {};
+                Object.entries(scObj.seasonConfigs).forEach(([k, v]) => {
+                  if (typeof k === 'string' && k.trim() && !['__proto__', 'constructor', 'prototype'].includes(k.trim())) {
+                    nextCfgs[k.trim()] = mergeSeasonConfig(v);
+                  }
+                });
+                if (Object.keys(nextCfgs).length) seasonConfigs = nextCfgs;
+              }
+              if (typeof scObj.activeSeason === 'string' && seasonConfigs[scObj.activeSeason.trim()]) {
+                activeSeasonKey = scObj.activeSeason.trim();
+              } else if (!seasonConfigs[activeSeasonKey]) {
+                activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
+              }
+              settingsPayload.active_season = activeSeasonKey;
+              settingsPayload.season_configs = seasonConfigs;
             }
-            if (typeof scObj.activeSeason === 'string' && seasonConfigs[scObj.activeSeason.trim()]) {
-              activeSeasonKey = scObj.activeSeason.trim();
-            } else if (!seasonConfigs[activeSeasonKey]) {
-              activeSeasonKey = Object.keys(seasonConfigs)[0] || '2026';
-            }
-            if (scObj.globalTuning && typeof scObj.globalTuning === 'object' && !Array.isArray(scObj.globalTuning)) {
-              globalTuning = mergeGlobalTuning(scObj.globalTuning);
+            const gtSource = (d.globalTuning && typeof d.globalTuning === 'object' && !Array.isArray(d.globalTuning))
+              ? d.globalTuning
+              : (scObj && scObj.globalTuning && typeof scObj.globalTuning === 'object' && !Array.isArray(scObj.globalTuning) ? scObj.globalTuning : null);
+            if (hasGlobalConfig && gtSource) {
+              globalTuning = mergeGlobalTuning(gtSource);
+              settingsPayload.global_tuning = globalTuning;
             }
             await apiFetch('/api/settings', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ active_season: activeSeasonKey, season_configs: seasonConfigs, global_tuning: globalTuning }),
+              body: JSON.stringify(settingsPayload),
               silent: true
             });
             persistSeasonCache();
-            if (typeof markSeasonConfigDirty === 'function') markSeasonConfigDirty(false);
-            if (typeof markGlobalConfigDirty === 'function') markGlobalConfigDirty(false);
-            if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
-            if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
-            if (typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
-            if (typeof renderGlobalConfig === 'function' && isViewActive('admin-global')) renderGlobalConfig();
-            notesParts.push('Season Config restored');
+            if (hasSeasonConfig && typeof markSeasonConfigDirty === 'function') markSeasonConfigDirty(false);
+            if (hasGlobalConfig && typeof markGlobalConfigDirty === 'function') markGlobalConfigDirty(false);
+            if (hasGlobalConfig && typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
+            if (hasSeasonConfig && typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+            if (hasSeasonConfig && typeof renderSeasonConfig === 'function' && isViewActive('admin-season')) renderSeasonConfig();
+            if (hasGlobalConfig && typeof renderGlobalConfig === 'function' && isViewActive('admin-global')) renderGlobalConfig();
+            if (hasSeasonConfig) notesParts.push('Season Config restored');
+            if (hasGlobalConfig) notesParts.push('Global Config restored');
           } catch (err) {
             seasonConfigs = prevSeasonConfigs;
             activeSeasonKey = prevActiveSeasonKey;
             globalTuning = prevGlobalTuning;
-            sectionErrors.push('Season Config: ' + (err?.message || 'Error'));
+            sectionErrors.push((hasSeasonConfig && hasGlobalConfig ? 'Season/Global Config: ' : (hasGlobalConfig ? 'Global Config: ' : 'Season Config: ')) + (err?.message || 'Error'));
           }
         }
         if (Array.isArray(d.leaderboardColOrder) && d.leaderboardColOrder.length) {
