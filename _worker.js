@@ -345,7 +345,7 @@ async function extractAccessEmail(request, env) {
   return (await resolveAccessAuth(request, env)).email;
 }
 
-const D1_SCHEMA_VERSION = 1; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
+const D1_SCHEMA_VERSION = 2; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
 const schemaReady = new WeakSet();
 
 async function runD1MigrationsIfNeeded(db) {
@@ -423,6 +423,96 @@ async function runD1MigrationsIfNeeded(db) {
           delete gtObj.defaultWeights.climb;
           await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('global_tuning', ?)")
             .bind(JSON.stringify(gtObj)).run();
+        }
+      } catch (_) {}
+    }
+  }
+
+  if (currentVer < 2) {
+    // Migrate legacy single climb/endgame bindings into season.rankedTasks[] and strip orphaned keys.
+    let anySeasonHasClimbTask = false;
+    const scRow = await db.prepare("SELECT value FROM app_settings WHERE key = 'season_configs'").first();
+    if (scRow && typeof scRow.value === 'string' && scRow.value.trim()) {
+      try {
+        const scObj = JSON.parse(scRow.value);
+        if (scObj && typeof scObj === 'object' && !Array.isArray(scObj)) {
+          let changed = false;
+          for (const cfg of Object.values(scObj)) {
+            if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+            const b = (cfg.bindings && typeof cfg.bindings === 'object' && !Array.isArray(cfg.bindings)) ? cfg.bindings : null;
+            const sim = (cfg.sim && typeof cfg.sim === 'object' && !Array.isArray(cfg.sim)) ? cfg.sim : null;
+            if (!Array.isArray(cfg.rankedTasks)) {
+              const endF = String(b?.endClimbField || '').trim();
+              const autoF = String(b?.autoClimbField || '').trim();
+              if (endF || autoF) {
+                cfg.rankedTasks = [{
+                  id: 'climb',
+                  label: String(b?.endgameLabel || '').trim() || 'Climb',
+                  autoField: autoF,
+                  endField: endF,
+                  pitField: String(b?.pitMaxClimbField || '').trim(),
+                  ranks: (b?.climbRanks && typeof b.climbRanks === 'object' && !Array.isArray(b.climbRanks)) ? b.climbRanks : {},
+                  simAutoChance: Number.isFinite(Number(sim?.autoClimbChance)) ? Number(sim.autoClimbChance) : 0.25
+                }];
+              } else {
+                cfg.rankedTasks = [];
+              }
+              changed = true;
+            }
+            if (cfg.rankedTasks.some(t => t && t.id === 'climb')) anySeasonHasClimbTask = true;
+            if (b) {
+              for (const oldKey of [
+                'endgameLabel', 'endClimbField', 'autoClimbField', 'climbRanks', 'pitMaxClimbField',
+                'pitThroughputField', 'pitBpsHighThreshold', 'pitBpsLowThreshold'
+              ]) {
+                if (Object.prototype.hasOwnProperty.call(b, oldKey)) {
+                  delete b[oldKey];
+                  changed = true;
+                }
+              }
+            }
+            if (sim) {
+              for (const oldSimKey of ['autoClimbChance', 'pitThroughputDivisor']) {
+                if (Object.prototype.hasOwnProperty.call(sim, oldSimKey)) {
+                  delete sim[oldSimKey];
+                  changed = true;
+                }
+              }
+            }
+            if (cfg.picklistSeasonal && typeof cfg.picklistSeasonal === 'object' && !Array.isArray(cfg.picklistSeasonal)) {
+              if (Object.prototype.hasOwnProperty.call(cfg.picklistSeasonal, 'climbBonusPerRank')) {
+                delete cfg.picklistSeasonal.climbBonusPerRank;
+                changed = true;
+              }
+            }
+            if (Array.isArray(cfg.hiddenLeaderboardCols) && cfg.hiddenLeaderboardCols.includes('maxClimb')) {
+              const hasClimb = cfg.rankedTasks.some(t => t && t.id === 'climb');
+              const mapped = cfg.hiddenLeaderboardCols
+                .map(k => (k === 'maxClimb' ? (hasClimb ? 'task_climb' : '') : k))
+                .filter(Boolean);
+              cfg.hiddenLeaderboardCols = [...new Set(mapped)];
+              changed = true;
+            }
+          }
+          if (changed) {
+            await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('season_configs', ?)")
+              .bind(JSON.stringify(scObj)).run();
+          }
+        }
+      } catch (_) {}
+    }
+
+    // Migrate 'maxClimb' inside global app_settings.leaderboard_cols.
+    const lbRow = await db.prepare("SELECT value FROM app_settings WHERE key = 'leaderboard_cols'").first();
+    if (lbRow && typeof lbRow.value === 'string' && lbRow.value.trim()) {
+      try {
+        const lbCols = JSON.parse(lbRow.value);
+        if (Array.isArray(lbCols) && lbCols.includes('maxClimb')) {
+          const mapped = lbCols
+            .map(k => (k === 'maxClimb' ? (anySeasonHasClimbTask ? 'task_climb' : '') : k))
+            .filter(Boolean);
+          await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('leaderboard_cols', ?)")
+            .bind(JSON.stringify([...new Set(mapped)])).run();
         }
       } catch (_) {}
     }

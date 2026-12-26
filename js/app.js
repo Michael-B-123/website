@@ -288,10 +288,6 @@
       mainRoleField: 'Main Role',
       offenseRoleValue: 'Shooting',
       defenseRoleValue: 'Defense/Ferry',
-      endgameLabel: 'Climb',
-      endClimbField: 'Endgame Climb',
-      autoClimbField: 'Auto Climb',
-      climbRanks: { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 },
       autoPathField: 'Autonomous Path Drawing',
       hasAutoField: 'Has an auton?',
       speedField: 'Speed',
@@ -301,9 +297,19 @@
       mechanismNoneValue: 'No shooter',
       pitCanScoreField: 'Can Score?',
       pitCapsField: 'Scoring Capabilities',
-      pitPrimaryCapValue: 'Shooting',
-      pitMaxClimbField: 'Max Climb Level'
+      pitPrimaryCapValue: 'Shooting'
     },
+    rankedTasks: [
+      {
+        id: 'climb',
+        label: 'Climb',
+        autoField: 'Auto Climb',
+        endField: 'Endgame Climb',
+        pitField: 'Max Climb Level',
+        ranks: { 'None': 0, 'Level 1': 1, 'Level 2': 2, 'Level 3': 3 },
+        simAutoChance: 0.25
+      }
+    ],
     tbaCoprKeys: {
       auto: ['Hub Auto Fuel Count', 'autoTowerPoints'],
       teleop: ['Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'endgameTowerPoints'],
@@ -315,8 +321,6 @@
       trendDeltaThreshold: 2
     },
     sim: {
-      autoClimbChance: 0.25,
-      pitThroughputDivisor: 14,
       autoPrimaryMin: 0,
       autoPrimaryMax: 30,
       telePrimaryMin: 0,
@@ -345,6 +349,32 @@
   function deepClone(obj) {
     return JSON.parse(JSON.stringify(obj));
   }
+  function normalizeRankedTask(t, idx) {
+    if (!t || typeof t !== 'object') return null;
+    const rawId = String(t.id || `task_${idx + 1}`).trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+    const id = rawId && /^[a-zA-Z0-9_-]{1,40}$/.test(rawId) ? rawId : `task_${idx + 1}`;
+    const ranks = {};
+    if (t.ranks && typeof t.ranks === 'object' && !Array.isArray(t.ranks)) {
+      Object.entries(t.ranks).forEach(([k, v]) => {
+        const cleanK = String(k || '').trim();
+        const n = Number(v);
+        if (cleanK && cleanK !== '__proto__' && cleanK !== 'constructor' && cleanK !== 'prototype' && Number.isFinite(n)) {
+          ranks[cleanK] = n;
+        }
+      });
+    }
+    const rawChance = Number(t.simAutoChance);
+    const simAutoChance = Number.isFinite(rawChance) ? Math.max(0, Math.min(1, rawChance)) : 0.25;
+    return {
+      id,
+      label: String(t.label || id).trim() || id,
+      autoField: String(t.autoField || '').trim(),
+      endField: String(t.endField || '').trim(),
+      pitField: String(t.pitField || '').trim(),
+      ranks,
+      simAutoChance
+    };
+  }
   function mergeSeasonConfig(raw) {
     const base = deepClone(DEFAULT_SEASON_2026);
     if (!raw || typeof raw !== 'object') return base;
@@ -363,9 +393,42 @@
     }
     if (raw.bindings && typeof raw.bindings === 'object') {
       base.bindings = { ...base.bindings, ...raw.bindings };
-      if (raw.bindings.climbRanks && typeof raw.bindings.climbRanks === 'object' && !Array.isArray(raw.bindings.climbRanks)) {
-        base.bindings.climbRanks = { ...raw.bindings.climbRanks };
+    }
+    // Migrate legacy single climb/endgame bindings into rankedTasks[] when absent.
+    const rawB = (raw.bindings && typeof raw.bindings === 'object') ? raw.bindings : null;
+    if (Array.isArray(raw.rankedTasks)) {
+      const seenIds = new Set();
+      base.rankedTasks = [];
+      raw.rankedTasks.forEach((t, i) => {
+        const norm = normalizeRankedTask(t, i);
+        if (!norm || seenIds.has(norm.id)) return;
+        seenIds.add(norm.id);
+        base.rankedTasks.push(norm);
+      });
+    } else if (rawB && ['endClimbField', 'autoClimbField', 'endgameLabel', 'climbRanks', 'pitMaxClimbField'].some(k => Object.hasOwn(rawB, k))) {
+      const endF = String(rawB.endClimbField || '').trim();
+      const autoF = String(rawB.autoClimbField || '').trim();
+      if (endF || autoF) {
+        const norm = normalizeRankedTask({
+          id: 'climb',
+          label: String(rawB.endgameLabel || '').trim() || 'Climb',
+          autoField: autoF,
+          endField: endF,
+          pitField: String(rawB.pitMaxClimbField || '').trim(),
+          ranks: (rawB.climbRanks && typeof rawB.climbRanks === 'object' && !Array.isArray(rawB.climbRanks)) ? rawB.climbRanks : {},
+          simAutoChance: Number.isFinite(Number(raw.sim?.autoClimbChance)) ? Number(raw.sim.autoClimbChance) : 0.25
+        }, 0);
+        base.rankedTasks = norm ? [norm] : [];
+      } else {
+        base.rankedTasks = [];
       }
+    }
+    // Strip all orphaned legacy keys from bindings, sim, and picklistSeasonal.
+    for (const oldKey of [
+      'endgameLabel', 'endClimbField', 'autoClimbField', 'climbRanks', 'pitMaxClimbField',
+      'pitThroughputField', 'pitBpsHighThreshold', 'pitBpsLowThreshold'
+    ]) {
+      delete base.bindings[oldKey];
     }
     if (raw.tbaCoprKeys && typeof raw.tbaCoprKeys === 'object') {
       base.tbaCoprKeys = { ...base.tbaCoprKeys, ...raw.tbaCoprKeys };
@@ -375,11 +438,19 @@
     if (raw.picklistSeasonal && typeof raw.picklistSeasonal === 'object') {
       base.picklistSeasonal = { ...base.picklistSeasonal, ...raw.picklistSeasonal };
     }
+    delete base.picklistSeasonal.climbBonusPerRank;
     if (raw.sim && typeof raw.sim === 'object') {
       base.sim = { ...base.sim, ...raw.sim };
     }
+    delete base.sim.autoClimbChance;
+    delete base.sim.pitThroughputDivisor;
     if (Array.isArray(raw.hiddenLeaderboardCols)) {
-      base.hiddenLeaderboardCols = [...new Set(raw.hiddenLeaderboardCols.map(k => String(k || '').trim()).filter(Boolean))];
+      const hasClimbTask = base.rankedTasks.some(t => t && t.id === 'climb');
+      const mapped = raw.hiddenLeaderboardCols
+        .map(k => String(k || '').trim())
+        .map(k => (k === 'maxClimb' ? (hasClimbTask ? 'task_climb' : '') : k))
+        .filter(Boolean);
+      base.hiddenLeaderboardCols = [...new Set(mapped)];
     }
     if (Array.isArray(raw.customLeaderboardCols)) {
       base.customLeaderboardCols = raw.customLeaderboardCols
@@ -456,13 +527,18 @@
     if (!fieldName) return undefined;
     return details && typeof details === 'object' ? details[fieldName] : undefined;
   }
+  function getRankedTasks(cfg) {
+    const sc = cfg || getActiveSeasonConfig();
+    return Array.isArray(sc.rankedTasks) ? sc.rankedTasks : [];
+  }
+  function getActiveRankedTasks(cfg) {
+    return getRankedTasks(cfg).filter(t => t && (String(t.endField || '').trim() || String(t.autoField || '').trim()));
+  }
   function isEndgameBound(cfg) {
-    const b = (cfg || getActiveSeasonConfig()).bindings || {};
-    return Boolean(String(b.endClimbField || '').trim() || String(b.autoClimbField || '').trim());
+    return getActiveRankedTasks(cfg).length > 0;
   }
   function getEndgameLabel(cfg) {
-    const b = (cfg || getActiveSeasonConfig()).bindings || {};
-    return String(b.endgameLabel || '').trim() || 'Climb';
+    return getActiveRankedTasks(cfg)[0]?.label || getRankedTasks(cfg)[0]?.label || '';
   }
   function matchesRoleList(val, listStr) {
     const v = String(val || '').trim();
@@ -572,13 +648,12 @@
     const st = getTeamScoutStats(teamNum);
     return { count: st.count, avg: st.avg };
   }
-  function getTeamMaxClimb(teamNum) {
-    const cfg = getActiveSeasonConfig();
-    const b = cfg.bindings || {};
-    const endField = b.endClimbField;
-    const autoField = b.autoClimbField;
+  function getTeamTaskMax(teamNum, task) {
+    if (!task || typeof task !== 'object') return { rank: -1, label: '—' };
+    const endField = String(task.endField || '').trim();
+    const autoField = String(task.autoField || '').trim();
     if (!endField && !autoField) return { rank: -1, label: '—' };
-    const ranks = (b.climbRanks && typeof b.climbRanks === 'object') ? b.climbRanks : {};
+    const ranks = (task.ranks && typeof task.ranks === 'object') ? task.ranks : {};
     const rankToLabel = {};
     Object.entries(ranks).forEach(([lbl, rnk]) => {
       const n = Number(rnk);
@@ -599,6 +674,10 @@
       });
     });
     return best >= 0 ? { rank: best, label: bestLabel } : { rank: -1, label: '—' };
+  }
+  function getTeamMaxClimb(teamNum) {
+    const first = getActiveRankedTasks()[0];
+    return first ? getTeamTaskMax(teamNum, first) : { rank: -1, label: '—' };
   }
   function matchSortKey(matchStr) {
     const s = String(matchStr || '').trim().toUpperCase();
@@ -2457,7 +2536,7 @@ renderScoutingData();
   function getFieldBindingReasons(target, name) {
     if (!name) return [];
     const cfg = getActiveSeasonConfig();
-    const endLbl = getEndgameLabel(cfg);
+    const tasks = getRankedTasks(cfg);
     const reasons = [];
     if (target === 'match') {
       (Array.isArray(cfg.scoringRules) ? cfg.scoringRules : []).forEach(r => {
@@ -2466,11 +2545,13 @@ renderScoutingData();
       (Array.isArray(cfg.customLeaderboardCols) ? cfg.customLeaderboardCols : []).forEach(c => {
         if (c && c.field === name) reasons.push(`Leaderboard Column: ${c.label || c.key}`);
       });
+      tasks.forEach(t => {
+        if (t && t.endField === name) reasons.push(`Task: ${t.label || t.id}`);
+        if (t && t.autoField === name) reasons.push(`Auto ${t.label || t.id}`);
+      });
       const b = cfg.bindings || {};
       if (b.problemsField === name) reasons.push('Reliability / Problems');
       if (b.mainRoleField === name) reasons.push('Primary Role');
-      if (b.endClimbField === name) reasons.push(`Endgame: ${endLbl}`);
-      if (b.autoClimbField === name) reasons.push(`Auto: ${endLbl}`);
       if (b.autoPathField === name) reasons.push('Auto Path Drawing');
       if (b.hasAutoField === name) reasons.push('Has Auto Check');
       if (b.speedField === name) reasons.push('Speed Rating');
@@ -2483,7 +2564,9 @@ renderScoutingData();
       if (b.mechanismField === name) reasons.push('Pit vs Match: Mechanism');
       if (b.pitCanScoreField === name) reasons.push('Pit: Can Score');
       if (b.pitCapsField === name) reasons.push('Pit: Scoring Capabilities');
-      if (b.pitMaxClimbField === name) reasons.push(`Pit: Max ${endLbl}`);
+      tasks.forEach(t => {
+        if (t && t.pitField === name) reasons.push(`Pit: Max ${t.label || t.id}`);
+      });
     }
     return reasons;
   }
@@ -2848,13 +2931,17 @@ async function saveScoutingForm() {
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     const oprNum = getTeamTbaOpr(ev, team);
     const st = getTeamScoutStats(team);
-    const mc = getTeamMaxClimb(team);
+    const activeInsightTasks = getActiveRankedTasks();
     const derived = getTeamDerivedOpr(team, oprNum, ev);
     const split = getTeamDerivedSplit(team, ev);
     const trendHtml = formatTrendBadge(st.trend, st.trendDelta, true);
     const driveSkill = team ? getTeamDriverSkill(team) : null;
     const speedAvg = team ? getTeamSpeedAvg(team) : null;
     const rel = team ? getTeamReliability(team) : null;
+    const insightTasksHtml = activeInsightTasks.map(task => {
+      const tmMax = getTeamTaskMax(team, task);
+      return `<span><strong>Max ${escHtml(task.label)}:</strong> ${escHtml(tmMax.label)}</span>`;
+    }).join('');
     const scoutAvgText = st.count
       ? `<div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
           <span><strong>Scout Avg:</strong> ${st.avg.toFixed(2)}</span>
@@ -2863,7 +2950,7 @@ async function saveScoutingForm() {
           ${trendHtml ? `<span>${trendHtml}</span>` : ''}
         </div>
         <div style="display:flex; gap:0.75rem; flex-wrap:wrap; margin-bottom:0.4rem; font-size:0.88rem;">
-          ${isEndgameBound() ? `<span><strong>Max ${escHtml(getEndgameLabel())}:</strong> ${escHtml(mc.label)}</span>` : ''}
+          ${insightTasksHtml}
           <span><strong>Reliability:</strong> ${rel !== null ? Math.round(rel) + '%' : '—'}</span>
           <span><strong>Drive Skill:</strong> ${driveSkill !== null ? driveSkill.toFixed(1) : '—'}</span>
           <span><strong>Speed:</strong> ${speedAvg !== null ? speedAvg.toFixed(1) : '—'}</span>
@@ -2952,25 +3039,26 @@ async function saveScoutingForm() {
         }
         const insCfg = getActiveSeasonConfig();
         const insB = insCfg.bindings || {};
-        const insAutoClimbF = insB.autoClimbField || '';
-        const insEndClimbF = insB.endClimbField || '';
-        const insShowEndgame = isEndgameBound(insCfg);
-        const insEndLabel = getEndgameLabel(insCfg);
-        const insColSpan = insShowEndgame ? 9 : 8;
+        const insTasks = getActiveRankedTasks(insCfg);
+        const insColSpan = 8 + insTasks.length;
         const insProbF = insB.problemsField || '';
         const insProbYes = insB.problemsYesValue || 'Yes';
         const insDrvF = insB.driverSkillField || '';
         const insSpdF = insB.speedField || '';
-        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th>' + (insShowEndgame ? `<th>${escHtml(insEndLabel)}</th>` : '') + '<th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th><th></th></tr></thead><tbody>' +
+        const insTaskHeaders = insTasks.map(t => `<th>${escHtml(t.label)}</th>`).join('');
+        return '<div style="overflow-x:auto;"><table><thead><tr><th>Match</th><th>Auto</th><th>Teleop</th>' + insTaskHeaders + '<th>Driver</th><th>Speed</th><th>Problems</th><th>Scout</th><th></th></tr></thead><tbody>' +
           tm.map(m =>{
             const globalIdx = matchEntries.indexOf(m);
             const d = normalizeDetails(m.details);
             const evSc = evaluateMatchScore(d, insCfg);
-            const acVal = insAutoClimbF ? readFieldVal(d, insAutoClimbF) : '';
-            const ecVal = insEndClimbF ? readFieldVal(d, insEndClimbF) : '';
-            const autoL = acVal && acVal !== 'None' ? 'A:' + String(acVal).replace('Level ', 'L') : '';
-            const teleL = ecVal && ecVal !== 'None' ? 'T:' + String(ecVal).replace('Level ', 'L') : '';
-            const climb = (insAutoClimbF || insEndClimbF) ? ([autoL, teleL].filter(Boolean).join(', ') || 'None') : '—';
+            const taskCells = insTasks.map(t => {
+              const acVal = t.autoField ? readFieldVal(d, t.autoField) : '';
+              const ecVal = t.endField ? readFieldVal(d, t.endField) : '';
+              const autoL = acVal && acVal !== 'None' ? 'A:' + String(acVal).replace('Level ', 'L') : '';
+              const teleL = ecVal && ecVal !== 'None' ? 'T:' + String(ecVal).replace('Level ', 'L') : '';
+              const valStr = [autoL, teleL].filter(Boolean).join(', ') || 'None';
+              return `<td>${escHtml(valStr)}</td>`;
+            }).join('');
             const prob = insProbF
               ? (String(readFieldVal(d, insProbF) || '') === insProbYes ? (Array.isArray(d['Problems']) ? d['Problems'].join(', ') : (d['Problems'] || insProbYes)) : 'No')
               : '—';
@@ -2986,7 +3074,7 @@ async function saveScoutingForm() {
             const delBtnM = canDelM ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${globalIdx})">✕</button>` : '';
             const drvCell = insDrvF ? (readFieldVal(d, insDrvF) ?? '—') : '—';
             const spdCell = insSpdF ? (readFieldVal(d, insSpdF) ?? '—') : '—';
-            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(evSc.auto)}</td><td>${escHtml(evSc.tele)}</td>${insShowEndgame ? `<td>${escHtml(climb)}</td>` : ''}<td>${escHtml(drvCell)}</td><td>${escHtml(spdCell)}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
+            return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('ins-det-${globalIdx}')"><td>${matchCell}</td><td>${escHtml(evSc.auto)}</td><td>${escHtml(evSc.tele)}</td>${taskCells}<td>${escHtml(drvCell)}</td><td>${escHtml(spdCell)}</td><td>${escHtml(prob)}</td><td class="muted">${escHtml(m.scout || '')}</td><td onclick="event.stopPropagation()">${editBtn}${delBtnM}</td></tr>` +
               `<tr id="ins-det-${globalIdx}" style="display:none; background:var(--surface-2);"><td colspan="${insColSpan}" style="font-size:0.82rem; padding:0.75rem;">${formatDetailsSummary(m.details)}</td></tr>`;
           }).join('') + '</tbody></table></div>';
       })()}
@@ -3169,7 +3257,6 @@ async function saveScoutingForm() {
     { key: 'derivedAuto', label: 'Auto' },
     { key: 'derivedTele', label: 'Teleop' },
     { key: 'derivedOpr', label: 'Derived OPR' },
-    { key: 'maxClimb', label: 'Max Climb' },
     { key: 'reliability', label: 'Reliability' },
     { key: 'driveSkill', label: 'Drive Skill' },
     { key: 'speedAvg', label: 'Speed' },
@@ -3182,10 +3269,20 @@ async function saveScoutingForm() {
     { key: 'tbaCcwm', label: 'TBA CCWM' }
   ];
   let leaderboardColOrder = LEADERBOARD_COLS_META.map(c =>c.key);
+  function getRankedTaskLeaderboardCols(cfg) {
+    return getRankedTasks(cfg).map((t, idx) => ({
+      key: `task_${t.id}`,
+      label: `Max ${t.label || t.id}`,
+      taskId: t.id,
+      taskIdx: idx,
+      task: t,
+      isRankedTask: true
+    }));
+  }
   function getCustomLeaderboardCols(cfg) {
     const sc = cfg || (typeof getActiveSeasonConfig === 'function' ? getActiveSeasonConfig() : null);
     if (!sc || !Array.isArray(sc.customLeaderboardCols)) return [];
-    const seen = new Set(LEADERBOARD_COLS_META.map(c => c.key));
+    const seen = new Set([...LEADERBOARD_COLS_META.map(c => c.key), ...getRankedTaskLeaderboardCols(sc).map(c => c.key)]);
     const out = [];
     sc.customLeaderboardCols.forEach(c => {
       if (!c || typeof c !== 'object') return;
@@ -3204,7 +3301,7 @@ async function saveScoutingForm() {
     return out;
   }
   function getAllLeaderboardColsMeta(cfg) {
-    return [...LEADERBOARD_COLS_META, ...getCustomLeaderboardCols(cfg)];
+    return [...LEADERBOARD_COLS_META, ...getRankedTaskLeaderboardCols(cfg), ...getCustomLeaderboardCols(cfg)];
   }
   function computeCustomColValue(teamNum, col) {
     if (!col || !col.field) return null;
@@ -3247,15 +3344,11 @@ async function saveScoutingForm() {
     const valid = new Set(allMeta.map(c => c.key));
     const seen = new Set();
     const next = [];
-    if (Array.isArray(order)) {
-      order.forEach(k => {
-        if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
-      });
-    } else {
-      leaderboardColOrder.forEach(k => {
-        if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
-      });
-    }
+    const srcList = Array.isArray(order) ? order : leaderboardColOrder;
+    srcList.forEach(rawK => {
+      const k = rawK === 'maxClimb' ? 'task_climb' : rawK;
+      if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
+    });
     allMeta.forEach(c => { if (!seen.has(c.key)) { seen.add(c.key); next.push(c.key); } });
     leaderboardColOrder = next;
   }
@@ -3263,6 +3356,18 @@ async function saveScoutingForm() {
     const sc = cfg || getActiveSeasonConfig();
     const b = sc.bindings || {};
     const hasScoring = Array.isArray(sc.scoringRules) && sc.scoringRules.some(r => r && r.field);
+    const taskCol = getRankedTaskLeaderboardCols(sc).find(c => c.key === key);
+    if (taskCol) {
+      const t = taskCol.task || {};
+      const boundF = String(t.endField || '').trim() || String(t.autoField || '').trim();
+      return {
+        sourceLabel: `Ranked Task (${boundF || 'Unbound'})`,
+        isBound: Boolean(boundF),
+        isRankedTask: true,
+        task: t,
+        taskIdx: taskCol.taskIdx
+      };
+    }
     const customCol = getCustomLeaderboardCols(sc).find(c => c.key === key);
     if (customCol) {
       const hasMetric = customCol.field && Array.isArray(scoutingMetrics)
@@ -3297,8 +3402,6 @@ async function saveScoutingForm() {
       case 'derivedTele':
       case 'derivedOpr':
         return { sourceLabel: 'Scoring Rules + TBA/SB', isBound: true };
-      case 'maxClimb':
-        return { sourceLabel: `Endgame Binding (${b.endClimbField || b.autoClimbField || 'Unbound'})`, isBound: isEndgameBound(sc) };
       case 'reliability':
         return { sourceLabel: `Problems Binding (${b.problemsField || 'Unbound'})`, isBound: Boolean(String(b.problemsField || '').trim()) };
       case 'driveSkill':
@@ -3311,7 +3414,6 @@ async function saveScoutingForm() {
   }
   function getLeaderboardColDisplayLabel(c, cfg) {
     if (!c) return '';
-    if (c.key === 'maxClimb') return `Max ${getEndgameLabel(cfg)}`;
     return c.label;
   }
   function getOrderedLeaderboardCols(cfg) {
@@ -3445,7 +3547,6 @@ async function saveScoutingForm() {
     const rows = teams.map(t => {
       const st = getTeamScoutStats(t.num);
       const split = getTeamDerivedSplit(t.num, ev);
-      const mc = getTeamMaxClimb(t.num);
       const rel = getTeamReliability(t.num);
       const pitCount = pitCountsByTeam.get(String(t.num)) || 0;
       const tk = 'frc' + t.num;
@@ -3463,8 +3564,6 @@ async function saveScoutingForm() {
         derivedAuto: split.auto,
         derivedTele: split.tele,
         derivedOpr: getTeamDerivedOpr(t.num, tbaOpr, ev),
-        maxClimb: mc.rank >= 0 ? mc.rank : null,
-        maxClimbLabel: mc.label,
         reliability: rel,
         driveSkill: getTeamDriverSkill(t.num),
         speedAvg: getTeamSpeedAvg(t.num),
@@ -3477,7 +3576,13 @@ async function saveScoutingForm() {
         tbaCcwm: Number.isFinite(oprData.ccwms?.[tk]) ? oprData.ccwms[tk] : null
       };
       cols.forEach(c => {
-        if (c.isCustom) rowObj[c.key] = computeCustomColValue(t.num, c);
+        if (c.isRankedTask) {
+          const tr = getTeamTaskMax(t.num, c.task);
+          rowObj[c.key] = tr.rank >= 0 ? tr.rank : null;
+          rowObj[c.key + '_label'] = tr.label;
+        } else if (c.isCustom) {
+          rowObj[c.key] = computeCustomColValue(t.num, c);
+        }
       });
       return rowObj;
     });
@@ -3519,7 +3624,6 @@ async function saveScoutingForm() {
         case 'derivedAuto': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedAuto)}</td>`;
         case 'derivedTele': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedTele)}</td>`;
         case 'derivedOpr': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.derivedOpr)}</td>`;
-        case 'maxClimb': return `<td style="padding:0.45rem 0.6rem;">${r.maxClimb === null ? '<span class="muted">—</span>' : escHtml(r.maxClimbLabel)}</td>`;
         case 'reliability': return `<td style="padding:0.45rem 0.6rem;">${r.reliability === null ? '<span class="muted">—</span>' : Math.round(r.reliability) + '%'}</td>`;
         case 'driveSkill': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.driveSkill)}</td>`;
         case 'speedAvg': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.speedAvg)}</td>`;
@@ -3531,8 +3635,11 @@ async function saveScoutingForm() {
         case 'defScore': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.defScore)}</td>`;
         case 'tbaCcwm': return `<td style="padding:0.45rem 0.6rem;">${fmt(r.tbaCcwm)}</td>`;
         default: {
-          const cDef = cols.find(x => x.key === key && x.isCustom);
-          if (cDef) {
+          const cDef = cols.find(x => x.key === key && (x.isRankedTask || x.isCustom));
+          if (cDef && cDef.isRankedTask) {
+            return `<td style="padding:0.45rem 0.6rem;">${r[key] === null ? '<span class="muted">—</span>' : escHtml(r[key + '_label'])}</td>`;
+          }
+          if (cDef && cDef.isCustom) {
             const v = r[key];
             if (v === null || v === undefined || !Number.isFinite(v)) return '<td style="padding:0.45rem 0.6rem;"><span class="muted">—</span></td>';
             return `<td style="padding:0.45rem 0.6rem;">${cDef.agg === 'pct' ? Math.round(v) + '%' : v.toFixed(1)}</td>`;
@@ -3555,11 +3662,11 @@ async function saveScoutingForm() {
     const headers = cols.map(c => c.label);
     const f = v => (v === null || v === undefined) ? '' : v.toFixed(1);
     const csvVal = (r, key) => {
-      if (key === 'maxClimb') return r.maxClimbLabel;
       if (key === 'reliability') return r.reliability === null ? '' : Math.round(r.reliability);
       if (key === 'rp') return r.rp === null ? '' : (Number.isInteger(r.rp) ? r.rp : r.rp.toFixed(2));
       if (['num', 'name', 'matches', 'pitCount'].includes(key)) return r[key] ?? '';
-      const cDef = cols.find(x => x.key === key && x.isCustom);
+      const cDef = cols.find(x => x.key === key && (x.isRankedTask || x.isCustom));
+      if (cDef && cDef.isRankedTask) return r[key + '_label'] || '—';
       if (cDef && cDef.agg === 'pct') return (r[key] === null || r[key] === undefined) ? '' : Math.round(r[key]);
       return f(r[key]);
     };
@@ -3794,7 +3901,8 @@ async function saveScoutingForm() {
       });
       const sc = getTeamScoutStats(t.num);
       const split = getTeamDerivedSplit(t.num, ev);
-      const mc = getTeamMaxClimb(t.num);
+      const activeTasks = getActiveRankedTasks(cfg);
+      const taskVals = activeTasks.map(task => ({ id: task.id, label: task.label || task.id, value: getTeamTaskMax(t.num, task).label }));
       const rel = getTeamReliability(t.num);
       const oprVal = getTeamTbaOpr(ev, t.num);
       const dprVal = Number.isFinite(dprMap['frc' + t.num]) ? dprMap['frc' + t.num] : null;
@@ -3807,7 +3915,7 @@ async function saveScoutingForm() {
         ? (derivedVal !== null ? derivedVal * wOpr : 0) + (split.auto !== null ? split.auto * wAuto : 0) + (relBonus * wRel)
         : -Infinity;
       const sortScore = customWeightsActive ? weightedScore : (derivedVal !== null ? derivedVal : -Infinity);
-      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: mc.label, rel, derivedVal, autoVal: split.auto, teleVal: split.tele, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: (customWeightsActive && hasAnyData) ? weightedScore : null };
+      const item = { num: t.num, name: t.name, scAvg: sc.avg, trend: sc.trend, trendDelta: sc.trendDelta, mcLabel: taskVals[0]?.value || '—', taskVals, rel, derivedVal, autoVal: split.auto, teleVal: split.tele, oprVal, dprVal, defScore, ccwmVal, probCount, sortScore, customScore: (customWeightsActive && hasAnyData) ? weightedScore : null };
 
       const tmSorted = [...tm].sort((a, bRow) => matchSortKey(a.match) - matchSortKey(bRow.match));
       const recentProbCount = probField
@@ -3896,7 +4004,7 @@ async function saveScoutingForm() {
           </div>
         </div>
         <div class="muted" style="font-size:0.78rem; margin-top:0.2rem;">
-          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Auto: <strong>${f(item.autoVal)}</strong> · Teleop: <strong>${f(item.teleVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong>${isEndgameBound(cfg) ? ` · ${escHtml(getEndgameLabel(cfg))}: <strong>${escHtml(item.mcLabel)}</strong>` : ''}<br/>
+          ${item.customScore !== null ? `Score: <strong>${f(item.customScore)}</strong> · ` : ''}Derived: <strong>${f(item.derivedVal)}</strong> · Auto: <strong>${f(item.autoVal)}</strong> · Teleop: <strong>${f(item.teleVal)}</strong> · Scout Avg: <strong>${f(item.scAvg)}</strong> · Trend: <strong>${trendHtml}</strong>${(item.taskVals || []).map(tv => ` · ${escHtml(tv.label)}: <strong>${escHtml(tv.value)}</strong>`).join('')}<br/>
           OPR: <strong>${f(item.oprVal)}</strong> · DPR: <strong>${f(item.dprVal)}</strong> · Def Score: <strong>${f(item.defScore)}</strong> · CCWM: <strong>${f(item.ccwmVal)}</strong> · Rel: <strong>${item.rel !== null ? Math.round(item.rel) + '%' : '—'}</strong> · Problems: <strong>${item.probCount}</strong>
         </div>
         ${note ? `<div style="font-size:0.76rem; color:var(--yellow); margin-top:0.2rem;">${escHtml(note)}</div>` : ''}
@@ -3922,9 +4030,8 @@ async function saveScoutingForm() {
     const last = renderPicklist._last;
     if (!last) { showGlobalError('Open Picklist first to export.'); return; }
     const ev = (document.getElementById('eventChooser')?.value || 'all').trim();
-    const showEnd = typeof isEndgameBound === 'function' ? isEndgameBound() : true;
-    const endLbl = typeof getEndgameLabel === 'function' ? getEndgameLabel() : 'Climb';
-    const headers = ['Category', 'Rank', 'Team #', 'Name', 'Picked', 'Derived OPR', 'Scout Avg', ...(showEnd ? [`Max ${endLbl}`] : []), 'OPR', 'DPR', 'Defense Score', 'CCWM', 'Reliability', 'Problems', 'Note', 'DNP Override'];
+    const activeTasks = getActiveRankedTasks();
+    const headers = ['Category', 'Rank', 'Team #', 'Name', 'Picked', 'Derived OPR', 'Scout Avg', ...activeTasks.map(t => `Max ${t.label || t.id}`), 'OPR', 'DPR', 'Defense Score', 'CCWM', 'Reliability', 'Problems', 'Note', 'DNP Override'];
     const csvRows = [];
     [['Offense', last.off], ['Defense', last.def], ['DNP', last.dnp]].forEach(([cat, arr]) => {
       arr.forEach((item, idx) => {
@@ -3932,7 +4039,11 @@ async function saveScoutingForm() {
         const ov = picklistOverrides[String(item.num)];
         const ovStr = ov ? `${ov.mode}: ${ov.reason}` : '';
         const relStr = item.rel !== null ? Math.round(item.rel) + '%' : '';
-        csvRows.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), ...(showEnd ? [item.mcLabel] : []), f(item.oprVal), f(item.dprVal), f(item.defScore), f(item.ccwmVal), relStr, item.probCount, picklistNotes[String(item.num)] || '', ovStr]);
+        const taskCols = activeTasks.map(t => {
+          const hit = (item.taskVals || []).find(tv => tv.id === t.id);
+          return hit ? hit.value : '—';
+        });
+        csvRows.push([cat, idx + 1, item.num, item.name, pickedTeamsSet.has(String(item.num)) ? 'Yes' : 'No', f(item.derivedVal), f(item.scAvg), ...taskCols, f(item.oprVal), f(item.dprVal), f(item.defScore), f(item.ccwmVal), relStr, item.probCount, picklistNotes[String(item.num)] || '', ovStr]);
       });
     });
     downloadCsv(headers, csvRows, `frc806_${ev}_picklist.csv`);
@@ -4469,15 +4580,16 @@ async function refreshPitDisplay() {
       if (pEl) pEl.textContent = 'Partners: ' + allianceTeams.filter(t => t !== '806').join(', ');
       if (oEl) oEl.textContent = oppTeams.join(' • ');
       if (briefEl) {
-        const showEnd = typeof isEndgameBound === 'function' ? isEndgameBound() : true;
-        const endLbl = typeof getEndgameLabel === 'function' ? getEndgameLabel() : 'Climb';
+        const activePdTasks = getActiveRankedTasks();
         const renderTeamBrief = t => {
           const sc = getTeamScoutAvg(t);
-          const mc = getTeamMaxClimb(t);
           const rel = getTeamReliability(t);
           const oprVal = getTeamTbaOpr(ev, t);
           const opr = oprVal !== null ? oprVal.toFixed(1) : '—';
-          const endPart = showEnd ? `\n            <span class="muted">${escHtml(endLbl)}:</span> <strong>${escHtml(mc.label)}</strong> ·` : '';
+          const endPart = activePdTasks.map(task => {
+            const tmMax = getTeamTaskMax(t, task);
+            return `\n            <span class="muted">${escHtml(task.label || task.id)}:</span> <strong>${escHtml(tmMax.label)}</strong> ·`;
+          }).join('');
           return `<div style="background:var(--surface-2); padding:0.5rem 0.7rem; border-radius:6px; border:1px solid var(--border); font-size:0.84rem; cursor:pointer;" data-team="${escHtml(t)}" onclick="openTeamInInsights(this.dataset.team)">
             <strong>Team ${escHtml(t)}${t === '806' ? ' (Us)' : ''}</strong><br/>
             <span class="muted">Scout Avg:</span> <strong>${sc.avg !== null ? sc.avg.toFixed(1) : '—'}</strong> ·${endPart}
@@ -5612,7 +5724,11 @@ setInterval(() =>{
       if (!t) return '<div style="background:var(--surface-2); padding:0.75rem; border-radius:8px; border:1px solid var(--border);">Select a team.</div>';
       const sc = getTeamScoutStats(t);
       const split = getTeamDerivedSplit(t, ev);
-      const mc = getTeamMaxClimb(t);
+      const activeCmpTasks = getActiveRankedTasks();
+      const cmpTasksHtml = activeCmpTasks.map(task => {
+        const tmMax = getTeamTaskMax(t, task);
+        return ` · ${escHtml(task.label || task.id)}: <strong>${escHtml(tmMax.label)}</strong>`;
+      }).join('');
       const rel = getTeamReliability(t);
       const defScore = getTeamDefenseScore(t, ev, medDpr);
       const tm = getTeamOfficialMatches(t);
@@ -5633,7 +5749,7 @@ setInterval(() =>{
         <strong>Team ${escHtml(t)}</strong>
         <p class="muted" style="font-size:0.85rem; margin-top:0.3rem; line-height:1.55;">
           Derived: <strong>${fmt(derived)}</strong> · Auto: <strong>${fmt(split.auto)}</strong> · Teleop: <strong>${fmt(split.tele)}</strong> · SB EPA: <strong>${fmt(sbEpa)}</strong><br/>
-          Scout Avg: <strong>${fmt(sc.avg)}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'}) · Trend: <strong>${trendHtml || '—'}</strong>${isEndgameBound() ? ` · ${escHtml(getEndgameLabel())}: <strong>${escHtml(mc.label)}</strong>` : ''}<br/>
+          Scout Avg: <strong>${fmt(sc.avg)}</strong> (${sc.count} match${sc.count === 1 ? '' : 'es'}) · Trend: <strong>${trendHtml || '—'}</strong>${cmpTasksHtml}<br/>
           TBA OPR: <strong>${fmt(oprVal)}</strong> · DPR: <strong>${fmt(dprVal)}</strong> · Def Score: <strong>${fmt(defScore)}</strong> · CCWM: <strong>${fmt(ccwmVal)}</strong><br/>
           Rel: <strong>${rel !== null ? Math.round(rel) + '%' : '—'}</strong> · Problems: <strong>${probCount}</strong> · Pit Reports: <strong>${pitCount}</strong>
         </p>
@@ -7712,8 +7828,6 @@ setInterval(() =>{
     const oprMap = tbaStatsCache[ev]?.oprs?.oprs || {};
     const dprMap = tbaStatsCache[ev]?.oprs?.dprs || {};
     const coprAutoMap = tbaStatsCache[ev]?.coprs?.['Hub Auto Fuel Count'] || {};
-    const autoClimbs = ['None', 'Level 1'];
-    const endgameClimbs = ['None', 'Level 1', 'Level 2', 'Level 3'];
     const shooters = ['Single turret', 'Double turret', 'Drum', 'No shooter'];
     const problemOpts = ["Couldn't drive at all from the start", 'Broke during the match for no clear reason', 'Broke during the match after a collision', 'Stuttered (kept moving and stopping)'];
     const drives = ['Swerve', 'Tank', 'Mecanum'];
@@ -7727,12 +7841,31 @@ setInterval(() =>{
       })
       .map(t =>String(t.num));
     const top16SimSet = new Set(rankedNums.slice(0, 16));
-    const teamClimbCap = {};
-    rankedNums.forEach((num, idx) =>{
-      if (idx === 0) teamClimbCap[num] = 'Level 3';
-      else if (idx === 1) teamClimbCap[num] = 'Level 2';
-      else if (idx >= 2 && idx <= 7) teamClimbCap[num] = 'Level 1';
-      else teamClimbCap[num] = 'None';
+    const _simCfgInit = getActiveSeasonConfig();
+    const _simTasks = getActiveRankedTasks(_simCfgInit).map(task => {
+      const rankEntries = Object.entries(task.ranks || {})
+        .filter(([, v]) => Number.isFinite(Number(v)))
+        .sort((a, b) => Number(a[1]) - Number(b[1]))
+        .map(([k]) => k);
+      const endMetric = task.endField ? scoutingMetrics.find(m => m && m.target === 'match' && m.name === task.endField) : null;
+      const autoMetric = task.autoField ? scoutingMetrics.find(m => m && m.target === 'match' && m.name === task.autoField) : null;
+      const levels = rankEntries.length ? rankEntries : (Array.isArray(endMetric?.opts) && endMetric.opts.length ? endMetric.opts : ['None', 'Yes']);
+      const noneLbl = levels[0] || 'None';
+      const autoOpts = Array.isArray(autoMetric?.opts) && autoMetric.opts.length >= 2 ? autoMetric.opts : [levels[0] || 'None', levels[1] || levels[0] || 'Yes'];
+      const capByTeam = {};
+      rankedNums.forEach((num, idx) => {
+        if (levels.length >= 4) {
+          if (idx === 0) capByTeam[num] = levels[levels.length - 1];
+          else if (idx === 1) capByTeam[num] = levels[levels.length - 2];
+          else if (idx >= 2 && idx <= 7) capByTeam[num] = levels[1];
+          else capByTeam[num] = noneLbl;
+        } else if (levels.length >= 2) {
+          capByTeam[num] = idx < 8 ? levels[levels.length - 1] : noneLbl;
+        } else {
+          capByTeam[num] = noneLbl;
+        }
+      });
+      return { task, levels, noneLbl, autoOpts, capByTeam };
     });
 
     const teamIdxMap = Object.fromEntries(teams.map((t, i) =>[String(t.num), i]));
@@ -7747,7 +7880,6 @@ setInterval(() =>{
         ? (opr < 15 || (dpr >opr * 1.15 && opr < 25))
         : (tIdx % 4 === 3);
       const basePts = opr !== null ? Math.max(4, opr) : (isDef ? 10 : 28);
-      const maxClimb = teamClimbCap[String(teamNum)] || 'None';
       const variance = (Math.random() - 0.5) * 0.45 * basePts;
       const total = Math.max(0, Math.round(basePts + variance));
       const hasAuton = isDef ? false : ((coprAuto !== null && coprAuto >= 10) ? true : (Math.random() < 0.9));
@@ -7763,11 +7895,7 @@ setInterval(() =>{
         : ((opr !== null && opr < 0) ? (Math.random() < 0.45) : (Math.random() < 0.12));
       if (hadProb) simProbCounts[String(teamNum)] = pCount + 1;
       const _simCfg = getActiveSeasonConfig();
-      const _simB = _simCfg.bindings || {};
       const _simSet = _simCfg.sim || {};
-      const _autoClimbF = String(_simB.autoClimbField || '').trim();
-      const _endClimbF = String(_simB.endClimbField || '').trim();
-      const endgameClimb = (maxClimb !== 'None' && Math.random() < 0.75) ? maxClimb : 'None';
       const matchObj = {
         'Drivetrain Type': drives[tIdx % drives.length],
         'Shooter type': isDef ? shooters[3] : shooters[tIdx % 3],
@@ -7778,13 +7906,16 @@ setInterval(() =>{
         'Driver effectiveness': Math.min(5, Math.max(1, Math.round(isDef ? 3 + Math.random() * 2 : 2 + Math.random() * 3))),
         'Had problems?': hadProb ? 'Yes' : 'No'
       };
-      if (_autoClimbF) {
-        const acChance = Number.isFinite(Number(_simSet.autoClimbChance)) ? Number(_simSet.autoClimbChance) : 0.25;
-        matchObj[_autoClimbF] = (maxClimb !== 'None' && hasAuton && Math.random() < acChance) ? autoClimbs[1] : autoClimbs[0];
-      }
-      if (_endClimbF) {
-        matchObj[_endClimbF] = endgameClimb;
-      }
+      _simTasks.forEach(({ task, noneLbl, autoOpts, capByTeam }) => {
+        const cap = capByTeam[String(teamNum)] || noneLbl;
+        if (task.autoField) {
+          const acChance = Number.isFinite(Number(task.simAutoChance)) ? Number(task.simAutoChance) : 0.25;
+          matchObj[task.autoField] = (cap !== noneLbl && hasAuton && Math.random() < acChance) ? autoOpts[1] : autoOpts[0];
+        }
+        if (task.endField) {
+          matchObj[task.endField] = (cap !== noneLbl && Math.random() < 0.75) ? cap : noneLbl;
+        }
+      });
       if (hasAuton) {
         const laneY = 0.2 + (tIdx % 4) * 0.2;
         const midY = Math.min(0.88, Math.max(0.12, laneY + ((tIdx % 2 === 0 ? 1 : -1) * 0.08)));
@@ -7851,21 +7982,22 @@ setInterval(() =>{
       const isDef = (opr !== null && dpr !== null)
         ? (opr < 15 || (dpr > opr * 1.15 && opr < 25))
         : (tIdx % 4 === 3);
-      const maxClimb = teamClimbCap[String(t.num)] || 'None';
-
-      const pitCaps = isDef ? (maxClimb !== 'None' ? ['Climb'] : []) : (maxClimb !== 'None' ? ['Shooting', 'Climb'] : ['Shooting']);
-      const canScore = pitCaps.length > 0;
+      const pitCaps = [];
+      if (!isDef) pitCaps.push('Shooting');
       const pitObj = {
-        'Drivetrain Type': drives[tIdx % drives.length],
-        'Can Score?': canScore ? 'Yes' : 'No'
+        'Drivetrain Type': drives[tIdx % drives.length]
       };
+      _simTasks.forEach(({ task, noneLbl, capByTeam }) => {
+        const cap = capByTeam[String(t.num)] || noneLbl;
+        if (cap !== noneLbl) {
+          if (task.pitField) pitObj[task.pitField] = cap;
+          const lbl = task.label || task.id;
+          if (lbl && !pitCaps.includes(lbl)) pitCaps.push(lbl);
+        }
+      });
+      const canScore = pitCaps.length > 0;
+      pitObj['Can Score?'] = canScore ? 'Yes' : 'No';
       if (canScore) pitObj['Scoring Capabilities'] = pitCaps;
-      if (maxClimb !== 'None') pitObj['Max Climb Level'] = maxClimb;
-      if (pitCaps.includes('Shooting')) {
-        const baseOpr = opr !== null ? Math.max(4, opr) : 28;
-        const _simDiv = Math.max(0.1, Number(getActiveSeasonConfig().sim?.pitThroughputDivisor) || 14);
-        pitObj['Est. Balls Per Second (BPS)'] = Math.max(1, Math.min(5, Math.round(baseOpr / _simDiv)));
-      }
       pitEntries.push({
         id: null,
         eventKey: ev,
@@ -8439,14 +8571,70 @@ setInterval(() =>{
   function updateSeasonBinding(prop, val) {
     const cfg = getActiveSeasonConfig();
     if (!cfg.bindings) cfg.bindings = {};
-    if (prop === 'climbRanks') {
-      cfg.bindings.climbRanks = parseKvMap(val, true);
-    } else {
-      cfg.bindings[prop] = val;
-    }
+    cfg.bindings[prop] = val;
     markSeasonConfigDirty(true);
     persistSeasonCache();
     if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    refreshDependentViews();
+  }
+  function addSeasonRankedTask() {
+    const cfg = getActiveSeasonConfig();
+    if (!Array.isArray(cfg.rankedTasks)) cfg.rankedTasks = [];
+    let idx = cfg.rankedTasks.length + 1;
+    const existing = new Set(cfg.rankedTasks.map(t => t?.id));
+    let id = `task_${idx}`;
+    while (existing.has(id)) { idx++; id = `task_${idx}`; }
+    cfg.rankedTasks.push({
+      id,
+      label: `Task ${idx}`,
+      autoField: '',
+      endField: '',
+      pitField: '',
+      ranks: { 'None': 0, 'Yes': 1 },
+      simAutoChance: 0.25
+    });
+    applyLeaderboardColOrder();
+    markSeasonConfigDirty(true);
+    persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    renderSeasonConfig();
+    refreshDependentViews();
+  }
+  function updateSeasonRankedTask(idx, prop, val) {
+    const cfg = getActiveSeasonConfig();
+    const task = Array.isArray(cfg.rankedTasks) ? cfg.rankedTasks[idx] : null;
+    if (!task) return;
+    if (prop === 'ranks') {
+      task.ranks = parseKvMap(val, true);
+    } else if (prop === 'simAutoChance') {
+      const n = Number(val);
+      if (Number.isFinite(n)) task.simAutoChance = Math.max(0, Math.min(1, n));
+    } else {
+      task[prop] = String(val || '').trim();
+    }
+    markSeasonConfigDirty(true);
+    persistSeasonCache();
+    if (prop === 'autoField' || prop === 'endField' || prop === 'pitField') {
+      if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    }
+    refreshDependentViews();
+  }
+  function deleteSeasonRankedTask(idx) {
+    const cfg = getActiveSeasonConfig();
+    if (!Array.isArray(cfg.rankedTasks) || !cfg.rankedTasks[idx]) return;
+    const [removed] = cfg.rankedTasks.splice(idx, 1);
+    const colKey = removed?.id ? `task_${removed.id}` : '';
+    if (colKey) {
+      if (Array.isArray(cfg.hiddenLeaderboardCols)) {
+        cfg.hiddenLeaderboardCols = cfg.hiddenLeaderboardCols.filter(k => k !== colKey);
+      }
+      leaderboardColOrder = leaderboardColOrder.filter(k => k !== colKey);
+    }
+    applyLeaderboardColOrder();
+    markSeasonConfigDirty(true);
+    persistSeasonCache();
+    if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
+    renderSeasonConfig();
     refreshDependentViews();
   }
   function updateSeasonCoprKey(prop, val) {
@@ -8673,7 +8861,24 @@ setInterval(() =>{
           <input type="${r.type === 'option_map' ? 'text' : 'number'}" data-sample-field="${escHtml(r.field)}" value="${escHtml(seasonTestSample[r.field] ?? '')}" placeholder="${r.type === 'option_map' ? 'e.g. Level 1 or Park, Trap' : ''}" oninput="updateSeasonTestSample(this.dataset.sampleField, this.value)" style="margin:0; padding:0.3rem 0.5rem;" />
         </label>
       `).join('');
-      const endLbl = getEndgameLabel(cfg);
+      const rankedTasks = getRankedTasks(cfg);
+      const rankedTasksHtml = rankedTasks.length
+        ? rankedTasks.map((t, idx) => `
+          <div class="season-task-card" data-task-idx="${idx}" style="border:1px solid var(--border); border-radius:8px; padding:0.75rem; background:var(--surface-2); margin-bottom:0.65rem;">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.5rem; flex-wrap:wrap;">
+              <strong style="font-size:0.88rem;">${escHtml(t.label || t.id)} <span class="muted" style="font-weight:400; font-size:0.76rem;">(${escHtml(t.id)})</span></strong>
+              <button type="button" class="btn btn-secondary btn-sm" onclick="deleteSeasonRankedTask(${idx})">Delete Task</button>
+            </div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(210px, 1fr)); gap:0.65rem;">
+              <label style="font-size:0.82rem; margin:0;">Task Label<input type="text" value="${escHtml(t.label || '')}" placeholder="Climb, Hang, Barge, Trap" onchange="updateSeasonRankedTask(${idx}, 'label', this.value); renderSeasonConfig();" /></label>
+              <label style="font-size:0.82rem; margin:0;">Endgame / Match Field<select onchange="updateSeasonRankedTask(${idx}, 'endField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', t.endField || '', ['single', 'text'])}</select></label>
+              <label style="font-size:0.82rem; margin:0;">Auto Field (optional)<select onchange="updateSeasonRankedTask(${idx}, 'autoField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', t.autoField || '', ['single', 'text'])}</select></label>
+              <label style="font-size:0.82rem; margin:0;">Pit Max Field (optional)<select onchange="updateSeasonRankedTask(${idx}, 'pitField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('pit', t.pitField || '', ['single', 'text'])}</select></label>
+              <label style="font-size:0.82rem; margin:0;">Option Ranks (Option=Rank)<input type="text" value="${escHtml(formatKvMap(t.ranks))}" placeholder="None=0, Level 1=1" oninput="updateSeasonRankedTask(${idx}, 'ranks', this.value)" /></label>
+            </div>
+          </div>
+        `).join('')
+        : '<p class="muted" style="font-size:0.84rem; margin:0;">No ranked tasks configured. Click <strong>+ Add Ranked Task</strong> to track an optional endgame or special task (e.g. Climb, Barge, Trap).</p>';
       const probDl = buildFieldDatalistHtml('dl-problems-val', 'match', b.problemsField);
       const roleDl = buildFieldDatalistHtml('dl-role-val', 'match', b.mainRoleField);
       const mechDl = buildFieldDatalistHtml('dl-mech-val', 'match', b.mechanismField);
@@ -8710,14 +8915,12 @@ setInterval(() =>{
         </div>
 
         <div class="card" style="margin-bottom:1rem;">
-          <h3 style="margin:0 0 0.25rem 0;">Optional Endgame${scopeBadge('Season', false)}</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Leaving both Endgame fields set to <code>None (Disabled)</code> hides that column and badge across Insights, Picklist, Compare, and Alliances.</p>
-          <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
-            <label style="font-size:0.82rem; margin:0;">Endgame Task Label<input id="bind-endgameLabel" type="text" value="${escHtml(b.endgameLabel || 'Climb')}" placeholder="Climb, Hang, Barge" onchange="updateSeasonBinding('endgameLabel', this.value); renderSeasonConfig();" /></label>
-            <label style="font-size:0.82rem; margin:0;">Endgame ${escHtml(endLbl)} (Match)<select id="bind-endClimbField" onchange="updateSeasonBinding('endClimbField', this.value)">${buildMetricOptionsHtml('match', b.endClimbField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Auto ${escHtml(endLbl)} (Match)<select id="bind-autoClimbField" onchange="updateSeasonBinding('autoClimbField', this.value)">${buildMetricOptionsHtml('match', b.autoClimbField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">${escHtml(endLbl)} Ranks (Option=Rank)<input type="text" value="${escHtml(formatKvMap(b.climbRanks))}" oninput="updateSeasonBinding('climbRanks', this.value)" /></label>
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.35rem;">
+            <h3 style="margin:0;">Optional Ranked Tasks${scopeBadge('Season', false)}</h3>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="addSeasonRankedTask()">+ Add Ranked Task</button>
           </div>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Track zero, one, or multiple ranked tasks (e.g. Climb, Barge, Trap). Deleting a task removes its column and badge everywhere and unlocks its Form Builder fields.</p>
+          ${rankedTasksHtml}
         </div>
 
         <div class="card" style="margin-bottom:1rem;">
@@ -8739,7 +8942,6 @@ setInterval(() =>{
             <label style="font-size:0.82rem; margin:0;">Pit Can Score<select id="bind-pitCanScoreField" onchange="updateSeasonBinding('pitCanScoreField', this.value)">${buildMetricOptionsHtml('pit', b.pitCanScoreField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('pit', b.pitCapsField || '', ['multi', 'single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value<input type="text" list="dl-pitcaps-val" value="${escHtml(b.pitPrimaryCapValue || '')}" oninput="updateSeasonBinding('pitPrimaryCapValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Max ${escHtml(endLbl)}<select id="bind-pitMaxClimbField" onchange="updateSeasonBinding('pitMaxClimbField', this.value)">${buildMetricOptionsHtml('pit', b.pitMaxClimbField || '', ['single', 'text'])}</select></label>
           </div>
         </div>
       `;
@@ -8767,7 +8969,6 @@ setInterval(() =>{
     } else if (seasonActiveTab === 'leaderboard') {
       const hidden = new Set(Array.isArray(cfg.hiddenLeaderboardCols) ? cfg.hiddenLeaderboardCols : []);
       const bMap = {
-        maxClimb: { prop: 'endClimbField', types: ['single', 'text'] },
         reliability: { prop: 'problemsField', types: ['single', 'text'] },
         driveSkill: { prop: 'driverSkillField', types: _NUMERIC_METRIC_TYPES },
         speedAvg: { prop: 'speedField', types: [..._NUMERIC_METRIC_TYPES, 'single'] }
@@ -8783,6 +8984,7 @@ setInterval(() =>{
             : '<span class="badge badge-warn">Unbound</span>');
         const bindSpec = bMap[c.key];
         const isCustom = Boolean(c.isCustom);
+        const isTask = Boolean(c.isRankedTask);
         const bindingCellHtml = isCustom
           ? `<div style="display:flex; flex-wrap:wrap; gap:0.3rem; align-items:center;">
               <select data-col-key="${escHtml(c.key)}" onchange="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'field', this.value)" style="width:auto; max-width:170px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.4rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.field || '')}</select>
@@ -8794,18 +8996,24 @@ setInterval(() =>{
               </select>
               ${c.agg === 'pct' ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.matchValue || '')}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />` : ''}
             </div>`
-          : (bindSpec
-            ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" data-bind-prop="${escHtml(bindSpec.prop)}" onchange="updateSeasonBinding(this.dataset.bindProp, this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
-            : escHtml(info.sourceLabel));
+          : (isTask
+            ? `<select class="season-lb-bind" data-task-idx="${c.taskIdx}" onchange="updateSeasonRankedTask(Number(this.dataset.taskIdx), 'endField', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.task?.endField || '', ['single', 'text'])}</select>`
+            : (bindSpec
+              ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" data-bind-prop="${escHtml(bindSpec.prop)}" onchange="updateSeasonBinding(this.dataset.bindProp, this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
+              : escHtml(info.sourceLabel)));
         const labelCellHtml = isCustom
           ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.label || '')}" placeholder="Column name" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'label', this.value)" style="width:130px; margin:0; padding:0.25rem 0.4rem; font-size:0.82rem;" /> <span class="badge" style="font-size:0.68rem;">Custom</span>`
-          : `<strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span>`;
+          : (isTask
+            ? `<strong>${escHtml(lbl)}</strong> <span class="badge" style="font-size:0.68rem;">Task</span>`
+            : `<strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span>`);
         const isCore = c.key === 'num' || c.key === 'name';
         const actionBtn = isCore
           ? '<span class="muted" style="font-size:0.75rem;">Core</span>'
           : (isCustom
             ? `<button type="button" class="btn btn-secondary btn-sm" data-col-key="${escHtml(c.key)}" onclick="deleteSeasonCustomLeaderboardCol(this.dataset.colKey)">Delete</button>`
-            : '<span class="muted" style="font-size:0.75rem;">Built-in</span>');
+            : (isTask
+              ? `<button type="button" class="btn btn-secondary btn-sm" data-task-idx="${c.taskIdx}" onclick="deleteSeasonRankedTask(Number(this.dataset.taskIdx))">Delete</button>`
+              : '<span class="muted" style="font-size:0.75rem;">Built-in</span>'));
         return `
           <tr style="border-bottom:1px solid var(--border); ${isVisible ? '' : 'opacity:0.65;'}">
             <td style="padding:0.45rem 0.5rem;">${labelCellHtml}</td>
@@ -8848,14 +9056,17 @@ setInterval(() =>{
         </div>
       `;
     } else {
-      const endLblSim = getEndgameLabel(cfg);
-      const showAutoEndSim = isEndgameBound(cfg);
+      const simTaskInputs = getRankedTasks(cfg).map((t, idx) =>
+        String(t.autoField || '').trim()
+          ? `<label style="font-size:0.82rem; margin:0;">Auto ${escHtml(t.label || t.id)} Chance (0–1)<input type="number" min="0" max="1" step="0.05" value="${escHtml(t.simAutoChance ?? 0.25)}" oninput="updateSeasonRankedTask(${idx}, 'simAutoChance', this.value)" /></label>`
+          : ''
+      ).join('');
       bodyHtml = `
         <div class="card">
           <h3 style="margin-top:0;">Simulation Mode Tuning${scopeBadge('Season', false)}</h3>
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Ranges used when generating synthetic test matches in Sim Mode.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:0.65rem;">
-            ${showAutoEndSim ? `<label style="font-size:0.82rem; margin:0;">Auto ${escHtml(endLblSim)} Chance (0–1)<input type="number" min="0" max="1" step="0.05" value="${escHtml(sim.autoClimbChance ?? 0.25)}" oninput="updateSeasonSimVal('autoClimbChance', this.value)" /></label>` : ''}
+            ${simTaskInputs}
             <label style="font-size:0.82rem; margin:0;">Auto Primary Min<input type="number" min="0" value="${escHtml(sim.autoPrimaryMin ?? 0)}" oninput="updateSeasonSimVal('autoPrimaryMin', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Auto Primary Max<input type="number" min="0" value="${escHtml(sim.autoPrimaryMax ?? 30)}" oninput="updateSeasonSimVal('autoPrimaryMax', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Teleop Primary Min<input type="number" min="0" value="${escHtml(sim.telePrimaryMin ?? 0)}" oninput="updateSeasonSimVal('telePrimaryMin', this.value)" /></label>
