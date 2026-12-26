@@ -14,6 +14,21 @@ const SECURITY_HEADERS = {
 };
 const UTF8_ENCODER = new TextEncoder();
 const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+const FIELD_EDGE_CACHE_SECONDS = 3600;
+const FIELD_BROWSER_CACHE_SECONDS = 300;
+const FIELD_R2_MISS_BACKOFF_MS = 60_000;
+const FIELD_MISS_EDGE_CACHE_SECONDS = 60;
+const _fieldR2Backoff = new WeakMap();
+
+function etagMatches(ifNoneMatch, etag) {
+  if (!ifNoneMatch || !etag) return false;
+  const target = String(etag).trim();
+  const norm = v => v.replace(/^W\//i, '').trim();
+  return String(ifNoneMatch).split(',').some(part => {
+    const p = part.trim();
+    return p === '*' || p === target || norm(p) === norm(target);
+  });
+}
 
 function exceedsMaxBytes(str, max = MAX_DATA_JSON_BYTES) {
   return UTF8_ENCODER.encode(str).byteLength > max;
@@ -1903,8 +1918,87 @@ async function handleReset(request, url, env) {
   return jsonOk({ ok: true, message: 'All D1 scouting data deleted.' });
 }
 
+async function handleFieldImage(request, url, env, ctx) {
+  const isHead = request.method === 'HEAD';
+  const inm = request.headers.get('If-None-Match') || '';
+  const edgeCache = (typeof caches !== 'undefined' && caches && caches.default) ? caches.default : null;
+  const cacheKey = new Request(new URL('/assets/field.png', url.origin).toString(), { method: 'GET' });
+
+  const buildReply = (sourceRes, sourceHeaderOverride) => {
+    const headers = new Headers(sourceRes.headers);
+    Object.entries(SECURITY_HEADERS).forEach(([k, v]) => headers.set(k, v));
+    if (sourceHeaderOverride) headers.set('X-Field-Source', sourceHeaderOverride);
+    const etag = headers.get('ETag') || '';
+    if (sourceRes.status === 200 && etag && etagMatches(inm, etag)) {
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(isHead ? null : sourceRes.body, { status: sourceRes.status, headers });
+  };
+
+  if (edgeCache) {
+    try {
+      const cached = await edgeCache.match(cacheKey);
+      if (cached) {
+        const origSrc = cached.headers.get('X-Field-Source') || '';
+        const cacheSrc = origSrc === 'r2' ? 'r2-cache' : (origSrc === 'assets' ? 'assets-cache' : origSrc);
+        return buildReply(cached, cacheSrc || undefined);
+      }
+    } catch (cacheErr) {
+      console.warn('Edge cache match failed for field.png:', cacheErr);
+    }
+  }
+
+  const storeInEdgeCache = (res) => {
+    if (!edgeCache || !res || res.status !== 200) return;
+    const putPromise = Promise.resolve().then(() => edgeCache.put(cacheKey, res)).catch(err => {
+      console.warn('Edge cache put failed for field.png:', err);
+    });
+    if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(putPromise);
+  };
+
+  const bucket = env.ASSET_BUCKET;
+  const now = Date.now();
+  const backedOff = bucket && (_fieldR2Backoff.get(bucket) || 0) > now;
+  if (bucket && typeof bucket.get === 'function' && !backedOff) {
+    try {
+      const obj = await bucket.get('field.png');
+      if (obj) {
+        _fieldR2Backoff.delete(bucket);
+        const etag = obj.httpEtag || '';
+        const headers = {
+          ...SECURITY_HEADERS,
+          'Content-Type': obj.httpMetadata?.contentType || 'image/png',
+          'Cache-Control': `public, max-age=${FIELD_BROWSER_CACHE_SECONDS}, s-maxage=${FIELD_EDGE_CACHE_SECONDS}`,
+          'X-Field-Source': 'r2'
+        };
+        if (etag) headers['ETag'] = etag;
+        const fullRes = new Response(obj.body, { status: 200, headers });
+        storeInEdgeCache(fullRes.clone());
+        return buildReply(fullRes, 'r2');
+      }
+      _fieldR2Backoff.set(bucket, now + FIELD_R2_MISS_BACKOFF_MS);
+    } catch (r2Err) {
+      _fieldR2Backoff.set(bucket, now + FIELD_R2_MISS_BACKOFF_MS);
+      console.warn('ASSET_BUCKET read failed, falling back to assets:', r2Err);
+    }
+  }
+
+  const fallbackRes = await env.ASSETS.fetch(request);
+  if (fallbackRes.status === 200 || fallbackRes.status === 304) {
+    const out = withResponseHeaders(fallbackRes, {
+      'Cache-Control': `public, max-age=${FIELD_MISS_EDGE_CACHE_SECONDS}, s-maxage=${FIELD_MISS_EDGE_CACHE_SECONDS}`,
+      'X-Field-Source': 'assets'
+    });
+    if (out.status === 200 && !isHead) {
+      storeInEdgeCache(out.clone());
+    }
+    return out;
+  }
+  return withResponseHeaders(fallbackRes);
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const isApiPath = url.pathname === '/api' || url.pathname.startsWith('/api/');
     const isDisabled = String(env.SITE_ENABLED || '').trim().toLowerCase() === 'false';
@@ -1946,33 +2040,7 @@ export default {
       if (isApiPath) return jsonErr('API endpoint not found.', 404);
 
       if (url.pathname === '/assets/field.png' && (request.method === 'GET' || request.method === 'HEAD')) {
-        if (env.ASSET_BUCKET && typeof env.ASSET_BUCKET.get === 'function') {
-          try {
-            const obj = await env.ASSET_BUCKET.get('field.png');
-            if (obj) {
-              const etag = obj.httpEtag || '';
-              const inm = request.headers.get('If-None-Match') || '';
-              const headers = {
-                ...SECURITY_HEADERS,
-                'Content-Type': obj.httpMetadata?.contentType || 'image/png',
-                'Cache-Control': 'no-cache',
-                'X-Field-Source': 'r2'
-              };
-              if (etag) headers['ETag'] = etag;
-              if (etag && inm && inm.split(',').map(s => s.trim()).includes(etag)) {
-                return new Response(null, { status: 304, headers });
-              }
-              return new Response(request.method === 'HEAD' ? null : obj.body, { status: 200, headers });
-            }
-          } catch (r2Err) {
-            console.warn('ASSET_BUCKET read failed, falling back to assets:', r2Err);
-          }
-        }
-        const fallbackRes = await env.ASSETS.fetch(request);
-        if (fallbackRes.status === 200 || fallbackRes.status === 304) {
-          return withResponseHeaders(fallbackRes, { 'Cache-Control': 'no-cache', 'X-Field-Source': 'assets' });
-        }
-        return withResponseHeaders(fallbackRes);
+        return await handleFieldImage(request, url, env, ctx);
       }
 
       const assetRes = await env.ASSETS.fetch(request);
