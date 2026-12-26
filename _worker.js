@@ -18,7 +18,9 @@ const FIELD_EDGE_CACHE_SECONDS = 300;
 const FIELD_BROWSER_CACHE_SECONDS = 300;
 const FIELD_R2_MISS_BACKOFF_MS = 60_000;
 const FIELD_MISS_EDGE_CACHE_SECONDS = 60;
+const FIELD_MAX_MEMORY_BYTES = 4 * 1024 * 1024;
 const _fieldR2Backoff = new WeakMap();
+const _fieldR2InFlight = new WeakMap();
 
 function etagMatches(ifNoneMatch, etag) {
   if (!ifNoneMatch || !etag) return false;
@@ -1891,6 +1893,19 @@ async function handleD1Stats(request, env) {
   return jsonOk({ ok: true, counts });
 }
 
+function cancelResponseBody(res) {
+  try {
+    if (res && res.body && typeof res.body.cancel === 'function') {
+      Promise.resolve(res.body.cancel()).catch(() => {});
+    }
+  } catch (_) {}
+}
+
+function sanitizeImageContentType(raw) {
+  const ct = String(raw || '').split(';')[0].trim().toLowerCase();
+  return /^image\/[a-z0-9.+-]+$/i.test(ct) ? ct : 'image/png';
+}
+
 async function handleR2Status(request, url, env) {
   if (request.method !== 'GET') return jsonErr('Method not allowed.', 405);
   const { email: caller, error: authErr } = await requireDbAndAuth(request, env);
@@ -1916,6 +1931,7 @@ async function handleR2Status(request, url, env) {
         contentType = cached.headers.get('Content-Type') || '';
         etag = cached.headers.get('ETag') || '';
         cacheControl = cached.headers.get('Cache-Control') || '';
+        cancelResponseBody(cached);
       }
     } catch (_) {}
   }
@@ -1967,7 +1983,8 @@ async function handleFieldImage(request, url, env, ctx) {
   const isHead = request.method === 'HEAD';
   const inm = request.headers.get('If-None-Match') || '';
   const edgeCache = (typeof caches !== 'undefined' && caches && caches.default) ? caches.default : null;
-  const cacheKey = new Request(new URL('/assets/field.png', url.origin).toString(), { method: 'GET' });
+  const canonicalUrl = new URL('/assets/field.png', url.origin).toString();
+  const cacheKey = new Request(canonicalUrl, { method: 'GET' });
 
   const buildReply = (sourceRes, sourceHeaderOverride) => {
     const headers = new Headers(sourceRes.headers);
@@ -1975,9 +1992,14 @@ async function handleFieldImage(request, url, env, ctx) {
     if (sourceHeaderOverride) headers.set('X-Field-Source', sourceHeaderOverride);
     const etag = headers.get('ETag') || '';
     if (sourceRes.status === 200 && etag && etagMatches(inm, etag)) {
+      cancelResponseBody(sourceRes);
       return new Response(null, { status: 304, headers });
     }
-    return new Response(isHead ? null : sourceRes.body, { status: sourceRes.status, headers });
+    if (isHead) {
+      cancelResponseBody(sourceRes);
+      return new Response(null, { status: sourceRes.status, headers });
+    }
+    return new Response(sourceRes.body, { status: sourceRes.status, headers });
   };
 
   if (edgeCache) {
@@ -2005,39 +2027,80 @@ async function handleFieldImage(request, url, env, ctx) {
   const now = Date.now();
   const backedOff = bucket && (_fieldR2Backoff.get(bucket) || 0) > now;
   if (bucket && typeof bucket.get === 'function' && !backedOff) {
-    try {
-      const obj = await bucket.get('field.png');
-      if (obj) {
-        _fieldR2Backoff.delete(bucket);
-        const etag = obj.httpEtag || '';
-        const headers = {
-          ...SECURITY_HEADERS,
-          'Content-Type': obj.httpMetadata?.contentType || 'image/png',
-          'Cache-Control': `public, max-age=${FIELD_BROWSER_CACHE_SECONDS}, s-maxage=${FIELD_EDGE_CACHE_SECONDS}`,
-          'X-Field-Source': 'r2'
-        };
-        if (etag) headers['ETag'] = etag;
-        const fullRes = new Response(obj.body, { status: 200, headers });
+    let inFlight = _fieldR2InFlight.get(bucket);
+    const isLeader = !inFlight;
+    if (isLeader) {
+      inFlight = (async () => {
+        try {
+          const obj = await bucket.get('field.png');
+          if (!obj) {
+            _fieldR2Backoff.set(bucket, Date.now() + FIELD_R2_MISS_BACKOFF_MS);
+            return { hit: false };
+          }
+          const ct = sanitizeImageContentType(obj.httpMetadata?.contentType);
+          const etag = obj.httpEtag || '';
+          const baseHeaders = {
+            ...SECURITY_HEADERS,
+            'Content-Type': ct,
+            'Cache-Control': `public, max-age=${FIELD_BROWSER_CACHE_SECONDS}, s-maxage=${FIELD_EDGE_CACHE_SECONDS}`,
+            'X-Field-Source': 'r2'
+          };
+          if (etag) baseHeaders['ETag'] = etag;
+          const tooBigForBuffer = typeof obj.size === 'number' && obj.size > FIELD_MAX_MEMORY_BYTES;
+          if (!tooBigForBuffer) {
+            const bytes = typeof obj.arrayBuffer === 'function'
+              ? await obj.arrayBuffer()
+              : await new Response(obj.body).arrayBuffer();
+            if (!bytes || bytes.byteLength === 0) {
+              console.warn('ASSET_BUCKET field.png is empty (0 bytes), falling back to assets.');
+              _fieldR2Backoff.set(bucket, Date.now() + FIELD_R2_MISS_BACKOFF_MS);
+              return { hit: false };
+            }
+            _fieldR2Backoff.delete(bucket);
+            baseHeaders['Content-Length'] = String(bytes.byteLength);
+            storeInEdgeCache(new Response(bytes, { status: 200, headers: baseHeaders }));
+            return { hit: true, bytes, headers: baseHeaders };
+          }
+          _fieldR2Backoff.delete(bucket);
+          if (typeof obj.size === 'number') baseHeaders['Content-Length'] = String(obj.size);
+          return { hit: true, streamBody: obj.body, streamClaimed: false, headers: baseHeaders };
+        } catch (r2Err) {
+          _fieldR2Backoff.set(bucket, Date.now() + FIELD_R2_MISS_BACKOFF_MS);
+          console.warn('ASSET_BUCKET read failed, falling back to assets:', r2Err);
+          return { hit: false };
+        } finally {
+          if (_fieldR2InFlight.get(bucket) === inFlight) _fieldR2InFlight.delete(bucket);
+        }
+      })();
+      _fieldR2InFlight.set(bucket, inFlight);
+    }
+
+    const r2Result = await inFlight;
+    if (r2Result && r2Result.hit) {
+      if (r2Result.bytes) {
+        const res = new Response(r2Result.bytes, { status: 200, headers: r2Result.headers });
+        return buildReply(res, isLeader ? 'r2' : 'r2-cache');
+      }
+      if (r2Result.streamBody && !r2Result.streamClaimed) {
+        r2Result.streamClaimed = true;
+        const fullRes = new Response(r2Result.streamBody, { status: 200, headers: r2Result.headers });
         storeInEdgeCache(fullRes.clone());
         return buildReply(fullRes, 'r2');
       }
-      _fieldR2Backoff.set(bucket, now + FIELD_R2_MISS_BACKOFF_MS);
-    } catch (r2Err) {
-      _fieldR2Backoff.set(bucket, now + FIELD_R2_MISS_BACKOFF_MS);
-      console.warn('ASSET_BUCKET read failed, falling back to assets:', r2Err);
     }
   }
 
-  const fallbackRes = await env.ASSETS.fetch(request);
-  if (fallbackRes.status === 200 || fallbackRes.status === 304) {
-    const out = withResponseHeaders(fallbackRes, {
-      'Cache-Control': `public, max-age=${FIELD_MISS_EDGE_CACHE_SECONDS}, s-maxage=${FIELD_MISS_EDGE_CACHE_SECONDS}`,
-      'X-Field-Source': 'assets'
-    });
-    if (out.status === 200 && !isHead) {
-      storeInEdgeCache(out.clone());
-    }
-    return out;
+  const fallbackRes = await env.ASSETS.fetch(cacheKey);
+  if (fallbackRes.status === 200) {
+    const cleanHeaders = new Headers(fallbackRes.headers);
+    cleanHeaders.delete('Set-Cookie');
+    cleanHeaders.delete('Vary');
+    Object.entries(SECURITY_HEADERS).forEach(([k, v]) => cleanHeaders.set(k, v));
+    cleanHeaders.set('Cache-Control', `public, max-age=${FIELD_MISS_EDGE_CACHE_SECONDS}, s-maxage=${FIELD_MISS_EDGE_CACHE_SECONDS}`);
+    cleanHeaders.set('X-Field-Source', 'assets');
+    const out = new Response(fallbackRes.body, { status: 200, headers: cleanHeaders });
+    storeInEdgeCache(out.clone());
+    return buildReply(out, 'assets');
   }
   return withResponseHeaders(fallbackRes);
 }

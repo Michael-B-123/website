@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v65';
+const CACHE = 'frc806-v66';
 const FETCH_TIMEOUT_MS = 4000;
 const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js', '/js/config.js', '/js/analytics.js', '/js/admin.js'];
 const NON_CORE_ASSETS = [
@@ -12,11 +12,13 @@ const NON_CORE_ASSETS = [
 const IMAGE_RE = /\.(png|svg|ico|webp)$/i;
 const CODE_RE = /\.(html|js|css|json)$/i;
 const NON_HTML_EXT_RE = /\.(js|css|json|png|svg|ico|webp|woff2)$/i;
+let _fieldRevalidateInFlight = null;
 
 function isCacheableResponse(res, pathname) {
   if (!res || res.status !== 200 || res.type !== 'basic' || res.redirected) return false;
   const ct = (res.headers.get('content-type') || '').toLowerCase();
   if (NON_HTML_EXT_RE.test(pathname) && ct.includes('text/html')) return false;
+  if (IMAGE_RE.test(pathname) && ct && !ct.startsWith('image/')) return false;
   return true;
 }
 
@@ -34,6 +36,7 @@ function isBadNetworkResponse(res, pathname, isNav = false) {
   }
   const ct = (res.headers.get('content-type') || '').toLowerCase();
   if (NON_HTML_EXT_RE.test(pathname) && ct.includes('text/html')) return true;
+  if (!isNav && IMAGE_RE.test(pathname) && ct && !ct.startsWith('image/')) return true;
   return false;
 }
 
@@ -84,15 +87,15 @@ async function matchFromCache(request, isNav) {
   return null;
 }
 
-function putInCache(event, pathname, res) {
-  if (!isCacheableResponse(res, pathname)) return;
+function putInCache(event, pathname, res, attachWaitUntil = true) {
+  if (!isCacheableResponse(res, pathname)) return Promise.resolve();
   const clone = res.clone();
   const isRoot = pathname === '/' || pathname === '/index.html';
   let hasSearch = false;
   try {
-    hasSearch = Boolean(new URL(event.request.url).search);
+    hasSearch = Boolean(event?.request?.url && new URL(event.request.url).search);
   } catch (_) {}
-  const cacheKey = hasSearch ? event.request : pathname;
+  const cacheKey = (pathname === '/assets/field.png' || !hasSearch) ? pathname : event.request;
   const putPromise = caches.open(CACHE).then(async c => {
     if (isRoot) {
       await c.put('/', clone.clone());
@@ -101,7 +104,10 @@ function putInCache(event, pathname, res) {
       await c.put(cacheKey, clone);
     }
   }).catch(() => {});
-  if (event.waitUntil) event.waitUntil(putPromise);
+  if (attachWaitUntil && event && typeof event.waitUntil === 'function') {
+    try { event.waitUntil(putPromise); } catch (_) {}
+  }
+  return putPromise;
 }
 
 async function fetchAndCacheAsset(cache, asset) {
@@ -168,29 +174,41 @@ self.addEventListener('fetch', e => {
 
   if (isImage && !isNav) {
     const isFieldImage = url.pathname === '/assets/field.png';
+    let bgPromise = null;
+    const cacheLookup = matchFromCache(e.request, false);
+    if (isFieldImage && !(self.navigator && self.navigator.onLine === false)) {
+      bgPromise = cacheLookup.then(cached => {
+        if (!cached) return;
+        if (_fieldRevalidateInFlight) return _fieldRevalidateInFlight;
+        const headers = {};
+        const cachedEtag = cached.headers ? (cached.headers.get('ETag') || '').trim() : '';
+        if (cachedEtag) headers['If-None-Match'] = cachedEtag;
+        const revalidateOpts = {
+          cache: 'no-cache',
+          credentials: 'same-origin',
+          ...(Object.keys(headers).length ? { headers } : {})
+        };
+        const p = fetchWithTimeout('/assets/field.png', revalidateOpts).then(res => {
+          if (!res || res.status !== 200 || isBadNetworkResponse(res, '/assets/field.png', false)) return;
+          const nextEtag = res.headers ? (res.headers.get('ETag') || '').trim() : '';
+          if (cachedEtag && nextEtag && cachedEtag === nextEtag) return;
+          return putInCache(e, '/assets/field.png', res, false);
+        }).catch(() => {}).finally(() => {
+          if (_fieldRevalidateInFlight === p) _fieldRevalidateInFlight = null;
+        });
+        _fieldRevalidateInFlight = p;
+        return p;
+      }).catch(() => {});
+      if (typeof e.waitUntil === 'function') e.waitUntil(bgPromise);
+    }
     e.respondWith(
-      matchFromCache(e.request, false).then(cached => {
-        if (cached) {
-          if (isFieldImage && !(self.navigator && self.navigator.onLine === false)) {
-            const headers = {};
-            const cachedEtag = cached.headers ? cached.headers.get('ETag') : '';
-            if (cachedEtag) headers['If-None-Match'] = cachedEtag;
-            const revalidateOpts = {
-              cache: 'no-cache',
-              credentials: 'same-origin',
-              ...(Object.keys(headers).length ? { headers } : {})
-            };
-            const revalidatePromise = fetchWithTimeout(e.request, revalidateOpts).then(res => {
-              if (res && res.status === 200 && !isBadNetworkResponse(res, url.pathname, false)) {
-                putInCache(e, url.pathname, res);
-              }
-            }).catch(() => {});
-            if (e.waitUntil) e.waitUntil(revalidatePromise);
+      cacheLookup.then(cached => {
+        if (cached) return cached;
+        const target = isFieldImage ? '/assets/field.png' : e.request;
+        return fetchWithTimeout(target, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
+          if (res && !isBadNetworkResponse(res, url.pathname, false)) {
+            putInCache(e, url.pathname, res, true);
           }
-          return cached;
-        }
-        return fetchWithTimeout(e.request, { cache: 'no-cache', credentials: 'same-origin' }).then(res => {
-          putInCache(e, url.pathname, res);
           return res;
         }).catch(() => offlineResponse());
       }).catch(() => offlineResponse())

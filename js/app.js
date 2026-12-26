@@ -1412,14 +1412,17 @@ renderScoutingData();
 
 
 // --- Field Map Helper (R2 primary via /assets/field.png, Pages asset fallback) ---
-  const FIELD_GOAL_RATIO = 770 / 370;
   const rebuiltFieldImg = new Image();
+  let rebuiltFieldImgError = false;
   rebuiltFieldImg.src = '/assets/field.png';
 
   function fitFieldCanvasToImage(c) {
     if (!c || !rebuiltFieldImg.complete || !(rebuiltFieldImg.naturalWidth > 0) || !(rebuiltFieldImg.naturalHeight > 0)) return;
     if (!c.dataset.goalW) c.dataset.goalW = String(c.width || 770);
     if (!c.dataset.goalH) c.dataset.goalH = String(c.height || 370);
+    if (!c.dataset.goalMaxW && c.style.maxWidth && /^\d+(\.\d+)?px$/i.test(c.style.maxWidth.trim())) {
+      c.dataset.goalMaxW = String(parseFloat(c.style.maxWidth));
+    }
     const goalW = Number(c.dataset.goalW) || 770;
     const goalH = Number(c.dataset.goalH) || 370;
     const natW = rebuiltFieldImg.naturalWidth;
@@ -1436,13 +1439,20 @@ renderScoutingData();
     if (c.style.aspectRatio !== desiredRatio) {
       c.style.aspectRatio = desiredRatio;
     }
+    if (c.dataset.goalMaxW) {
+      const baseMaxW = Number(c.dataset.goalMaxW);
+      if (Number.isFinite(baseMaxW) && baseMaxW > 0) {
+        const nextMaxW = fitW < goalW ? Math.max(120, Math.round(baseMaxW * (fitW / goalW))) : baseMaxW;
+        if (c.style.maxWidth !== `${nextMaxW}px`) c.style.maxWidth = `${nextMaxW}px`;
+      }
+    }
     if (c.style.height && c.style.height !== 'auto') {
       c.style.height = 'auto';
     }
   }
 
-  rebuiltFieldImg.onload = () =>{
-    document.querySelectorAll('#custom-scouting-metrics canvas, #custom-pit-metrics canvas').forEach(c => {
+  function redrawAllFieldCanvases() {
+    document.querySelectorAll('canvas.field-draw-canvas').forEach(c => {
       drawRebuiltField(c);
       if (Array.isArray(c._strokes) && c._strokes.length && typeof drawStrokeList === 'function') {
         drawStrokeList(c.getContext('2d'), c._strokes, c.width, c.height, { color: '#f97316', lineWidth: 4, dotRadius: 2 });
@@ -1452,6 +1462,15 @@ renderScoutingData();
     if (sel && typeof drawHeatmap === 'function') drawHeatmap(sel.value);
     if (typeof renderMatchAutoOverlay === 'function') renderMatchAutoOverlay();
     if (typeof redrawPitOverlay === 'function') redrawPitOverlay();
+  }
+
+  rebuiltFieldImg.onload = () => {
+    rebuiltFieldImgError = false;
+    redrawAllFieldCanvases();
+  };
+  rebuiltFieldImg.onerror = () => {
+    rebuiltFieldImgError = true;
+    redrawAllFieldCanvases();
   };
 
   function drawRebuiltField(c) {
@@ -1459,14 +1478,15 @@ renderScoutingData();
     const ctx = c.getContext('2d');
     const w = c.width, h = c.height;
     ctx.clearRect(0, 0, w, h);
-    if (rebuiltFieldImg.complete && rebuiltFieldImg.naturalWidth >0) {
+    if (rebuiltFieldImg.complete && rebuiltFieldImg.naturalWidth > 0) {
       ctx.drawImage(rebuiltFieldImg, 0, 0, w, h);
     } else {
       ctx.fillStyle = '#0d131d';
       ctx.fillRect(0, 0, w, h);
       ctx.fillStyle = '#94a3b8';
       ctx.font = '11px sans-serif';
-      ctx.fillText(`Loading ${getActiveSeasonConfig().label || 'Field'} Image...`, 14, h / 2);
+      const label = getActiveSeasonConfig().label || 'Field';
+      ctx.fillText(rebuiltFieldImgError ? `${label} image unavailable offline.` : `Loading ${label} Image...`, 14, h / 2);
     }
   }
 
