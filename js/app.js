@@ -2067,8 +2067,10 @@ renderScoutingData();
   const _scoutingEtags = { scout: {}, pit: {} };
   let isPollingScoutingData = false;
   let _pollAuthFailCount = 0;
+  const LIVE_POLL_VIEWS = ['scoutdata', 'leaderboard', 'insights', 'picklist', 'comparison', 'pitdisplay'];
   async function pollD1ScoutingData() {
     if (document.hidden || !isLoggedIn || !navigator.onLine || simMode || authSessionExpired || isSyncingOfflineQueue || isPollingScoutingData) return;
+    if (!LIVE_POLL_VIEWS.some(v => isViewActive(v))) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
     if (!ev) return;
     const startSeq = _scoutingDataMutationSeq;

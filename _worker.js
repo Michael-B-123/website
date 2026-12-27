@@ -811,6 +811,33 @@ function resolveDataJson(body, { required = false, fallbackObj = null } = {}) {
   return { dataJson, error: null };
 }
 
+function dataVersionKey(table, eventKey) {
+  const ev = String(eventKey || '').trim().toLowerCase();
+  return ev ? `data_ver_${table}_${ev}` : `data_ver_${table}_all`;
+}
+
+async function getDataVersion(db, table, eventKey) {
+  try {
+    const row = await db.prepare('SELECT value FROM app_settings WHERE key = ?').bind(dataVersionKey(table, eventKey)).first();
+    return (row && typeof row.value === 'string' && row.value) ? row.value : '0';
+  } catch (_) {
+    return '0';
+  }
+}
+
+async function bumpDataVersion(db, table, eventKey) {
+  const next = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const stmts = [
+    db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind(dataVersionKey(table, ''), next)
+  ];
+  if (eventKey && String(eventKey).trim()) {
+    stmts.push(
+      db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind(dataVersionKey(table, eventKey), next)
+    );
+  }
+  await db.batch(stmts);
+}
+
 async function deleteOwnedRow(table, url, email, env, label) {
   const id = parsePositiveIntId(url.searchParams.get('id'));
   if (id === null) return jsonErr('Valid positive numeric ?id= parameter is required.', 400);
@@ -827,6 +854,7 @@ async function deleteOwnedRow(table, url, email, env, label) {
     ? await env.DB.prepare(`DELETE FROM ${table} WHERE id = ?`).bind(id).run()
     : await env.DB.prepare(`DELETE FROM ${table} WHERE id = ? AND LOWER(scout_email) = ?`).bind(id, email).run();
   if (!info.meta?.changes) return jsonErr('Entry not found.', 404);
+  await bumpDataVersion(env.DB, table, existing.event_key);
   return jsonOk({ ok: true });
 }
 
@@ -850,6 +878,7 @@ async function updateEntryData(table, request, email, env) {
     ? await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ?`).bind(dataJson, id).run()
     : await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ? AND LOWER(scout_email) = ?`).bind(dataJson, id, email).run();
   if (!info.meta?.changes) return jsonErr('Entry not found.', 404);
+  await bumpDataVersion(env.DB, table, existing.event_key);
   return jsonOk({ ok: true });
 }
 
@@ -1237,12 +1266,8 @@ async function handleEntryCollection(request, url, env, config) {
   if (request.method === 'GET') {
     const ev = (url.searchParams.get('event') || '').trim();
     if (ev && !validateEventKey(ev)) return jsonErr('Invalid event_key format.', 400);
-    const stmt = ev
-      ? env.DB.prepare(config.selectSql + ' WHERE LOWER(t.event_key) = LOWER(?) ORDER BY t.id DESC').bind(ev)
-      : env.DB.prepare(config.selectSql + ' ORDER BY t.id DESC');
-    const { results } = await stmt.all();
-    const payloadStr = JSON.stringify({ ok: true, results: results || [] });
-    const etag = computeWeakEtag(payloadStr);
+    const ver = await getDataVersion(env.DB, config.table, ev);
+    const etag = `W/"v-${ver}"`;
     const normEtag = etag.replace(/^W\//i, '');
     const ifNoneMatch = (request.headers.get('If-None-Match') || '').trim();
     const etagMatched = ifNoneMatch && ifNoneMatch.split(',').some(tok => {
@@ -1252,6 +1277,11 @@ async function handleEntryCollection(request, url, env, config) {
     if (etagMatched) {
       return new Response(null, { status: 304, headers: { ...SECURITY_HEADERS, 'ETag': etag, 'Cache-Control': 'private, no-cache' } });
     }
+    const stmt = ev
+      ? env.DB.prepare(config.selectSql + ' WHERE LOWER(t.event_key) = LOWER(?) ORDER BY t.id DESC').bind(ev)
+      : env.DB.prepare(config.selectSql + ' ORDER BY t.id DESC');
+    const { results } = await stmt.all();
+    const payloadStr = JSON.stringify({ ok: true, results: results || [] });
     return new Response(payloadStr, {
       status: 200,
       headers: { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'private, no-cache', 'ETag': etag }
@@ -1359,6 +1389,7 @@ async function handleEntryCollection(request, url, env, config) {
         }
         throw err;
       }
+      await bumpDataVersion(env.DB, 'scouting_matches', eventKey);
       return jsonOk({ ok: true, id: info.meta?.last_row_id || null, submission_id: submissionId || undefined }, 201);
     }
 
@@ -1387,6 +1418,7 @@ async function handleEntryCollection(request, url, env, config) {
       }
       throw err;
     }
+    await bumpDataVersion(env.DB, 'pit_reports', eventKey);
     return jsonOk({ ok: true, id: info.meta?.last_row_id || null, submission_id: submissionId || undefined }, 201);
   }
   if (request.method === 'PUT') return updateEntryData(config.table, request, email, env);
@@ -2107,7 +2139,13 @@ async function handleReset(request, url, env) {
     await env.DB.batch([
       env.DB.prepare('DELETE FROM scouting_matches WHERE LOWER(event_key) = LOWER(?)').bind(ev),
       env.DB.prepare('DELETE FROM pit_reports WHERE LOWER(event_key) = LOWER(?)').bind(ev),
-      env.DB.prepare('DELETE FROM app_settings WHERE LOWER(key) = LOWER(?)').bind('picklist_picked_' + ev)
+      env.DB.prepare('DELETE FROM app_settings WHERE LOWER(key) = LOWER(?)').bind('picklist_picked_' + ev),
+      env.DB.prepare('DELETE FROM app_settings WHERE LOWER(key) = LOWER(?)').bind(dataVersionKey('scouting_matches', ev)),
+      env.DB.prepare('DELETE FROM app_settings WHERE LOWER(key) = LOWER(?)').bind(dataVersionKey('pit_reports', ev))
+    ]);
+    await Promise.all([
+      bumpDataVersion(env.DB, 'scouting_matches', ''),
+      bumpDataVersion(env.DB, 'pit_reports', '')
     ]);
     return jsonOk({ ok: true, deletedEvent: ev });
   }
@@ -2115,7 +2153,8 @@ async function handleReset(request, url, env) {
     env.DB.prepare('DELETE FROM scouting_matches'),
     env.DB.prepare('DELETE FROM pit_reports'),
     env.DB.prepare('DELETE FROM scout_schedule'),
-    env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'picklist\\_picked\\_%' ESCAPE '\\'")
+    env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'picklist\\_picked\\_%' ESCAPE '\\'"),
+    env.DB.prepare("DELETE FROM app_settings WHERE key LIKE 'data\\_ver\\_%' ESCAPE '\\'")
   ]);
   return jsonOk({ ok: true, message: 'All D1 scouting data deleted.' });
 }
