@@ -38,7 +38,7 @@
     tbaCoprKeys: {
       auto: ['Hub Auto Fuel Count', 'autoTowerPoints'],
       teleop: ['Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'endgameTowerPoints'],
-      general: ['rp']
+      general: ['totalTowerPoints', 'rp']
     },
     picklistSeasonal: {
       defScoreCutoff: -5,

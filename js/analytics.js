@@ -2751,15 +2751,20 @@ setInterval(() =>{
     const coprs = entry?.coprs || {};
     const fmt = v => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
     const coprCfg = (typeof getActiveSeasonConfig === 'function' ? getActiveSeasonConfig()?.tbaCoprKeys : null) || {};
-    const coprKeys = [...new Set([
-      ...(Array.isArray(coprCfg.auto) ? coprCfg.auto : []),
-      ...(Array.isArray(coprCfg.teleop) ? coprCfg.teleop : []),
-      ...(Array.isArray(coprCfg.general) ? coprCfg.general : [])
-    ].map(k => String(k || '').trim()).filter(Boolean))];
-    const coprItems = coprKeys
-      .filter(k => coprs[k] && Number.isFinite(coprs[k][tKey]))
-      .map(k => `<span class="badge">${escHtml(k)}: ${fmt(coprs[k][tKey])}</span>`)
-      .join(' ');
+    const buildCoprRow = (label, rawKeys) => {
+      const keys = [...new Set((Array.isArray(rawKeys) ? rawKeys : []).map(k => String(k || '').trim()).filter(Boolean))];
+      const badges = keys
+        .filter(k => coprs[k] && Number.isFinite(coprs[k][tKey]))
+        .map(k => `<span class="badge">${escHtml(k)}: ${fmt(coprs[k][tKey])}</span>`)
+        .join(' ');
+      if (!badges) return '';
+      return `<div style="display:flex; gap:0.35rem; flex-wrap:wrap; align-items:center; font-size:0.78rem; margin-bottom:0.25rem;"><span class="muted" style="font-weight:600; min-width:3.4rem;">${escHtml(label)}:</span> ${badges}</div>`;
+    };
+    const autoCoprRow = buildCoprRow('Auto', coprCfg.auto);
+    const teleCoprRow = buildCoprRow('Teleop', coprCfg.teleop);
+    const genCoprRow = buildCoprRow('General', coprCfg.general);
+    const coprRowsHtml = autoCoprRow + teleCoprRow + genCoprRow;
+    const rpCopr = coprs?.rp?.[tKey];
 
     const errNotes = [];
     if (entry?.tbaError) errNotes.push('TBA error: ' + entry.tbaError);
@@ -2768,7 +2773,7 @@ setInterval(() =>{
       ? `<div style="color:var(--red); font-size:0.8rem; margin-top:0.35rem;">${escHtml(errNotes.join(' · '))}</div>`
       : '';
 
-    if (opr === undefined && dpr === undefined && !coprItems && !sb) {
+    if (opr === undefined && dpr === undefined && !coprRowsHtml && !sb) {
       if (errNotes.length) {
         curBox.innerHTML = `<span style="color:var(--red);">Unable to load official stats for Team ${escHtml(team)} at ${escHtml(ev)}.</span>${errHtml}`;
       } else {
@@ -2792,9 +2797,10 @@ setInterval(() =>{
       <span><strong>DPR:</strong> ${fmt(dpr)}</span>
       <span><strong>Def Score:</strong> ${fmt(defScore)}</span>
       <span><strong>CCWM:</strong> ${fmt(ccwm)}</span>
+      <span><strong>RP:</strong> ${fmt(rpCopr)}</span>
     </div>
     ${sbHtml}
-    ${coprItems ? `<div style="display:flex; gap:0.35rem; flex-wrap:wrap; margin-bottom:0.35rem;">${coprItems}</div>` : ''}
+    ${coprRowsHtml ? `<div style="margin-bottom:0.35rem;">${coprRowsHtml}</div>` : ''}
     ${errHtml}
     <div class="muted" style="font-size:0.76rem;">Cached for 5 mins • Last synced: ${escHtml(syncedAt)}</div>`;
   }
