@@ -1034,16 +1034,28 @@
       const teamSel = document.getElementById('matchTeamSelect');
       let team = teamSel.value;
       if (!matchVal || !posVal) { showFormMsg('match-msg', 'Please fill out Match Number, Position, and Team before submitting.', true); return; }
-      if (!matchVal.startsWith('PR') && !isOffline) {
-        if (!Object.keys(tbaMatchLookup).length) {
-          const tbaRes = await fetchTbaMatchesCached(activeEvent);
-          if (tbaRes.error) {
-            console.warn('Skipping TBA match validation for ' + activeEvent + ': ' + tbaRes.error);
+      if (!matchVal.startsWith('PR')) {
+        if (!isOffline) {
+          if (!Object.keys(tbaMatchLookup).length) {
+            const tbaRes = await fetchTbaMatchesCached(activeEvent);
+            if (tbaRes.error) {
+              console.warn('Skipping TBA match validation for ' + activeEvent + ': ' + tbaRes.error);
+            }
           }
-        }
-        if (Object.keys(tbaMatchLookup).length && !tbaMatchLookup[matchVal]) {
-          showFormMsg('match-msg', `Match "${matchVal}" does not exist in the TBA schedule for ${activeEvent}.`, true);
-          return;
+          if (Object.keys(tbaMatchLookup).length && !tbaMatchLookup[matchVal]) {
+            showFormMsg('match-msg', `Match "${matchVal}" does not exist in the TBA schedule for ${activeEvent}.`, true);
+            return;
+          }
+        } else {
+          if (!Object.keys(tbaMatchLookup).length && typeof hydrateTbaMatchLookupFromCache === 'function') {
+            hydrateTbaMatchLookupFromCache(activeEvent);
+          }
+          const lookupKeys = Object.keys(tbaMatchLookup);
+          const hasCachedQuals = lookupKeys.some(k => /^Q\d+$/.test(k));
+          if (/^Q\d+$/.test(matchVal) && hasCachedQuals && !tbaMatchLookup[matchVal]) {
+            showFormMsg('match-msg', `Match "${matchVal}" does not exist in the cached TBA schedule for ${activeEvent}.`, true);
+            return;
+          }
         }
       }
       if (!matchVal.startsWith('PR') && !Object.keys(tbaMatchLookup).length && typeof hydrateTbaMatchLookupFromCache === 'function') {
