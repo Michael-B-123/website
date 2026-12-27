@@ -862,7 +862,8 @@
     if (!tm.length) return null;
     const agg = col.agg || 'avg';
     if (agg === 'pct') {
-      const targetVal = String(col.matchValue || '').trim().toLowerCase();
+      const targetVals = String(col.matchValue || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+      const targetSet = targetVals.length ? new Set(targetVals) : null;
       let matches = 0;
       let total = 0;
       tm.forEach(m => {
@@ -873,18 +874,18 @@
           const clean = raw.map(x => String(x ?? '').trim().toLowerCase()).filter(Boolean);
           if (!clean.length) return;
           total++;
-          if (targetVal) {
-            if (clean.some(s => s === targetVal)) matches++;
+          if (targetSet) {
+            if (clean.some(s => targetSet.has(s))) matches++;
           } else {
             if (clean.some(s => s !== 'no' && s !== 'false' && s !== '0' && s !== 'none')) matches++;
           }
           return;
         }
         total++;
-        if (targetVal) {
-          if (String(raw).trim().toLowerCase() === targetVal) matches++;
+        const s = String(raw).trim().toLowerCase();
+        if (targetSet) {
+          if (targetSet.has(s)) matches++;
         } else {
-          const s = String(raw).trim().toLowerCase();
           if (s && s !== 'no' && s !== 'false' && s !== '0' && s !== 'none') matches++;
         }
       });

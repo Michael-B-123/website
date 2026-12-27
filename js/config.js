@@ -618,6 +618,33 @@
     if (prop === 'agg' || prop === 'field') renderSeasonConfig();
     refreshDependentViews();
   }
+  function toggleSeasonCustomLeaderboardMatchValue(key, optVal, checked) {
+    const cfg = getActiveSeasonConfig();
+    const col = (Array.isArray(cfg.customLeaderboardCols) ? cfg.customLeaderboardCols : []).find(c => c && c.key === key);
+    if (!col) return;
+    const cur = String(col.matchValue || '').split(',').map(s => s.trim()).filter(Boolean);
+    const set = new Set(cur);
+    if (checked) set.add(optVal);
+    else set.delete(optVal);
+    updateSeasonCustomLeaderboardCol(key, 'matchValue', [...set].join(', '));
+  }
+  function buildCustomColMatchValueHtml(col) {
+    const curCsv = String(col?.matchValue ?? '');
+    const opts = getFieldOptions('match', col?.field || '');
+    if (!opts.length) {
+      return `<input type="text" data-col-key="${escHtml(col.key)}" value="${escHtml(curCsv)}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />`;
+    }
+    const selected = curCsv.split(',').map(s => s.trim()).filter(Boolean);
+    const selSet = new Set(selected);
+    const allOpts = [...new Set([...opts, ...selected])];
+    return `<div data-col-match-multi="${escHtml(col.key)}" style="display:flex; flex-wrap:wrap; gap:0.25rem; align-items:center; padding:0.2rem 0.35rem; background:var(--bg); border:1px solid var(--border); border-radius:6px;">`
+      + allOpts.map(o => {
+        const isChecked = selSet.has(o);
+        const isLegacy = !opts.includes(o);
+        return `<label style="display:inline-flex; align-items:center; gap:0.25rem; margin:0; font-size:0.75rem; font-weight:500; color:var(--text); background:var(--surface-2); border:1px solid var(--border); border-radius:5px; padding:0.15rem 0.4rem; cursor:pointer;"><input type="checkbox" value="${escHtml(o)}" ${isChecked ? 'checked' : ''} data-col-key="${escHtml(col.key)}" onchange="toggleSeasonCustomLeaderboardMatchValue(this.dataset.colKey, this.value, this.checked)" style="width:auto; margin:0;" /><span>${escHtml(o)}${isLegacy ? ' (custom)' : ''}</span></label>`;
+      }).join('')
+      + `</div>`;
+  }
   function deleteSeasonCustomLeaderboardCol(key) {
     const cfg = getActiveSeasonConfig();
     if (Array.isArray(cfg.customLeaderboardCols)) {
@@ -1199,7 +1226,7 @@
                 <option value="sum" ${c.agg === 'sum' ? 'selected' : ''}>Sum</option>
                 <option value="pct" ${c.agg === 'pct' ? 'selected' : ''}>% Match</option>
               </select>
-              ${c.agg === 'pct' ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.matchValue || '')}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />` : ''}
+              ${c.agg === 'pct' ? buildCustomColMatchValueHtml(c) : ''}
             </div>`
           : (isTask
             ? escHtml(`Ranked Task (${c.task?.label || c.task?.id || 'Task'})`)
