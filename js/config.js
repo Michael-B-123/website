@@ -1234,7 +1234,7 @@
               ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" data-bind-prop="${escHtml(bindSpec.prop)}" onchange="updateSeasonBinding(this.dataset.bindProp, this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
               : escHtml(info.sourceLabel)));
         const labelCellHtml = isCustom
-          ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.label || '')}" placeholder="Column name" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'label', this.value)" style="width:130px; margin:0; padding:0.25rem 0.4rem; font-size:0.82rem;" /> <span class="badge" style="font-size:0.68rem;">Custom</span>`
+          ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.label || '')}" placeholder="Column name" oninput="this.style.width = Math.max(8, Math.min(28, (this.value || this.placeholder).length + 2)) + 'ch'; updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'label', this.value)" style="width:${Math.max(8, Math.min(28, ((c.label || 'Column name').length + 2)))}ch; min-width:8ch; max-width:28ch; margin:0; padding:0.25rem 0.4rem; font-size:0.82rem;" /> <span class="badge" style="font-size:0.68rem;">Custom</span>`
           : `<strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span>`;
         const isCore = c.key === 'num' || c.key === 'name';
         const actionBtn = isCore
