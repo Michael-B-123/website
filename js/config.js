@@ -1172,9 +1172,6 @@
         const bindSpec = bMap[c.key];
         const isCustom = Boolean(c.isCustom);
         const isTask = Boolean(c.isRankedTask);
-        const taskAutoNote = (isTask && !c.task?.endField && c.task?.autoField)
-          ? `<small class="muted" style="display:block; margin-top:0.15rem;">Auto: ${escHtml(c.task.autoField)}</small>`
-          : '';
         const bindingCellHtml = isCustom
           ? `<div style="display:flex; flex-wrap:wrap; gap:0.3rem; align-items:center;">
               <select data-col-key="${escHtml(c.key)}" onchange="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'field', this.value)" style="width:auto; max-width:170px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.4rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.field || '')}</select>
@@ -1187,15 +1184,13 @@
               ${c.agg === 'pct' ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.matchValue || '')}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />` : ''}
             </div>`
           : (isTask
-            ? `<div><select class="season-lb-bind" data-task-idx="${c.taskIdx}" onchange="updateSeasonRankedTask(Number(this.dataset.taskIdx), 'endField', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.task?.endField || '', ['single', 'text'])}</select>${taskAutoNote}</div>`
+            ? `<select class="season-lb-bind" data-task-idx="${c.taskIdx}" onchange="updateSeasonRankedTask(Number(this.dataset.taskIdx), 'endField', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.task?.endField || '', ['single', 'text'])}</select>`
             : (bindSpec
               ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" data-bind-prop="${escHtml(bindSpec.prop)}" onchange="updateSeasonBinding(this.dataset.bindProp, this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
               : escHtml(info.sourceLabel)));
         const labelCellHtml = isCustom
           ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.label || '')}" placeholder="Column name" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'label', this.value)" style="width:130px; margin:0; padding:0.25rem 0.4rem; font-size:0.82rem;" /> <span class="badge" style="font-size:0.68rem;">Custom</span>`
-          : (isTask
-            ? `<strong>${escHtml(lbl)}</strong> <span class="badge" style="font-size:0.68rem;">Task</span>`
-            : `<strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span>`);
+          : `<strong>${escHtml(lbl)}</strong> <span class="muted" style="font-size:0.75rem;">(${escHtml(c.key)})</span>`;
         const isCore = c.key === 'num' || c.key === 'name';
         const actionBtn = isCore
           ? '<span class="muted" style="font-size:0.75rem;">Core</span>'
