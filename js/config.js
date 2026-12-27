@@ -88,6 +88,24 @@
     });
     return out;
   }
+  function rankedTaskColKey(id) {
+    const raw = String(id || '').trim();
+    if (!raw) return '';
+    const camel = raw
+      .split(/[_-]+/)
+      .filter(Boolean)
+      .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+      .join('');
+    return camel ? `task${camel}` : '';
+  }
+  function mapLegacyLeaderboardColKey(rawKey, hasClimbTask) {
+    const k = String(rawKey || '').trim();
+    if (!k) return '';
+    if (k === 'maxClimb') return hasClimbTask ? 'taskClimb' : '';
+    const m = /^task_([a-zA-Z0-9_-]+)$/.exec(k);
+    if (m) return rankedTaskColKey(m[1]);
+    return k;
+  }
   function normalizeRankedTask(t, idx) {
     if (!t || typeof t !== 'object' || Array.isArray(t)) return null;
     const rawId = String(t.id || `task_${idx + 1}`).trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
@@ -202,8 +220,7 @@
     if (Array.isArray(raw.hiddenLeaderboardCols)) {
       const hasClimbTask = base.rankedTasks.some(t => t && t.id === 'climb');
       const mapped = raw.hiddenLeaderboardCols
-        .map(k => String(k || '').trim())
-        .map(k => (k === 'maxClimb' ? (hasClimbTask ? 'task_climb' : '') : k))
+        .map(k => mapLegacyLeaderboardColKey(k, hasClimbTask))
         .filter(k => k && !_SEASON_FORBIDDEN_KEYS.has(k));
       base.hiddenLeaderboardCols = [...new Set(mapped)];
     }
@@ -832,12 +849,13 @@
     const cfg = getActiveSeasonConfig();
     if (!Array.isArray(cfg.rankedTasks) || !cfg.rankedTasks[idx]) return;
     const [removed] = cfg.rankedTasks.splice(idx, 1);
-    const colKey = removed?.id ? `task_${removed.id}` : '';
+    const colKey = removed?.id ? rankedTaskColKey(removed.id) : '';
+    const legacyColKey = removed?.id ? `task_${removed.id}` : '';
     if (colKey) {
       if (Array.isArray(cfg.hiddenLeaderboardCols)) {
-        cfg.hiddenLeaderboardCols = cfg.hiddenLeaderboardCols.filter(k => k !== colKey);
+        cfg.hiddenLeaderboardCols = cfg.hiddenLeaderboardCols.filter(k => k !== colKey && k !== legacyColKey);
       }
-      leaderboardColOrder = leaderboardColOrder.filter(k => k !== colKey);
+      leaderboardColOrder = leaderboardColOrder.filter(k => k !== colKey && k !== legacyColKey);
     }
     applyLeaderboardColOrder();
     markSeasonConfigDirty(true);

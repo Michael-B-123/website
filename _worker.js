@@ -365,7 +365,7 @@ async function extractAccessEmail(request, env) {
   return (await resolveAccessAuth(request, env)).email;
 }
 
-const D1_SCHEMA_VERSION = 3; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
+const D1_SCHEMA_VERSION = 4; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
 const schemaReady = new WeakSet();
 
 async function runD1MigrationsIfNeeded(db) {
@@ -579,6 +579,64 @@ async function runD1MigrationsIfNeeded(db) {
       } catch (err) {
         migrationOk = false;
         console.warn('D1 v3 season_configs migration skipped due to JSON parse error:', err);
+      }
+    }
+  }
+
+  if (currentVer < 4) {
+    // Migrate legacy 'maxClimb' and 'task_<id>' leaderboard column keys to camelCase (e.g. 'taskClimb').
+    const toCamelTaskKey = (rawKey, hasClimb) => {
+      const k = String(rawKey || '').trim();
+      if (!k) return '';
+      if (k === 'maxClimb') return hasClimb ? 'taskClimb' : '';
+      const m = /^task_([a-zA-Z0-9_-]+)$/.exec(k);
+      if (!m) return k;
+      const camel = m[1].split(/[_-]+/).filter(Boolean).map(p => p.charAt(0).toUpperCase() + p.slice(1)).join('');
+      return camel ? `task${camel}` : '';
+    };
+    let anySeasonHasClimb = false;
+    const scRow = await db.prepare("SELECT value FROM app_settings WHERE key = 'season_configs'").first();
+    if (scRow && typeof scRow.value === 'string' && scRow.value.trim()) {
+      try {
+        const scObj = JSON.parse(scRow.value);
+        if (scObj && typeof scObj === 'object' && !Array.isArray(scObj)) {
+          let changed = false;
+          for (const cfg of Object.values(scObj)) {
+            if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+            const hasClimb = Array.isArray(cfg.rankedTasks) && cfg.rankedTasks.some(t => t && t.id === 'climb');
+            if (hasClimb) anySeasonHasClimb = true;
+            if (Array.isArray(cfg.hiddenLeaderboardCols)) {
+              const mapped = [...new Set(cfg.hiddenLeaderboardCols.map(k => toCamelTaskKey(k, hasClimb)).filter(Boolean))];
+              if (JSON.stringify(mapped) !== JSON.stringify(cfg.hiddenLeaderboardCols)) {
+                cfg.hiddenLeaderboardCols = mapped;
+                changed = true;
+              }
+            }
+          }
+          if (changed) {
+            await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('season_configs', ?)")
+              .bind(JSON.stringify(scObj)).run();
+          }
+        }
+      } catch (err) {
+        migrationOk = false;
+        console.warn('D1 v4 season_configs migration skipped due to JSON parse error:', err);
+      }
+    }
+    const lbRow = await db.prepare("SELECT value FROM app_settings WHERE key = 'leaderboard_cols'").first();
+    if (lbRow && typeof lbRow.value === 'string' && lbRow.value.trim()) {
+      try {
+        const lbCols = JSON.parse(lbRow.value);
+        if (Array.isArray(lbCols)) {
+          const mapped = [...new Set(lbCols.map(k => toCamelTaskKey(k, anySeasonHasClimb)).filter(Boolean))];
+          if (JSON.stringify(mapped) !== JSON.stringify(lbCols)) {
+            await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('leaderboard_cols', ?)")
+              .bind(JSON.stringify(mapped)).run();
+          }
+        }
+      } catch (err) {
+        migrationOk = false;
+        console.warn('D1 v4 leaderboard_cols migration skipped due to JSON parse error:', err);
       }
     }
   }

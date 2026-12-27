@@ -824,7 +824,7 @@
   let leaderboardColOrder = LEADERBOARD_COLS_META.map(c =>c.key);
   function getRankedTaskLeaderboardCols(cfg) {
     return getRankedTasks(cfg).map((t, idx) => ({
-      key: `task_${t.id}`,
+      key: typeof rankedTaskColKey === 'function' ? rankedTaskColKey(t.id) : `task${String(t.id || '').replace(/^./, c => c.toUpperCase())}`,
       label: `Max ${t.label || t.id}`,
       taskId: t.id,
       taskIdx: idx,
@@ -916,7 +916,9 @@
     const next = [];
     const srcList = Array.isArray(order) ? order : leaderboardColOrder;
     srcList.forEach(rawK => {
-      const k = rawK === 'maxClimb' ? 'task_climb' : rawK;
+      const k = typeof mapLegacyLeaderboardColKey === 'function'
+        ? mapLegacyLeaderboardColKey(rawK, true)
+        : (rawK === 'maxClimb' ? 'taskClimb' : rawK);
       if (valid.has(k) && !seen.has(k)) { seen.add(k); next.push(k); }
     });
     activeMeta.forEach(c => { if (!seen.has(c.key)) { seen.add(c.key); next.push(c.key); } });
