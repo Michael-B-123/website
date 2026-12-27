@@ -947,11 +947,11 @@ function extractUpstreamError(parsed, label, status) {
   return fallback;
 }
 
-async function proxyJsonApi({ apiKey, requireKey = true, missingMsg, url, headers = {}, label, cacheControl, fresh = false }) {
+async function proxyJsonApi({ apiKey, requireKey = true, missingMsg, url, headers = {}, label, cacheControl, fresh = false, timeoutMs = 10000 }) {
   const trimmedKey = typeof apiKey === 'string' ? apiKey.trim() : '';
   if (requireKey && !trimmedKey) return jsonErr(missingMsg, 503, { code: 'MISSING_API_KEY' });
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 10000);
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let res;
   let text;
   try {
@@ -968,7 +968,8 @@ async function proxyJsonApi({ apiKey, requireKey = true, missingMsg, url, header
     }
     text = await res.text();
   } catch (err) {
-    const reason = err && err.name === 'AbortError' ? 'timed out after 10s' : (err?.message || 'network error');
+    const secs = Math.max(1, Math.round(timeoutMs / 1000));
+    const reason = err && err.name === 'AbortError' ? `timed out after ${secs}s` : (err?.message || 'network error');
     return jsonErr(`${label} upstream request failed (${reason}).`, 502);
   } finally {
     clearTimeout(timer);
@@ -1049,6 +1050,8 @@ async function handleNexus(url, env) {
   });
 }
 
+let _statboticsDownUntil = 0;
+
 async function handleStatbotics(url) {
   const rawEvent = url.searchParams.get('event');
   const rawEndpoint = url.searchParams.get('endpoint');
@@ -1057,17 +1060,27 @@ async function handleStatbotics(url) {
   const event = rawEvent.trim().toLowerCase();
   if (!validateEventKey(event)) return jsonErr('Invalid Statbotics event key format.', 400);
   if (!['team_events', 'matches'].includes(endpoint)) return jsonErr('Invalid Statbotics endpoint.', 400);
+  const fresh = url.searchParams.has('test') || url.searchParams.has('fresh');
+  if (!fresh && Date.now() < _statboticsDownUntil) {
+    return jsonErr('Statbotics temporarily unavailable (cooling down after recent failure).', 502);
+  }
   const sbUrl = endpoint === 'matches'
     ? `https://api.statbotics.io/v3/matches?event=${encodeURIComponent(event)}&limit=1000`
     : `https://api.statbotics.io/v3/team_events?event=${encodeURIComponent(event)}&limit=1000`;
-  const fresh = url.searchParams.has('test') || url.searchParams.has('fresh');
-  return proxyJsonApi({
+  const resp = await proxyJsonApi({
     requireKey: false,
     url: sbUrl,
     label: 'Statbotics',
     cacheControl: fresh ? 'no-store' : 'private, max-age=60',
-    fresh
+    fresh,
+    timeoutMs: 3000
   });
+  if (resp.ok || resp.status < 500) {
+    _statboticsDownUntil = 0;
+  } else {
+    _statboticsDownUntil = Date.now() + 60000;
+  }
+  return resp;
 }
 
 async function getLockedEventsList(db) {

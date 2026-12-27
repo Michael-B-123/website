@@ -1960,11 +1960,18 @@ setInterval(() =>{
     if (needStats && typeof loadTBAInsightsForTeam === 'function') {
       tasks.push(loadTBAInsightsForTeam(Boolean(forceRefresh), { skipMatches: needTbaMatches }).catch(() => {}));
     }
-    if (needSbMatches) {
+    if (needSbMatches && (forceRefresh || Date.now() >= _statboticsCooldownUntil)) {
+      const sbCtrl = new AbortController();
+      const sbTimer = setTimeout(() => sbCtrl.abort(), 4000);
       tasks.push(
-        fetch('/api/statbotics?event=' + encodeURIComponent(ev) + '&endpoint=matches' + (forceRefresh ? '&fresh=1' : ''), { credentials: 'same-origin', ...(forceRefresh ? { cache: 'no-store' } : {}) })
+        fetch('/api/statbotics?event=' + encodeURIComponent(ev) + '&endpoint=matches' + (forceRefresh ? '&fresh=1' : ''), { credentials: 'same-origin', signal: sbCtrl.signal, ...(forceRefresh ? { cache: 'no-store' } : {}) })
           .then(async sbRes => {
-            if (!sbRes.ok || mySeq !== matchScheduleSeq) return;
+            if (!sbRes.ok) {
+              if (sbRes.status >= 500) _statboticsCooldownUntil = Date.now() + 120000;
+              return;
+            }
+            _statboticsCooldownUntil = 0;
+            if (mySeq !== matchScheduleSeq) return;
             const sbList = await sbRes.json().catch(() => null);
             if (mySeq !== matchScheduleSeq) return;
             const sbMap = {};
@@ -1972,7 +1979,8 @@ setInterval(() =>{
             sbMatchesCache[ev] = sbMap;
             tbaCacheMeta[ev] = { ...(tbaCacheMeta[ev] || {}), sbMatchesAt: Date.now() };
           })
-          .catch(() => {})
+          .catch(() => { _statboticsCooldownUntil = Date.now() + 120000; })
+          .finally(() => clearTimeout(sbTimer))
       );
     }
     if (tasks.length) await Promise.all(tasks);
@@ -2604,6 +2612,7 @@ setInterval(() =>{
     });
   }
 
+  let _statboticsCooldownUntil = 0;
   async function loadTBAInsightsForTeam(forceRefresh, opts) {
     const mySeq = ++tbaInsightsSeq;
     const box = document.getElementById('insights-tba-box');
@@ -2625,27 +2634,41 @@ setInterval(() =>{
       const fOpts = forceRefresh ? { credentials: 'same-origin', cache: 'no-store' } : { credentials: 'same-origin' };
       const meta = tbaCacheMeta[ev] || {};
       const needMatches = !(opts && opts.skipMatches) && (!tbaMatchesCache[ev] || !meta.hasVideos || !isTbaCacheFresh(meta.matchesAt) || forceRefresh);
-      const fetchPart = async url => {
+      const fetchPart = async (url, timeoutMs = 0) => {
+        let ctrl = null;
+        let timer = null;
         try {
-          const res = await fetch(url, fOpts);
+          const optsToUse = timeoutMs > 0 ? { ...fOpts, signal: (ctrl = new AbortController()).signal } : fOpts;
+          if (timeoutMs > 0) timer = setTimeout(() => ctrl.abort(), timeoutMs);
+          const res = await fetch(url, optsToUse);
           const json = await res.json().catch(() => null);
           if (!res.ok) {
             return { ok: false, status: res.status, data: null, error: json?.error || json?.Error || ('HTTP ' + res.status) };
           }
           return { ok: true, status: res.status, data: json, error: '' };
         } catch (err) {
-          return { ok: false, status: 0, data: null, error: err?.message || 'Network error' };
+          const msg = err && err.name === 'AbortError' ? `Timed out after ${Math.round(timeoutMs / 1000)}s` : (err?.message || 'Network error');
+          return { ok: false, status: 0, data: null, error: msg };
+        } finally {
+          if (timer) clearTimeout(timer);
         }
       };
+      const skipSb = !forceRefresh && Date.now() < _statboticsCooldownUntil;
       const [oprsP, coprsP, rankP, sbP, matchesP] = await Promise.all([
         fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=oprs' + qsFresh),
         fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=coprs' + qsFresh),
         fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=rankings' + qsFresh),
-        fetchPart('/api/statbotics?event=' + encodeURIComponent(ev) + qsFresh),
+        skipSb
+          ? Promise.resolve({ ok: false, status: 503, data: null, error: 'Temporarily skipped (recent timeout/outage)' })
+          : fetchPart('/api/statbotics?event=' + encodeURIComponent(ev) + qsFresh, 4000),
         needMatches
           ? fetchPart('/api/tba?event=' + encodeURIComponent(ev) + '&endpoint=matches' + qsFresh)
           : Promise.resolve(null)
       ]);
+      if (!skipSb) {
+        if (sbP.ok || sbP.status === 404) _statboticsCooldownUntil = 0;
+        else if (sbP.status === 0 || sbP.status >= 500) _statboticsCooldownUntil = Date.now() + 120000;
+      }
       // Race guard: discard stale fetch if event switched or newer request superseded this one
       if (mySeq !== tbaInsightsSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
       if (matchesP && matchesP.ok && Array.isArray(matchesP.data)) {
