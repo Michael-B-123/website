@@ -1489,10 +1489,18 @@ function renderScoutingData() {
     (!simMode && (e?.id === null || e?.id === undefined))
   );
   const queuedBadge = e => isEntryQueued(e) ? ` <span class="badge badge-warn" style="margin-left:0.35rem; font-size:0.7rem;">Queued</span>` : '';
+  const hasTbaLookup = typeof tbaMatchLookup === 'object' && tbaMatchLookup && Object.keys(tbaMatchLookup).length > 0;
+  const notInTbaBadge = e => {
+    if (simMode || !hasTbaLookup) return '';
+    const norm = typeof normalizeMatchLabel === 'function' ? normalizeMatchLabel(e?.match) : String(e?.match || '').trim().toUpperCase();
+    if (!norm || norm.startsWith('PR')) return '';
+    if (Object.hasOwn(tbaMatchLookup, norm)) return '';
+    return ` <span class="badge badge-warn" style="margin-left:0.35rem; font-size:0.7rem;" title="Match not found in loaded TBA schedule — check for a typo">Not in TBA</span>`;
+  };
   if (mt) mt.innerHTML = matchEntries.map((e, i) =>{
     const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">Edit</button>` : '';
     const delBtn = canDeleteEntry(e) ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button>` : '';
-    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong>${queuedBadge(e)}</td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}${delBtn}</td></tr>` +
+    return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong>${queuedBadge(e)}${notInTbaBadge(e)}</td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}${delBtn}</td></tr>` +
            `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No match entries yet.</td></tr>';
   if (pt) pt.innerHTML = pitEntries.map((e, i) =>{
