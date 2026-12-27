@@ -686,11 +686,38 @@
   async function checkCloudflareAccess(isManualRetry) {
     const statusEl = document.getElementById('auth-status-msg');
     const errEl = document.getElementById('auth-error-msg');
-    if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
+    const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+
+    if (lsGetJson('frc806_pending_cf_logout', false)) {
+      if (!offlineNow) {
+        lsRemove('frc806_pending_cf_logout');
+        window.location.replace('/cdn-cgi/access/logout');
+        return;
+      }
+      if (statusEl) {
+        statusEl.textContent = 'Signed out locally while offline. Reconnect to the internet and reload to sign out of Cloudflare Access completely.';
+      }
+      if (errEl) {
+        errEl.style.display = 'none';
+        errEl.textContent = '';
+      }
+      return;
+    }
+
+    if (offlineNow && isManualRetry) {
+      if (statusEl) statusEl.textContent = 'Unable to verify Cloudflare Access session while offline.';
+      if (errEl) {
+        errEl.innerHTML = 'You appear to be offline. Reconnect to the internet, then click <strong>Retry Session Check</strong> or reload.';
+        errEl.style.display = 'block';
+      }
+      return;
+    }
+
+    if (errEl && !isManualRetry) { errEl.style.display = 'none'; errEl.textContent = ''; }
     if (statusEl) statusEl.textContent = 'Checking Cloudflare Access session...';
 
     const cachedUser = lsGetJson('frc806_cached_user', null);
-    if (typeof navigator !== 'undefined' && navigator.onLine === false && cachedUser && cachedUser.email && !isManualRetry) {
+    if (offlineNow && cachedUser && cachedUser.email && !isManualRetry) {
       applyAuthenticatedSession({ ...cachedUser, _fromCache: true });
       return;
     }
@@ -793,6 +820,7 @@
     isCachedOfflineSession = false;
     authSessionExpired = false;
     if (offlineNow) {
+      lsSetJson('frc806_pending_cf_logout', true);
       const mainNav = document.getElementById('mainNav');
       if (mainNav) mainNav.style.display = 'none';
       document.querySelectorAll('.auth-only').forEach(el => { el.style.display = 'none'; });
@@ -802,11 +830,12 @@
       });
       switchView('login');
       const statusEl = document.getElementById('auth-status-msg');
-      if (statusEl) statusEl.textContent = 'Signed out locally while offline. Reconnect to the internet and reload to sign in with Cloudflare Access.';
+      if (statusEl) statusEl.textContent = 'Signed out locally while offline. Reconnect to the internet and reload to sign out of Cloudflare Access completely.';
       const errEl = document.getElementById('auth-error-msg');
       if (errEl) { errEl.style.display = 'none'; errEl.textContent = ''; }
       return;
     }
+    lsRemove('frc806_pending_cf_logout');
     window.location.href = '/cdn-cgi/access/logout';
   }
 
@@ -2662,6 +2691,11 @@ renderScoutingData();
   });
   window.addEventListener('online', () =>{
     updateNetworkStatus(false);
+    if (!isLoggedIn && lsGetJson('frc806_pending_cf_logout', false)) {
+      lsRemove('frc806_pending_cf_logout');
+      window.location.replace('/cdn-cgi/access/logout');
+      return;
+    }
     if (isLoggedIn && !authSessionExpired) syncOfflineQueue();
   });
   document.addEventListener('visibilitychange', () =>{
