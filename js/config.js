@@ -1202,7 +1202,7 @@
               ${c.agg === 'pct' ? `<input type="text" data-col-key="${escHtml(c.key)}" value="${escHtml(c.matchValue || '')}" placeholder="value (e.g. Yes)" oninput="updateSeasonCustomLeaderboardCol(this.dataset.colKey, 'matchValue', this.value)" style="width:110px; margin:0; padding:0.25rem 0.4rem; font-size:0.8rem;" />` : ''}
             </div>`
           : (isTask
-            ? `<select class="season-lb-bind" data-task-idx="${c.taskIdx}" onchange="updateSeasonRankedTask(Number(this.dataset.taskIdx), 'endField', this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', c.task?.endField || '', ['single', 'text'])}</select>`
+            ? escHtml(`Ranked Task (${c.task?.label || c.task?.id || 'Task'})`)
             : (bindSpec
               ? `<select class="season-lb-bind" data-col-key="${escHtml(c.key)}" data-bind-prop="${escHtml(bindSpec.prop)}" onchange="updateSeasonBinding(this.dataset.bindProp, this.value); renderSeasonConfig();" style="width:auto; max-width:210px; margin:0; padding:0.25rem 1.85rem 0.25rem 0.45rem; font-size:0.8rem;">${buildMetricOptionsHtml('match', b[bindSpec.prop] || '', bindSpec.types)}</select>`
               : escHtml(info.sourceLabel)));
