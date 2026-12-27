@@ -37,7 +37,8 @@
     ],
     tbaCoprKeys: {
       auto: ['Hub Auto Fuel Count', 'autoTowerPoints'],
-      teleop: ['Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'endgameTowerPoints']
+      teleop: ['Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'endgameTowerPoints'],
+      general: ['rp']
     },
     picklistSeasonal: {
       defScoreCutoff: -5,
@@ -205,6 +206,7 @@
       base.tbaCoprKeys = { ...base.tbaCoprKeys, ...sanitizeObjMap(raw.tbaCoprKeys) };
       if (Array.isArray(raw.tbaCoprKeys.auto)) base.tbaCoprKeys.auto = raw.tbaCoprKeys.auto.map(k => String(k || '').trim()).filter(Boolean);
       if (Array.isArray(raw.tbaCoprKeys.teleop)) base.tbaCoprKeys.teleop = raw.tbaCoprKeys.teleop.map(k => String(k || '').trim()).filter(Boolean);
+      if (Array.isArray(raw.tbaCoprKeys.general)) base.tbaCoprKeys.general = raw.tbaCoprKeys.general.map(k => String(k || '').trim()).filter(Boolean);
     }
     delete base.tbaCoprKeys.totalTowerFallback;
     delete base.tbaCoprKeys.autoTowerSubtract;
@@ -896,8 +898,8 @@
   }
   function updateSeasonCoprKey(prop, val) {
     const cfg = getActiveSeasonConfig();
-    if (!cfg.tbaCoprKeys) cfg.tbaCoprKeys = { auto: [], teleop: [] };
-    if (prop === 'auto' || prop === 'teleop') {
+    if (!cfg.tbaCoprKeys) cfg.tbaCoprKeys = { auto: [], teleop: [], general: [] };
+    if (prop === 'auto' || prop === 'teleop' || prop === 'general') {
       cfg.tbaCoprKeys[prop] = String(val || '').split(',').map(s => s.trim()).filter(Boolean);
     } else {
       cfg.tbaCoprKeys[prop] = String(val || '').trim();
@@ -1027,7 +1029,7 @@
     if (!root) return;
     const cfg = getActiveSeasonConfig();
     const b = cfg.bindings || {};
-    const copr = cfg.tbaCoprKeys || { auto: [], teleop: [] };
+    const copr = cfg.tbaCoprKeys || { auto: [], teleop: [], general: [] };
     const ps = cfg.picklistSeasonal || {};
     const sim = cfg.sim || {};
     const gt = getGlobalTuning();
@@ -1184,10 +1186,11 @@
       bodyHtml = `
         <div class="card" data-season-section="copr" style="margin-bottom:1rem;">
           <h3 style="margin:0 0 0.25rem 0;">Seasonal TBA COPR Keys</h3>
-          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Component OPR keys returned by The Blue Alliance for this game's Auto and Teleop split.</p>
+          <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Component OPR keys returned by The Blue Alliance. Auto and Teleop feed the phase split math; all three display as badges in Team Insights.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Auto COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.auto || []).join(', '))}" oninput="updateSeasonCoprKey('auto', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Teleop COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.teleop || []).join(', '))}" oninput="updateSeasonCoprKey('teleop', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">General COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.general || []).join(', '))}" oninput="updateSeasonCoprKey('general', this.value)" /></label>
           </div>
         </div>
         <div class="card" data-season-section="thresholds">

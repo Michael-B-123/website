@@ -2750,7 +2750,12 @@ setInterval(() =>{
     const sb = entry?.statbotics?.[String(team)] || null;
     const coprs = entry?.coprs || {};
     const fmt = v => (typeof v === 'number' && Number.isFinite(v)) ? v.toFixed(2) : '—';
-    const coprKeys = ['Hub Auto Fuel Count', 'Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'totalTowerPoints', 'rp'];
+    const coprCfg = (typeof getActiveSeasonConfig === 'function' ? getActiveSeasonConfig()?.tbaCoprKeys : null) || {};
+    const coprKeys = [...new Set([
+      ...(Array.isArray(coprCfg.auto) ? coprCfg.auto : []),
+      ...(Array.isArray(coprCfg.teleop) ? coprCfg.teleop : []),
+      ...(Array.isArray(coprCfg.general) ? coprCfg.general : [])
+    ].map(k => String(k || '').trim()).filter(Boolean))];
     const coprItems = coprKeys
       .filter(k => coprs[k] && Number.isFinite(coprs[k][tKey]))
       .map(k => `<span class="badge">${escHtml(k)}: ${fmt(coprs[k][tKey])}</span>`)
