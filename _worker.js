@@ -855,10 +855,10 @@ async function updateEntryData(table, request, email, env) {
 
 async function insertAuditRow(db, actor, action) {
   await db.batch([
-    db.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')"),
+    db.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-7 days')"),
     db.prepare('DELETE FROM audit_log WHERE id = (SELECT id FROM audit_log ORDER BY id DESC LIMIT 1) AND actor = ? AND action = ?').bind(actor, action),
     db.prepare('INSERT INTO audit_log (actor, action) VALUES (?, ?)').bind(actor, action),
-    db.prepare('DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 50)')
+    db.prepare('DELETE FROM audit_log WHERE id NOT IN (SELECT id FROM audit_log ORDER BY id DESC LIMIT 500)')
   ]);
 }
 
@@ -1559,8 +1559,8 @@ async function handleAudit(request, env) {
   if (authErr) return authErr;
   if (request.method === 'GET') {
     if (!(await isAdminEmail(caller, env))) return jsonErr('Admin access required.', 403);
-    await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-1 hour')").run();
-    const { results } = await env.DB.prepare('SELECT id, actor, action, created_at FROM audit_log ORDER BY id DESC LIMIT 50').all();
+    await env.DB.prepare("DELETE FROM audit_log WHERE created_at < datetime('now', '-7 days')").run();
+    const { results } = await env.DB.prepare('SELECT id, actor, action, created_at FROM audit_log ORDER BY id DESC LIMIT 500').all();
     return jsonOk({ ok: true, results: results || [] });
   }
   if (request.method === 'POST') {

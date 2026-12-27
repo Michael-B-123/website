@@ -1278,6 +1278,9 @@ async function deleteMatchEntry(i) {
   _scoutingDataMutationSeq++;
   const curIdx = matchEntries.indexOf(entry);
   if (curIdx !== -1) matchEntries.splice(curIdx, 1);
+  if (entry && entry.id && typeof logAudit === 'function') {
+    logAudit(`Deleted match entry ${entry.match || '?'} (Team ${entry.team || '?'})`);
+  }
   saveScoutingEventCache((document.getElementById('eventChooser')?.value || '').trim());
   rebuildTeamAutoHistory();
   refreshDependentViews();
@@ -1292,6 +1295,9 @@ async function deletePitEntry(i) {
   _scoutingDataMutationSeq++;
   const curIdx = pitEntries.indexOf(entry);
   if (curIdx !== -1) pitEntries.splice(curIdx, 1);
+  if (entry && entry.id && typeof logAudit === 'function') {
+    logAudit(`Deleted pit report (Team ${entry.team || '?'})`);
+  }
   saveScoutingEventCache((document.getElementById('eventChooser')?.value || '').trim());
   refreshDependentViews();
 }
@@ -1506,6 +1512,9 @@ async function saveEditedEntry(kind, idx, rowId) {
     }
     _scoutingDataMutationSeq++;
     entry.details = updated;
+    if (entry && entry.id && typeof logAudit === 'function') {
+      logAudit(kind === 'pit' ? `Edited pit report (Team ${entry.team || '?'})` : `Edited match entry ${entry.match || '?'} (Team ${entry.team || '?'})`);
+    }
     saveScoutingEventCache((entry.eventKey || document.getElementById('eventChooser')?.value || '').trim());
     if (kind === 'match') rebuildTeamAutoHistory();
     refreshDependentViews();

@@ -1762,6 +1762,7 @@ async function saveScoutingForm() {
         if (sectionErrors.length) failParts.push(...sectionErrors);
         const extraParts = [...failParts, ...notesParts];
         const hasErrors = mFail > 0 || pFail > 0 || lockedHit || sectionErrors.length > 0;
+        if (typeof logAudit === 'function') logAudit(`Restored JSON backup (${mOk} match, ${pOk} pit)`);
         if (msgEl) {
           msgEl.style.color = hasErrors ? 'var(--red)' : (mDup || pDup ? 'var(--yellow)' : 'var(--green)');
           msgEl.textContent = `Backup restore finished: ${mOk} match, ${pOk} pit uploaded` + (extraParts.length ? ` (${extraParts.join('; ')}).` : '.');
@@ -2409,6 +2410,7 @@ async function saveScoutingForm() {
       if (emailEl) emailEl.value = '';
       if (nameEl) nameEl.value = '';
       await loadAdminUsers();
+      if (typeof logAudit === 'function') logAudit(`Saved user ${email} (${role})`);
       if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Saved ' + email; }
     } catch (err) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '' + err.message; }
@@ -2457,6 +2459,7 @@ async function saveScoutingForm() {
         if (Number.isFinite(Number(res?.skipped))) totalSkipped += Number(res.skipped);
       }
       await loadAdminUsers();
+      if (typeof logAudit === 'function') logAudit(`Imported ${totalImported} user(s) from CSV`);
       if (msgEl) {
         msgEl.style.color = totalSkipped ? 'var(--yellow)' : 'var(--green)';
         msgEl.textContent = '✓ Imported ' + totalImported + ' user(s)' + (totalSkipped ? ' (' + totalSkipped + ' skipped)' : '') + '.';
@@ -2482,6 +2485,7 @@ async function saveScoutingForm() {
     try {
       await apiFetch('/api/users?email=' + encodeURIComponent(email), { method: 'DELETE' });
       await loadAdminUsers();
+      if (typeof logAudit === 'function') logAudit(`Removed user ${email}`);
       if (msgEl) { msgEl.style.color = 'var(--green)'; msgEl.textContent = '✓ Removed ' + email; }
     } catch (err) {
       if (msgEl) { msgEl.style.color = 'var(--red)'; msgEl.textContent = '' + err.message; }

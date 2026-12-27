@@ -985,6 +985,7 @@
         })
       });
       markSeasonConfigDirty(false);
+      if (typeof logAudit === 'function') logAudit(`Saved season config "${activeSeasonKey}"`);
       if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Saved season config "${activeSeasonKey}" to D1.`; }
       if (typeof renderScoutingMetrics === 'function') renderScoutingMetrics();
       refreshDependentViews();
@@ -1005,6 +1006,7 @@
         })
       });
       markGlobalConfigDirty(false);
+      if (typeof logAudit === 'function') logAudit('Saved global config');
       if (msg) { msg.style.color = 'var(--green)'; msg.textContent = 'Saved global config to D1.'; }
       if (typeof applyDefaultPicklistSliders === 'function') applyDefaultPicklistSliders();
       refreshDependentViews();
