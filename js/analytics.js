@@ -222,8 +222,6 @@
     const coprCfg = cfg.tbaCoprKeys || {};
     const autoKeys = Array.isArray(coprCfg.auto) ? coprCfg.auto : [];
     const teleKeys = Array.isArray(coprCfg.teleop) ? coprCfg.teleop : [];
-    const totTowerKey = coprCfg.totalTowerFallback || '';
-    const autoTowerSubKey = coprCfg.autoTowerSubtract || '';
     const activeEv = ev || (document.getElementById('eventChooser')?.value || '').trim();
     const coprs = tbaStatsCache[activeEv]?.coprs || {};
     const sb = tbaStatsCache[activeEv]?.statbotics?.[String(teamNum)] || null;
@@ -244,14 +242,7 @@
         const v = coprs[k]?.[tk];
         if (Number.isFinite(v)) { sum += v; hasAny = true; }
       });
-      const endTowerMissing = teleKeys.some(k => /endgame.*tower/i.test(k)) && teleKeys.every(k => !/endgame.*tower/i.test(k) || !Number.isFinite(coprs[k]?.[tk]));
-      if (hasAny) {
-        if (endTowerMissing && totTowerKey && Number.isFinite(coprs[totTowerKey]?.[tk])) {
-          const autoSub = (autoTowerSubKey && Number.isFinite(coprs[autoTowerSubKey]?.[tk])) ? coprs[autoTowerSubKey][tk] : 0;
-          sum += Math.max(0, coprs[totTowerKey][tk] - autoSub);
-        }
-        coprTele = sum;
-      }
+      if (hasAny) coprTele = sum;
     }
     const sbAuto = src !== 'tba_only' && Number.isFinite(sb?.auto) ? sb.auto : null;
     const sbTele = src !== 'tba_only' && Number.isFinite(sb?.teleop) ? sb.teleop + (Number.isFinite(sb?.endgame) ? sb.endgame : 0) : null;

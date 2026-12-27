@@ -394,7 +394,7 @@
     if (timer) clearTimeout(timer);
     if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) {
       const msg = 'Your Cloudflare Access session has expired. Please reload to sign in.';
-      if (!silent) showGlobalError(msg);
+      if (!silent && !authSessionExpired) showGlobalError(msg);
       const authErr = new Error(msg);
       authErr.status = res.status || 401;
       authErr.isAuthExpired = true;
@@ -446,6 +446,10 @@
       apiErr.status = res.status;
       apiErr.isApiJsonError = true;
       throw apiErr;
+    }
+    if (authSessionExpired) {
+      authSessionExpired = false;
+      updateNetworkStatus(!navigator.onLine);
     }
     return data;
   }
@@ -2024,6 +2028,7 @@ renderScoutingData();
   // --- Lightweight ETag Live Polling (30s interval when visible & online) ---
   const _scoutingEtags = { scout: {}, pit: {} };
   let isPollingScoutingData = false;
+  let _pollAuthFailCount = 0;
   async function pollD1ScoutingData() {
     if (document.hidden || !isLoggedIn || !navigator.onLine || simMode || authSessionExpired || isSyncingOfflineQueue || isPollingScoutingData) return;
     const ev = (document.getElementById('eventChooser')?.value || '').trim();
@@ -2037,10 +2042,14 @@ renderScoutingData();
         if (prev) headers['If-None-Match'] = prev;
         const res = await fetch(path + '?event=' + encodeURIComponent(ev), { headers, credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
         if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400) || res.status === 401) {
-          authSessionExpired = true;
-          updateNetworkStatus(isOffline);
+          _pollAuthFailCount++;
+          if (_pollAuthFailCount >= 2) {
+            authSessionExpired = true;
+            updateNetworkStatus(isOffline);
+          }
           return null;
         }
+        _pollAuthFailCount = 0;
         const nextEtag = res.headers.get('ETag');
         if (res.status === 304 || !res.ok) return null;
         const json = await res.json().catch(() => null);

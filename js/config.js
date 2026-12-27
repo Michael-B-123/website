@@ -37,9 +37,7 @@
     ],
     tbaCoprKeys: {
       auto: ['Hub Auto Fuel Count', 'autoTowerPoints'],
-      teleop: ['Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'endgameTowerPoints'],
-      totalTowerFallback: 'totalTowerPoints',
-      autoTowerSubtract: 'autoTowerPoints'
+      teleop: ['Hub Teleop Fuel Count', 'Hub Endgame Fuel Count', 'endgameTowerPoints']
     },
     picklistSeasonal: {
       defScoreCutoff: -5,
@@ -208,6 +206,8 @@
       if (Array.isArray(raw.tbaCoprKeys.auto)) base.tbaCoprKeys.auto = raw.tbaCoprKeys.auto.map(k => String(k || '').trim()).filter(Boolean);
       if (Array.isArray(raw.tbaCoprKeys.teleop)) base.tbaCoprKeys.teleop = raw.tbaCoprKeys.teleop.map(k => String(k || '').trim()).filter(Boolean);
     }
+    delete base.tbaCoprKeys.totalTowerFallback;
+    delete base.tbaCoprKeys.autoTowerSubtract;
     if (raw.picklistSeasonal && typeof raw.picklistSeasonal === 'object' && !Array.isArray(raw.picklistSeasonal)) {
       base.picklistSeasonal = { ...base.picklistSeasonal, ...sanitizeObjMap(raw.picklistSeasonal) };
     }
@@ -896,7 +896,7 @@
   }
   function updateSeasonCoprKey(prop, val) {
     const cfg = getActiveSeasonConfig();
-    if (!cfg.tbaCoprKeys) cfg.tbaCoprKeys = { auto: [], teleop: [], totalTowerFallback: '', autoTowerSubtract: '' };
+    if (!cfg.tbaCoprKeys) cfg.tbaCoprKeys = { auto: [], teleop: [] };
     if (prop === 'auto' || prop === 'teleop') {
       cfg.tbaCoprKeys[prop] = String(val || '').split(',').map(s => s.trim()).filter(Boolean);
     } else {
@@ -1027,7 +1027,7 @@
     if (!root) return;
     const cfg = getActiveSeasonConfig();
     const b = cfg.bindings || {};
-    const copr = cfg.tbaCoprKeys || { auto: [], teleop: [], totalTowerFallback: '', autoTowerSubtract: '' };
+    const copr = cfg.tbaCoprKeys || { auto: [], teleop: [] };
     const ps = cfg.picklistSeasonal || {};
     const sim = cfg.sim || {};
     const gt = getGlobalTuning();
@@ -1188,8 +1188,6 @@
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Auto COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.auto || []).join(', '))}" oninput="updateSeasonCoprKey('auto', this.value)" /></label>
             <label style="font-size:0.82rem; margin:0;">Teleop COPR Keys (comma-sep)<input type="text" value="${escHtml((copr.teleop || []).join(', '))}" oninput="updateSeasonCoprKey('teleop', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Total Tower Fallback Key<input type="text" value="${escHtml(copr.totalTowerFallback || '')}" oninput="updateSeasonCoprKey('totalTowerFallback', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Auto Tower Subtract Key<input type="text" value="${escHtml(copr.autoTowerSubtract || '')}" oninput="updateSeasonCoprKey('autoTowerSubtract', this.value)" /></label>
           </div>
         </div>
         <div class="card" data-season-section="thresholds">
@@ -1333,8 +1331,8 @@
         <div id="season-save-msg" class="muted" style="font-size:0.84rem; margin-bottom:0.65rem;"></div>
         <div style="display:flex; gap:0.4rem; flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('scoring')}" onclick="setSeasonConfigTab('scoring')">Scoring &amp; Bindings</button>
-          <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('tuning')}" onclick="setSeasonConfigTab('tuning')">TBA &amp; Thresholds</button>
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('leaderboard')}" onclick="setSeasonConfigTab('leaderboard')">Leaderboard Columns</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('tuning')}" onclick="setSeasonConfigTab('tuning')">TBA &amp; Thresholds</button>
           <button type="button" class="btn btn-secondary btn-sm" style="${tabBtnStyle('sim')}" onclick="setSeasonConfigTab('sim')">Simulation Tuning</button>
         </div>
       </div>

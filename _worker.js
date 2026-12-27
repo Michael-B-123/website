@@ -365,7 +365,7 @@ async function extractAccessEmail(request, env) {
   return (await resolveAccessAuth(request, env)).email;
 }
 
-const D1_SCHEMA_VERSION = 4; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
+const D1_SCHEMA_VERSION = 5; // Bump when obsolete D1 tables/columns/settings keys should be cleaned up on deploy.
 const schemaReady = new WeakSet();
 
 async function runD1MigrationsIfNeeded(db) {
@@ -637,6 +637,37 @@ async function runD1MigrationsIfNeeded(db) {
       } catch (err) {
         migrationOk = false;
         console.warn('D1 v4 leaderboard_cols migration skipped due to JSON parse error:', err);
+      }
+    }
+  }
+
+  if (currentVer < 5) {
+    // Remove obsolete 2026-specific tower fallback keys from season_configs[*].tbaCoprKeys.
+    const scRow = await db.prepare("SELECT value FROM app_settings WHERE key = 'season_configs'").first();
+    if (scRow && typeof scRow.value === 'string' && scRow.value.trim()) {
+      try {
+        const scObj = JSON.parse(scRow.value);
+        if (scObj && typeof scObj === 'object' && !Array.isArray(scObj)) {
+          let changed = false;
+          for (const cfg of Object.values(scObj)) {
+            if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) continue;
+            if (cfg.tbaCoprKeys && typeof cfg.tbaCoprKeys === 'object' && !Array.isArray(cfg.tbaCoprKeys)) {
+              for (const k of ['totalTowerFallback', 'autoTowerSubtract']) {
+                if (Object.prototype.hasOwnProperty.call(cfg.tbaCoprKeys, k)) {
+                  delete cfg.tbaCoprKeys[k];
+                  changed = true;
+                }
+              }
+            }
+          }
+          if (changed) {
+            await db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('season_configs', ?)")
+              .bind(JSON.stringify(scObj)).run();
+          }
+        }
+      } catch (err) {
+        migrationOk = false;
+        console.warn('D1 v5 season_configs migration skipped due to JSON parse error:', err);
       }
     }
   }
