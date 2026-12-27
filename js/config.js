@@ -461,7 +461,7 @@
     else set.delete(optVal);
     updateSeasonBinding(prop, [...set].join(', '));
   }
-  function buildBindingSingleSelectHtml(prop, target, fieldName, currentVal, fallbackPlaceholder = '') {
+  function buildBindingSingleSelectHtml(prop, target, fieldName, currentVal, fallbackPlaceholder = '', allowNone = true) {
     const cur = String(currentVal ?? '').trim();
     const opts = getFieldOptions(target, fieldName);
     if (!opts.length) {
@@ -469,7 +469,7 @@
     }
     const items = [...opts];
     const hasLegacy = cur && !items.includes(cur);
-    const optionsHtml = `<option value="">None</option>`
+    const optionsHtml = (allowNone ? `<option value="">None</option>` : '')
       + items.map(o => `<option value="${escHtml(o)}" ${o === cur ? 'selected' : ''}>${escHtml(o)}</option>`).join('')
       + (hasLegacy ? `<option value="${escHtml(cur)}" selected>${escHtml(cur)} (custom)</option>` : '');
     return `<select id="bind-val-${escHtml(prop)}" onchange="updateSeasonBinding('${escHtml(prop)}', this.value)">${optionsHtml}</select>`;
@@ -1092,7 +1092,7 @@
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that metric gracefully.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.problemsField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value${buildBindingSingleSelectHtml('problemsYesValue', 'match', b.problemsField, b.problemsYesValue || 'Yes', 'Yes')}</label>
+            <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value${buildBindingSingleSelectHtml('problemsYesValue', 'match', b.problemsField, b.problemsYesValue || 'Yes', 'Yes', false)}</label>
             <label style="font-size:0.82rem; margin:0;">Primary Role (Match)<select id="bind-mainRoleField" onchange="updateSeasonBinding('mainRoleField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.mainRoleField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Offense Role Values${buildBindingMultiSelectHtml('offenseRoleValue', 'match', b.mainRoleField, b.offenseRoleValue || '', 'Shooting, Coral, Algae')}</label>
             <label style="font-size:0.82rem; margin:0;">Defense Role Values${buildBindingMultiSelectHtml('defenseRoleValue', 'match', b.mainRoleField, b.defenseRoleValue || '', 'Defense/Ferry')}</label>
