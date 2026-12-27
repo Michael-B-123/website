@@ -2742,11 +2742,8 @@ setInterval(() =>{
           retryAt: Date.now() + 30000
         };
       }
-      if (forceRefresh && (tbaError || sbError)) {
-        const parts = [];
-        if (tbaError) parts.push('TBA (' + tbaError + ')');
-        if (sbError) parts.push('Statbotics (' + sbError + ')');
-        showGlobalError('Stats refresh issue: ' + parts.join(' | '));
+      if (forceRefresh && tbaError) {
+        showGlobalError('Stats refresh issue: TBA (' + tbaError + ')');
       }
       if (newlyFetchedMatches && typeof isViewActive === 'function' && isViewActive('insights')) {
         refreshInsightsMatchLinks(ev);
@@ -2785,7 +2782,7 @@ setInterval(() =>{
     };
     const autoCoprRow = buildCoprRow('Auto', coprCfg.auto);
     const teleCoprRow = buildCoprRow('Teleop', coprCfg.teleop);
-    const genCoprRow = buildCoprRow('General', coprCfg.general);
+    const genCoprRow = buildCoprRow('General', (Array.isArray(coprCfg.general) ? coprCfg.general : []).filter(k => String(k || '').trim().toLowerCase() !== 'rp'));
     const coprRowsHtml = autoCoprRow + teleCoprRow + genCoprRow;
     const rpCopr = coprs?.rp?.[tKey];
 

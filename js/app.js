@@ -2035,6 +2035,7 @@ renderScoutingData();
     if (!ev) return;
     const startSeq = _scoutingDataMutationSeq;
     isPollingScoutingData = true;
+    let cycleAuthFailed = false;
     try {
       const fetchWithEtag = async (kind, path) => {
         const headers = {};
@@ -2042,14 +2043,9 @@ renderScoutingData();
         if (prev) headers['If-None-Match'] = prev;
         const res = await fetch(path + '?event=' + encodeURIComponent(ev), { headers, credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
         if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400) || res.status === 401) {
-          _pollAuthFailCount++;
-          if (_pollAuthFailCount >= 2) {
-            authSessionExpired = true;
-            updateNetworkStatus(isOffline);
-          }
+          cycleAuthFailed = true;
           return null;
         }
-        _pollAuthFailCount = 0;
         const nextEtag = res.headers.get('ETag');
         if (res.status === 304 || !res.ok) return null;
         const json = await res.json().catch(() => null);
@@ -2061,6 +2057,15 @@ renderScoutingData();
         fetchWithEtag('scout', '/api/scout').catch(() => null),
         fetchWithEtag('pit', '/api/pit').catch(() => null)
       ]);
+      if (cycleAuthFailed) {
+        _pollAuthFailCount++;
+        if (_pollAuthFailCount >= 2) {
+          authSessionExpired = true;
+          updateNetworkStatus(isOffline);
+        }
+        return;
+      }
+      _pollAuthFailCount = 0;
       if (simMode || _scoutingDataMutationSeq !== startSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
       if (mData) {
         matchEntries.length = 0;
