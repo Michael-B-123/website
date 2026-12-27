@@ -365,6 +365,8 @@
     const savedTasks = Array.isArray(savedCfg?.rankedTasks) ? savedCfg.rankedTasks : [];
     const curTaskChances = curTasks.map(t => ({ id: t?.id, simAutoChance: t?.simAutoChance ?? 0.25 }));
     const savedTaskChances = savedTasks.map(t => ({ id: t?.id, simAutoChance: t?.simAutoChance ?? 0.25 }));
+    const curTaskColSig = curTasks.map(t => ({ id: t?.id || '', label: t?.label || '' }));
+    const savedTaskColSig = savedTasks.map(t => ({ id: t?.id || '', label: t?.label || '' }));
     return {
       header: activeSeasonKey !== _savedSeasonSnap.activeSeasonKey
         || _stableJson(curKeys) !== _stableJson(savedKeys)
@@ -380,7 +382,8 @@
       copr: _stableJson(curCfg.tbaCoprKeys || {}) !== _stableJson(savedCfg?.tbaCoprKeys || {}),
       thresholds: _stableJson(curCfg.picklistSeasonal || {}) !== _stableJson(savedCfg?.picklistSeasonal || {}),
       leaderboard: _stableJson(curCfg.hiddenLeaderboardCols || []) !== _stableJson(savedCfg?.hiddenLeaderboardCols || [])
-        || _stableJson(curCfg.customLeaderboardCols || []) !== _stableJson(savedCfg?.customLeaderboardCols || []),
+        || _stableJson(curCfg.customLeaderboardCols || []) !== _stableJson(savedCfg?.customLeaderboardCols || [])
+        || _stableJson(curTaskColSig) !== _stableJson(savedTaskColSig),
       sim: _stableJson(curCfg.sim || {}) !== _stableJson(savedCfg?.sim || {})
         || _stableJson(curTaskChances) !== _stableJson(savedTaskChances)
     };
