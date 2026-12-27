@@ -2071,7 +2071,7 @@ renderScoutingData();
         const prev = _scoutingEtags[kind][ev];
         if (prev) headers['If-None-Match'] = prev;
         const res = await fetch(path + '?event=' + encodeURIComponent(ev), { headers, credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
-        if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400) || res.status === 401) {
+        if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400 && res.status !== 304) || res.status === 401) {
           cycleAuthFailed = true;
           return null;
         }
