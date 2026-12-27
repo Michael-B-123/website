@@ -1543,13 +1543,13 @@ function renderScoutingData() {
     return ` <span class="badge badge-warn" style="margin-left:0.35rem; font-size:0.7rem;" title="Match not found in loaded TBA schedule — check for a typo">Not in TBA</span>`;
   };
   if (mt) mt.innerHTML = matchEntries.map((e, i) =>{
-    const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">Edit</button>` : '';
+    const editBtn = canDeleteEntry(e) ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('match', ${i})">Edit</button>` : '';
     const delBtn = canDeleteEntry(e) ? `<button class="btn btn-secondary btn-sm" onclick="deleteMatchEntry(${i})">✕</button>` : '';
     return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('m-det-${i}')"><td><strong>${escHtml(e.match)}</strong>${queuedBadge(e)}${notInTbaBadge(e)}</td><td>Team ${escHtml(e.team)}</td><td>${escHtml(e.pos)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}${delBtn}</td></tr>` +
            `<tr id="m-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="6" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No match entries yet.</td></tr>';
   if (pt) pt.innerHTML = pitEntries.map((e, i) =>{
-    const editBtn = canEdit ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('pit', ${i})">Edit</button>` : '';
+    const editBtn = canDeleteEntry(e) ? `<button class="btn btn-secondary btn-sm" style="margin-right:0.25rem;" onclick="editScoutingEntry('pit', ${i})">Edit</button>` : '';
     const delBtn = canDeleteEntry(e) ? `<button class="btn btn-secondary btn-sm" onclick="deletePitEntry(${i})">✕</button>` : '';
     return `<tr style="cursor:pointer;" onclick="toggleEntryDetail('p-det-${i}')"><td><strong>Team ${escHtml(e.team)}</strong>${queuedBadge(e)}</td><td>${escHtml(e.scout)}</td><td class="muted">${escHtml(e.time)}</td><td onclick="event.stopPropagation()">${editBtn}${delBtn}</td></tr>` +
     `<tr id="p-det-${i}" style="display:none; background:var(--surface-2);"><td colspan="4" class="muted" style="font-size:0.85rem; padding:0.6rem 0.75rem;">${formatDetailsSummary(e.details)}</td></tr>`;

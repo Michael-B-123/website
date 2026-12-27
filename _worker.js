@@ -831,21 +831,24 @@ async function deleteOwnedRow(table, url, email, env, label) {
 }
 
 async function updateEntryData(table, request, email, env) {
-  if (!(await isLeadOrAdminEmail(email, env))) {
-    return jsonErr('Scouting Lead or Admin access required to edit entries.', 403);
-  }
+  const isLead = await isLeadOrAdminEmail(email, env);
   const { body, error } = await parseJsonBody(request);
   if (error) return error;
   const id = parsePositiveIntId(body.id);
   if (id === null) return jsonErr('Valid positive numeric id is required.', 400);
   const { dataJson, error: dataErr } = resolveDataJson(body, { required: true });
   if (dataErr) return dataErr;
-  const existing = await env.DB.prepare(`SELECT event_key FROM ${table} WHERE id = ?`).bind(id).first();
+  const existing = await env.DB.prepare(`SELECT event_key, scout_email FROM ${table} WHERE id = ?`).bind(id).first();
   if (!existing) return jsonErr('Entry not found.', 404);
+  if (!isLead && String(existing.scout_email || '').toLowerCase() !== email) {
+    return jsonErr('You can only edit your own entries.', 403);
+  }
   if (await isEventLocked(env.DB, existing.event_key)) {
     return jsonErr(`Event "${existing.event_key}" is archived/locked (read-only).`, 423);
   }
-  const info = await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ?`).bind(dataJson, id).run();
+  const info = isLead
+    ? await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ?`).bind(dataJson, id).run()
+    : await env.DB.prepare(`UPDATE ${table} SET data_json = ? WHERE id = ? AND LOWER(scout_email) = ?`).bind(dataJson, id, email).run();
   if (!info.meta?.changes) return jsonErr('Entry not found.', 404);
   return jsonOk({ ok: true });
 }
