@@ -446,12 +446,49 @@
     setSlider('pw-rel', 'pw-rel-val', clampW(dw.rel, 0));
   }
   applyDefaultPicklistSliders();
-  function buildFieldDatalistHtml(id, target, fieldName) {
-    if (!fieldName) return '';
+  function getFieldOptions(target, fieldName) {
+    if (!fieldName) return [];
     const metric = scoutingMetrics.find(m => m && m.target === target && m.name === fieldName);
-    const opts = Array.isArray(metric?.opts) ? metric.opts : (Array.isArray(metric?.options) ? metric.options : []);
-    if (!opts.length) return '';
-    return `<datalist id="${escHtml(id)}">${opts.map(o => `<option value="${escHtml(o)}"></option>`).join('')}</datalist>`;
+    const raw = Array.isArray(metric?.opts) ? metric.opts : (Array.isArray(metric?.options) ? metric.options : []);
+    return [...new Set(raw.map(o => String(o ?? '').trim()).filter(Boolean))];
+  }
+  function toggleSeasonBindingMultiValue(prop, optVal, checked) {
+    const cfg = getActiveSeasonConfig();
+    if (!cfg.bindings) cfg.bindings = {};
+    const cur = String(cfg.bindings[prop] || '').split(',').map(s => s.trim()).filter(Boolean);
+    const set = new Set(cur);
+    if (checked) set.add(optVal);
+    else set.delete(optVal);
+    updateSeasonBinding(prop, [...set].join(', '));
+  }
+  function buildBindingSingleSelectHtml(prop, target, fieldName, currentVal, fallbackPlaceholder = '') {
+    const cur = String(currentVal ?? '').trim();
+    const opts = getFieldOptions(target, fieldName);
+    if (!opts.length) {
+      return `<input type="text" id="bind-val-${escHtml(prop)}" value="${escHtml(currentVal ?? '')}" placeholder="${escHtml(fallbackPlaceholder)}" oninput="updateSeasonBinding('${escHtml(prop)}', this.value)" />`;
+    }
+    const items = [...opts];
+    const hasLegacy = cur && !items.includes(cur);
+    const optionsHtml = `<option value="">None</option>`
+      + items.map(o => `<option value="${escHtml(o)}" ${o === cur ? 'selected' : ''}>${escHtml(o)}</option>`).join('')
+      + (hasLegacy ? `<option value="${escHtml(cur)}" selected>${escHtml(cur)} (custom)</option>` : '');
+    return `<select id="bind-val-${escHtml(prop)}" onchange="updateSeasonBinding('${escHtml(prop)}', this.value)">${optionsHtml}</select>`;
+  }
+  function buildBindingMultiSelectHtml(prop, target, fieldName, currentCsv, fallbackPlaceholder = '') {
+    const selected = String(currentCsv ?? '').split(',').map(s => s.trim()).filter(Boolean);
+    const selSet = new Set(selected);
+    const opts = getFieldOptions(target, fieldName);
+    if (!opts.length) {
+      return `<input type="text" id="bind-val-${escHtml(prop)}" value="${escHtml(currentCsv ?? '')}" placeholder="${escHtml(fallbackPlaceholder)}" oninput="updateSeasonBinding('${escHtml(prop)}', this.value)" />`;
+    }
+    const allOpts = [...new Set([...opts, ...selected])];
+    return `<div id="bind-val-${escHtml(prop)}" data-binding-multi="${escHtml(prop)}" style="display:flex; flex-wrap:wrap; gap:0.35rem; margin-top:0.3rem; padding:0.4rem 0.5rem; background:var(--bg); border:1px solid var(--border); border-radius:8px; min-height:38px;">`
+      + allOpts.map(o => {
+        const isChecked = selSet.has(o);
+        const isLegacy = !opts.includes(o);
+        return `<label style="display:inline-flex; align-items:center; gap:0.3rem; margin:0; font-size:0.78rem; font-weight:500; color:var(--text); background:var(--surface-2); border:1px solid var(--border); border-radius:6px; padding:0.2rem 0.45rem; cursor:pointer;"><input type="checkbox" value="${escHtml(o)}" ${isChecked ? 'checked' : ''} onchange="toggleSeasonBindingMultiValue('${escHtml(prop)}', this.value, this.checked)" style="width:auto; margin:0;" /><span>${escHtml(o)}${isLegacy ? ' (custom)' : ''}</span></label>`;
+      }).join('')
+      + `</div>`;
   }
   function parseKvMap(str, asInt = false) {
     const out = {};
@@ -1035,13 +1072,7 @@
           </div>
         `).join('')
         : '<p class="muted" style="font-size:0.84rem; margin:0;">No ranked tasks configured. Click <strong>+ Add Ranked Task</strong> to track an optional endgame or special task (e.g. Climb, Barge, Trap).</p>';
-      const probDl = buildFieldDatalistHtml('dl-problems-val', 'match', b.problemsField);
-      const roleDl = buildFieldDatalistHtml('dl-role-val', 'match', b.mainRoleField);
-      const mechDl = buildFieldDatalistHtml('dl-mech-val', 'match', b.mechanismField);
-      const pitCapsDl = buildFieldDatalistHtml('dl-pitcaps-val', 'pit', b.pitCapsField);
-
       bodyHtml = `
-        ${probDl}${roleDl}${mechDl}${pitCapsDl}
         <div class="card" data-season-section="scoring" style="margin-bottom:1rem;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
             <h3 style="margin:0;">Scouting OPR Scoring Rules</h3>
@@ -1061,10 +1092,10 @@
           <p class="muted" style="font-size:0.82rem; margin:0 0 0.75rem 0;">Select <code>None (Disabled)</code> to unlock a question in the Form Builder and skip that metric gracefully.</p>
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Problems / Reliability (Match)<select id="bind-problemsField" onchange="updateSeasonBinding('problemsField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.problemsField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value<input type="text" list="dl-problems-val" value="${escHtml(b.problemsYesValue || 'Yes')}" oninput="updateSeasonBinding('problemsYesValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Problem "Yes" Value${buildBindingSingleSelectHtml('problemsYesValue', 'match', b.problemsField, b.problemsYesValue || 'Yes', 'Yes')}</label>
             <label style="font-size:0.82rem; margin:0;">Primary Role (Match)<select id="bind-mainRoleField" onchange="updateSeasonBinding('mainRoleField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.mainRoleField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Offense Role Values (comma-sep)<input type="text" list="dl-role-val" value="${escHtml(b.offenseRoleValue || '')}" placeholder="Shooting, Coral, Algae" oninput="updateSeasonBinding('offenseRoleValue', this.value)" /></label>
-            <label style="font-size:0.82rem; margin:0;">Defense Role Values (comma-sep)<input type="text" list="dl-role-val" value="${escHtml(b.defenseRoleValue || '')}" placeholder="Defense/Ferry" oninput="updateSeasonBinding('defenseRoleValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Offense Role Values${buildBindingMultiSelectHtml('offenseRoleValue', 'match', b.mainRoleField, b.offenseRoleValue || '', 'Shooting, Coral, Algae')}</label>
+            <label style="font-size:0.82rem; margin:0;">Defense Role Values${buildBindingMultiSelectHtml('defenseRoleValue', 'match', b.mainRoleField, b.defenseRoleValue || '', 'Defense/Ferry')}</label>
             <label style="font-size:0.82rem; margin:0;">Speed Rating (Match)<select id="bind-speedField" onchange="updateSeasonBinding('speedField', this.value)">${buildMetricOptionsHtml('match', b.speedField || '', [..._NUMERIC_METRIC_TYPES, 'single'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Driver Skill (Match)<select id="bind-driverSkillField" onchange="updateSeasonBinding('driverSkillField', this.value)">${buildMetricOptionsHtml('match', b.driverSkillField || '', _NUMERIC_METRIC_TYPES)}</select></label>
           </div>
@@ -1094,10 +1125,10 @@
           <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:0.65rem;">
             <label style="font-size:0.82rem; margin:0;">Drivetrain Type (Match/Pit)<select id="bind-drivetrainField" onchange="updateSeasonBinding('drivetrainField', this.value)">${buildMetricOptionsHtml('match', b.drivetrainField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Mechanism / Shooter (Match/Pit)<select id="bind-mechanismField" onchange="updateSeasonBinding('mechanismField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('match', b.mechanismField || '', ['single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Mechanism "None" Value<input type="text" list="dl-mech-val" value="${escHtml(b.mechanismNoneValue || '')}" oninput="updateSeasonBinding('mechanismNoneValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Mechanism "None" Value${buildBindingSingleSelectHtml('mechanismNoneValue', 'match', b.mechanismField, b.mechanismNoneValue || '', 'No shooter')}</label>
             <label style="font-size:0.82rem; margin:0;">Pit Can Score<select id="bind-pitCanScoreField" onchange="updateSeasonBinding('pitCanScoreField', this.value)">${buildMetricOptionsHtml('pit', b.pitCanScoreField || '', ['single', 'text'])}</select></label>
             <label style="font-size:0.82rem; margin:0;">Pit Capabilities<select id="bind-pitCapsField" onchange="updateSeasonBinding('pitCapsField', this.value); renderSeasonConfig();">${buildMetricOptionsHtml('pit', b.pitCapsField || '', ['multi', 'single', 'text'])}</select></label>
-            <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value<input type="text" list="dl-pitcaps-val" value="${escHtml(b.pitPrimaryCapValue || '')}" oninput="updateSeasonBinding('pitPrimaryCapValue', this.value)" /></label>
+            <label style="font-size:0.82rem; margin:0;">Pit Primary Capability Value${buildBindingSingleSelectHtml('pitPrimaryCapValue', 'pit', b.pitCapsField, b.pitPrimaryCapValue || '', 'Shooting')}</label>
           </div>
         </div>
       `;
