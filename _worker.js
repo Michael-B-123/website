@@ -816,23 +816,38 @@ function dataVersionKey(table, eventKey) {
   return ev ? `data_ver_${table}_${ev}` : `data_ver_${table}_all`;
 }
 
+function splitDataVersion(ver) {
+  const s = String(ver || '0.0');
+  const dot = s.indexOf('.');
+  if (dot === -1) return { mut: s, ins: '0' };
+  return { mut: s.slice(0, dot) || '0', ins: s.slice(dot + 1) || '0' };
+}
+
 async function getDataVersion(db, table, eventKey) {
   try {
     const row = await db.prepare('SELECT value FROM app_settings WHERE key = ?').bind(dataVersionKey(table, eventKey)).first();
-    return (row && typeof row.value === 'string' && row.value) ? row.value : '0';
+    return (row && typeof row.value === 'string' && row.value) ? row.value : '0.0';
   } catch (_) {
-    return '0';
+    return '0.0';
   }
 }
 
-async function bumpDataVersion(db, table, eventKey) {
-  const next = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+async function bumpDataVersion(db, table, eventKey, kind = 'full') {
+  const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const buildNext = async key => {
+    if (kind !== 'insert') return `${nonce}.${nonce}`;
+    const row = await db.prepare('SELECT value FROM app_settings WHERE key = ?').bind(key).first();
+    const { mut } = splitDataVersion(row?.value);
+    return `${mut}.${nonce}`;
+  };
+  const allKey = dataVersionKey(table, '');
   const stmts = [
-    db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind(dataVersionKey(table, ''), next)
+    db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind(allKey, await buildNext(allKey))
   ];
   if (eventKey && String(eventKey).trim()) {
+    const evKey = dataVersionKey(table, eventKey);
     stmts.push(
-      db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind(dataVersionKey(table, eventKey), next)
+      db.prepare('INSERT OR REPLACE INTO app_settings (key, value) VALUES (?, ?)').bind(evKey, await buildNext(evKey))
     );
   }
   await db.batch(stmts);
@@ -1267,6 +1282,7 @@ async function handleEntryCollection(request, url, env, config) {
     const ev = (url.searchParams.get('event') || '').trim();
     if (ev && !validateEventKey(ev)) return jsonErr('Invalid event_key format.', 400);
     const ver = await getDataVersion(env.DB, config.table, ev);
+    const { mut: mutVer } = splitDataVersion(ver);
     const etag = `W/"v-${ver}"`;
     const normEtag = etag.replace(/^W\//i, '');
     const ifNoneMatch = (request.headers.get('If-None-Match') || '').trim();
@@ -1275,16 +1291,24 @@ async function handleEntryCollection(request, url, env, config) {
       return t === '*' || t.replace(/^W\//i, '') === normEtag;
     });
     if (etagMatched) {
-      return new Response(null, { status: 304, headers: { ...SECURITY_HEADERS, 'ETag': etag, 'Cache-Control': 'private, no-cache' } });
+      return new Response(null, { status: 304, headers: { ...SECURITY_HEADERS, 'ETag': etag, 'X-Data-Mut': mutVer, 'Cache-Control': 'private, no-cache' } });
     }
-    const stmt = ev
-      ? env.DB.prepare(config.selectSql + ' WHERE LOWER(t.event_key) = LOWER(?) ORDER BY t.id DESC').bind(ev)
-      : env.DB.prepare(config.selectSql + ' ORDER BY t.id DESC');
+    const rawSinceId = url.searchParams.get('since_id');
+    const rawSinceMut = (url.searchParams.get('since_mut') || '').trim();
+    const sinceId = rawSinceId !== null && rawSinceId !== '' ? parsePositiveIntId(rawSinceId) : null;
+    const isIncremental = Boolean(sinceId !== null && rawSinceMut && rawSinceMut === mutVer);
+    const stmt = isIncremental
+      ? (ev
+        ? env.DB.prepare(config.selectSql + ' WHERE LOWER(t.event_key) = LOWER(?) AND t.id > ? ORDER BY t.id DESC').bind(ev, sinceId)
+        : env.DB.prepare(config.selectSql + ' WHERE t.id > ? ORDER BY t.id DESC').bind(sinceId))
+      : (ev
+        ? env.DB.prepare(config.selectSql + ' WHERE LOWER(t.event_key) = LOWER(?) ORDER BY t.id DESC').bind(ev)
+        : env.DB.prepare(config.selectSql + ' ORDER BY t.id DESC'));
     const { results } = await stmt.all();
-    const payloadStr = JSON.stringify({ ok: true, results: results || [] });
+    const payloadStr = JSON.stringify({ ok: true, incremental: isIncremental, mut: mutVer, results: results || [] });
     return new Response(payloadStr, {
       status: 200,
-      headers: { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'private, no-cache', 'ETag': etag }
+      headers: { ...SECURITY_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'private, no-cache', 'ETag': etag, 'X-Data-Mut': mutVer }
     });
   }
   if (request.method === 'POST') {
@@ -1389,7 +1413,7 @@ async function handleEntryCollection(request, url, env, config) {
         }
         throw err;
       }
-      await bumpDataVersion(env.DB, 'scouting_matches', eventKey);
+      await bumpDataVersion(env.DB, 'scouting_matches', eventKey, 'insert');
       return jsonOk({ ok: true, id: info.meta?.last_row_id || null, submission_id: submissionId || undefined }, 201);
     }
 
@@ -1418,7 +1442,7 @@ async function handleEntryCollection(request, url, env, config) {
       }
       throw err;
     }
-    await bumpDataVersion(env.DB, 'pit_reports', eventKey);
+    await bumpDataVersion(env.DB, 'pit_reports', eventKey, 'insert');
     return jsonOk({ ok: true, id: info.meta?.last_row_id || null, submission_id: submissionId || undefined }, 201);
   }
   if (request.method === 'PUT') return updateEntryData(config.table, request, email, env);

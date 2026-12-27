@@ -2063,8 +2063,9 @@ renderScoutingData();
     }
   }
 
-  // --- Lightweight ETag Live Polling (30s interval when visible & online) ---
+  // --- Lightweight ETag & Incremental Live Polling (60s interval when visible, online, and on a live data view) ---
   const _scoutingEtags = { scout: {}, pit: {} };
+  const _scoutingPollMeta = { scout: {}, pit: {} };
   let isPollingScoutingData = false;
   let _pollAuthFailCount = 0;
   const LIVE_POLL_VIEWS = ['scoutdata', 'leaderboard', 'insights', 'picklist', 'comparison', 'pitdisplay'];
@@ -2081,7 +2082,12 @@ renderScoutingData();
         const headers = {};
         const prev = _scoutingEtags[kind][ev];
         if (prev) headers['If-None-Match'] = prev;
-        const res = await fetch(path + '?event=' + encodeURIComponent(ev), { headers, credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
+        const meta = _scoutingPollMeta[kind][ev];
+        let qs = '?event=' + encodeURIComponent(ev);
+        if (meta && meta.maxId > 0 && meta.mut) {
+          qs += `&since_id=${encodeURIComponent(meta.maxId)}&since_mut=${encodeURIComponent(meta.mut)}`;
+        }
+        const res = await fetch(path + qs, { headers, credentials: 'same-origin', redirect: 'manual', cache: 'no-store' });
         if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400 && res.status !== 304) || res.status === 401) {
           cycleAuthFailed = true;
           return null;
@@ -2091,6 +2097,10 @@ renderScoutingData();
         const json = await res.json().catch(() => null);
         if (!json || !Array.isArray(json.results)) return null;
         if (nextEtag) _scoutingEtags[kind][ev] = nextEtag;
+        const nextMut = typeof json.mut === 'string' ? json.mut : (res.headers.get('X-Data-Mut') || '');
+        const maxNew = json.results.reduce((m, r) => Math.max(m, Number(r?.id) || 0), 0);
+        const maxId = json.incremental ? Math.max(meta?.maxId || 0, maxNew) : maxNew;
+        _scoutingPollMeta[kind][ev] = { mut: nextMut, maxId };
         return json;
       };
       const [mData, pData] = await Promise.all([
@@ -2107,44 +2117,60 @@ renderScoutingData();
       }
       _pollAuthFailCount = 0;
       if (simMode || _scoutingDataMutationSeq !== startSeq || (document.getElementById('eventChooser')?.value || '').trim() !== ev) return;
-      if (mData) {
-        matchEntries.length = 0;
-        mData.results.forEach(r => {
-          let details = {};
-          try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
-          matchEntries.push({
-            id: r.id,
-            submissionId: r.submission_id || null,
-            eventKey: ev,
-            match: r.match_num,
-            team: r.team_num,
-            pos: r.position,
-            scout: r.scout_name || r.scout_email || 'Scout',
-            scoutEmail: r.scout_email || '',
-            time: formatD1Time(r.created_at),
-            createdAtMs: parseD1UtcMs(r.created_at),
-            details
+      const mapMatch = r => {
+        let details = {};
+        try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
+        return {
+          id: r.id,
+          submissionId: r.submission_id || null,
+          eventKey: ev,
+          match: r.match_num,
+          team: r.team_num,
+          pos: r.position,
+          scout: r.scout_name || r.scout_email || 'Scout',
+          scoutEmail: r.scout_email || '',
+          time: formatD1Time(r.created_at),
+          createdAtMs: parseD1UtcMs(r.created_at),
+          details
+        };
+      };
+      const mapPit = r => {
+        let details = {};
+        try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
+        return {
+          id: r.id,
+          submissionId: r.submission_id || null,
+          eventKey: ev,
+          team: r.team_num,
+          scout: r.scout_name || r.scout_email || 'Scout',
+          scoutEmail: r.scout_email || '',
+          time: formatD1Time(r.created_at),
+          createdAtMs: parseD1UtcMs(r.created_at),
+          details
+        };
+      };
+      const applyRows = (target, rows, mapper, incremental) => {
+        if (incremental) {
+          const seen = new Set(target.map(x => Number(x?.id) || 0));
+          rows.forEach(r => {
+            const id = Number(r?.id) || 0;
+            if (id && !seen.has(id)) {
+              seen.add(id);
+              target.push(mapper(r));
+            }
           });
-        });
+          target.sort((a, b) => (Number(b?.id) || 0) - (Number(a?.id) || 0));
+        } else {
+          target.length = 0;
+          rows.forEach(r => target.push(mapper(r)));
+        }
+      };
+      if (mData) {
+        applyRows(matchEntries, mData.results, mapMatch, Boolean(mData.incremental));
         if (!simMode) lsSetJson('frc806_cache_scout_' + ev, matchEntries);
       }
       if (pData) {
-        pitEntries.length = 0;
-        pData.results.forEach(r => {
-          let details = {};
-          try { details = normalizeDetails(JSON.parse(r.data_json || '{}')); } catch (_) { details = normalizeDetails(r.data_json); }
-          pitEntries.push({
-            id: r.id,
-            submissionId: r.submission_id || null,
-            eventKey: ev,
-            team: r.team_num,
-            scout: r.scout_name || r.scout_email || 'Scout',
-            scoutEmail: r.scout_email || '',
-            time: formatD1Time(r.created_at),
-            createdAtMs: parseD1UtcMs(r.created_at),
-            details
-          });
-        });
+        applyRows(pitEntries, pData.results, mapPit, Boolean(pData.incremental));
         if (!simMode) lsSetJson('frc806_cache_pit_' + ev, pitEntries);
       }
       if (mData || pData) {
@@ -2722,7 +2748,7 @@ renderScoutingData();
   }, 15000);
   setInterval(() =>{
     pollD1ScoutingData();
-  }, 30000);
+  }, 60000);
   document.addEventListener('DOMContentLoaded', async () => {
     await hydrateOfflineQueueFromIdb();
     updateNetworkStatus(!navigator.onLine);
