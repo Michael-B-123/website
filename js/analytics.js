@@ -420,42 +420,50 @@
     return flags;
   }
 // --- 4. Role-Gated Team Insights (Pit + Match) ---
-  function renderInsightsTrendSvg(series) {
-    if (!Array.isArray(series) || !series.length) return '';
+  function renderInsightsTrendSvg(series, fallbackLabels = [], approxMax = 0) {
+    const hasData = Array.isArray(series) && series.length > 0;
+    const labels = hasData
+      ? series.map(p => p.match)
+      : (Array.isArray(fallbackLabels) ? fallbackLabels : []);
     const padL = 40, padR = 16, padT = 16, padB = 34, W = 504, H = 165;
-    const rawMax = Math.max(10, ...series.map(p =>Number.isFinite(p.total) ? p.total : 0));
+    const rawMax = hasData
+      ? Math.max(10, ...series.map(p => Number.isFinite(p.total) ? p.total : 0))
+      : Math.max(10, Number.isFinite(approxMax) && approxMax > 0 ? approxMax : 50);
     const yMax = Math.ceil(rawMax / 10) * 10;
-    const xFor = idx =>series.length === 1 ? (padL + W / 2) : (padL + (idx / (series.length - 1)) * W);
-    const yFor = v =>padT + H - (Math.max(0, Number(v) || 0) / yMax) * H;
+    const count = labels.length;
+    const xFor = idx => count <= 1 ? (padL + W / 2) : (padL + (idx / (count - 1)) * W);
+    const yFor = v => padT + H - (Math.max(0, Number(v) || 0) / yMax) * H;
     const gridVals = [0, yMax / 2, yMax];
     const gridSvg = gridVals.map(v =>{
       const y = yFor(v).toFixed(1);
       return `<line x1="${padL}" y1="${y}" x2="${padL + W}" y2="${y}" stroke="var(--border)" stroke-dasharray="${v === 0 ? '' : '3 3'}" stroke-width="1" />` +
         `<text x="${padL - 6}" y="${y}" text-anchor="end" dominant-baseline="middle" font-size="11" fill="var(--muted)">${Math.round(v)}</text>`;
     }).join('');
-    const ptsFor = key =>series.map((p, i) =>`${xFor(i).toFixed(1)},${yFor(p[key]).toFixed(1)}`).join(' ');
-    const linesSvg = series.length > 1
-      ? `<polyline points="${ptsFor('auto')}" fill="none" stroke="#f59e0b" stroke-width="2" stroke-dasharray="4 3" />` +
+    const ptsFor = key => series.map((p, i) => `${xFor(i).toFixed(1)},${yFor(p[key]).toFixed(1)}`).join(' ');
+    const linesSvg = (hasData && series.length > 1)
+      ? `<polyline points="${ptsFor('auto')}" fill="none" stroke="#f59e0b" stroke-width="2" />` +
         `<polyline points="${ptsFor('tele')}" fill="none" stroke="#10b981" stroke-width="2" />` +
         `<polyline points="${ptsFor('total')}" fill="none" stroke="#38bdf8" stroke-width="2.5" />`
       : '';
-    const dotsSvg = series.map((p, i) =>{
-      const x = xFor(i).toFixed(1);
-      const yA = yFor(p.auto).toFixed(1);
-      const yT = yFor(p.tele).toFixed(1);
-      const yTot = yFor(p.total).toFixed(1);
-      const tip = escHtml(`${p.match} — Total: ${p.total} (Auto: ${p.auto}, Teleop: ${p.tele})${p.hadProblem ? ' [Problem]' : ''}`);
-      return `<circle cx="${x}" cy="${yA}" r="3" fill="#f59e0b"><title>${tip}</title></circle>` +
-        `<circle cx="${x}" cy="${yT}" r="3" fill="#10b981"><title>${tip}</title></circle>` +
-        `<circle cx="${x}" cy="${yTot}" r="4" fill="#38bdf8"><title>${tip}</title></circle>` +
-        (p.hadProblem ? `<circle cx="${x}" cy="${yTot}" r="7" fill="none" stroke="#ef4444" stroke-width="2"><title>${tip}</title></circle>` : '');
-    }).join('');
-    const step = Math.max(1, Math.ceil(series.length / 10));
-    const labelsSvg = series.map((p, i) =>{
-      const isLast = i === series.length - 1;
-      const isStep = (i % step === 0) && (isLast || (series.length - 1 - i) >= step / 2);
+    const dotsSvg = hasData
+      ? series.map((p, i) =>{
+          const x = xFor(i).toFixed(1);
+          const yA = yFor(p.auto).toFixed(1);
+          const yT = yFor(p.tele).toFixed(1);
+          const yTot = yFor(p.total).toFixed(1);
+          const tip = escHtml(`${p.match} — Total: ${p.total} (Auto: ${p.auto}, Teleop: ${p.tele})${p.hadProblem ? ' [Problem]' : ''}`);
+          return `<circle cx="${x}" cy="${yA}" r="3" fill="#f59e0b"><title>${tip}</title></circle>` +
+            `<circle cx="${x}" cy="${yT}" r="3" fill="#10b981"><title>${tip}</title></circle>` +
+            `<circle cx="${x}" cy="${yTot}" r="4" fill="#38bdf8"><title>${tip}</title></circle>` +
+            (p.hadProblem ? `<circle cx="${x}" cy="${yTot}" r="7" fill="none" stroke="#ef4444" stroke-width="2"><title>${tip}</title></circle>` : '');
+        }).join('')
+      : `<text x="${padL + W / 2}" y="${padT + H / 2}" text-anchor="middle" dominant-baseline="middle" font-size="12" fill="var(--muted)">No match scouting data yet</text>`;
+    const step = Math.max(1, Math.ceil(count / 10));
+    const labelsSvg = labels.map((lbl, i) =>{
+      const isLast = i === count - 1;
+      const isStep = (i % step === 0) && (isLast || (count - 1 - i) >= step / 2);
       if (!isLast && !isStep) return '';
-      return `<text x="${xFor(i).toFixed(1)}" y="${padT + H + 20}" text-anchor="middle" font-size="10.5" fill="var(--muted)">${escHtml(p.match)}</text>`;
+      return `<text x="${xFor(i).toFixed(1)}" y="${padT + H + 20}" text-anchor="middle" font-size="10.5" fill="var(--muted)">${escHtml(lbl)}</text>`;
     }).join('');
     return `<svg viewBox="0 0 560 215" style="width:100%; height:auto; display:block;" role="img" aria-label="Match-by-Match Score Progression Chart">${gridSvg}${linesSvg}${dotsSvg}${labelsSvg}</svg>`;
   }
@@ -507,20 +515,38 @@
       : '';
 
     const teamPits = pitEntries.filter(e =>String(e.team) === String(team));
-    const trendChartCard = (st.series && st.series.length > 0)
-      ? `<div class="card" style="margin-top:1.25rem;">
+    const teamKey = team ? 'frc' + team : '';
+    const rawEventMatches = (ev && Array.isArray(tbaMatchesCache[ev])) ? tbaMatchesCache[ev] : [];
+    const teamScheduleLabels = teamKey
+      ? rawEventMatches
+          .filter(m => {
+            const red = Array.isArray(m?.alliances?.red?.team_keys) ? m.alliances.red.team_keys : [];
+            const blue = Array.isArray(m?.alliances?.blue?.team_keys) ? m.alliances.blue.team_keys : [];
+            return red.includes(teamKey) || blue.includes(teamKey);
+          })
+          .sort(compareTbaMatches)
+          .map(m => formatTbaMatchLabel(m))
+          .filter(Boolean)
+      : [];
+    const sbTot = tbaStatsCache[ev]?.statbotics?.[String(team)]?.total;
+    const approxMax = Math.max(
+      Number.isFinite(derived) ? derived : 0,
+      Number.isFinite(oprNum) ? oprNum : 0,
+      Number.isFinite(sbTot) ? sbTot : 0,
+      50
+    );
+    const trendChartCard = `<div class="card" style="margin-top:1.25rem;">
           <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.5rem; margin-bottom:0.5rem;">
             <h3 style="margin:0;">Match-by-Match Score Progression — Team ${escHtml(team || '—')}</h3>
             <div style="display:flex; gap:0.7rem; flex-wrap:wrap; font-size:0.78rem; align-items:center;">
               <span style="display:inline-flex; align-items:center; gap:0.25rem;"><span style="width:12px; height:3px; background:#38bdf8; display:inline-block;"></span>Total</span>
               <span style="display:inline-flex; align-items:center; gap:0.25rem;"><span style="width:12px; height:3px; background:#10b981; display:inline-block;"></span>Teleop</span>
-              <span style="display:inline-flex; align-items:center; gap:0.25rem;"><span style="width:12px; height:0; border-top:2px dashed #f59e0b; display:inline-block;"></span>Auto</span>
+              <span style="display:inline-flex; align-items:center; gap:0.25rem;"><span style="width:12px; height:3px; background:#f59e0b; display:inline-block;"></span>Auto</span>
               <span style="display:inline-flex; align-items:center; gap:0.25rem;"><span style="width:9px; height:9px; border-radius:50%; border:2px solid #ef4444; display:inline-block;"></span>Problem</span>
             </div>
           </div>
-          ${renderInsightsTrendSvg(st.series)}
-        </div>`
-      : '';
+          ${renderInsightsTrendSvg(st.series, teamScheduleLabels, approxMax)}
+        </div>`;
     container.innerHTML = `<div class="grid-2">
       <div class="card">
         <h3>Scout-Measured Avg OPR — Team ${escHtml(team || '—')}</h3>
