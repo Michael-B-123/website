@@ -1,4 +1,4 @@
-const CACHE = 'frc806-v93';
+const CACHE = 'frc806-v94';
 const FETCH_TIMEOUT_MS = 2000;
 const CORE_ASSETS = ['/', '/styles.css', '/js/qr_code.js', '/js/qr_decode.js', '/js/app.js', '/js/config.js', '/js/analytics.js', '/js/admin.js'];
 const NON_CORE_ASSETS = [
@@ -150,6 +150,8 @@ self.addEventListener('message', e => {
   if (e.data && e.data.type === 'SKIP_WAITING' && typeof self.skipWaiting === 'function') {
     const p = self.skipWaiting();
     if (e.waitUntil && p && typeof p.then === 'function') e.waitUntil(p);
+  } else if (e.data && e.data.type === 'GET_VERSION' && e.ports && e.ports[0] && typeof e.ports[0].postMessage === 'function') {
+    e.ports[0].postMessage({ version: CACHE });
   }
 });
 

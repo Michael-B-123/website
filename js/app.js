@@ -2759,10 +2759,51 @@ renderScoutingData();
   let pendingSwWorker = null;
   let swUserRequestedReload = false;
   let swRefreshing = false;
+  let loadedSwVersion = null;
+  function getSwWorkerVersion(worker, timeoutMs = 400) {
+    return new Promise(resolve => {
+      if (!worker || typeof worker.postMessage !== 'function' || typeof MessageChannel === 'undefined') {
+        resolve(null);
+        return;
+      }
+      let settled = false;
+      const done = val => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      try {
+        const ch = new MessageChannel();
+        const timer = setTimeout(() => done(null), timeoutMs);
+        ch.port1.onmessage = e => {
+          clearTimeout(timer);
+          done(e?.data && typeof e.data.version === 'string' ? e.data.version : null);
+        };
+        worker.postMessage({ type: 'GET_VERSION' }, [ch.port2]);
+      } catch (_) {
+        done(null);
+      }
+    });
+  }
   function showSwUpdateBanner(worker) {
     pendingSwWorker = worker || null;
     const swBanner = document.getElementById('sw-update-banner');
     if (swBanner) swBanner.style.display = 'block';
+  }
+  async function maybeShowSwUpdateBanner(candidateWorker) {
+    const activeCtrl = navigator.serviceWorker?.controller || null;
+    if (!activeCtrl) return;
+    const baseVer = loadedSwVersion || await getSwWorkerVersion(activeCtrl);
+    if (baseVer && !loadedSwVersion) loadedSwVersion = baseVer;
+    if (!candidateWorker) {
+      const nextVer = await getSwWorkerVersion(activeCtrl);
+      if (baseVer && nextVer && baseVer === nextVer) return;
+      showSwUpdateBanner(null);
+      return;
+    }
+    const candVer = await getSwWorkerVersion(candidateWorker);
+    if (baseVer && candVer && baseVer === candVer) return;
+    showSwUpdateBanner(candidateWorker);
   }
   function applySwUpdate() {
     swUserRequestedReload = true;
@@ -2776,26 +2817,31 @@ renderScoutingData();
   }
   if ('serviceWorker' in navigator && navigator.serviceWorker) {
     const hadController = Boolean(navigator.serviceWorker.controller);
+    if (hadController) {
+      getSwWorkerVersion(navigator.serviceWorker.controller).then(v => {
+        if (v && !loadedSwVersion) loadedSwVersion = v;
+      });
+    }
     navigator.serviceWorker.addEventListener('controllerchange', () => {
       if (swUserRequestedReload && !swRefreshing) {
         swRefreshing = true;
         window.location.reload();
       } else if (hadController && !swRefreshing) {
-        showSwUpdateBanner(null);
+        maybeShowSwUpdateBanner(null);
       }
     });
     const watchWorker = nw => {
       if (!nw || typeof nw.addEventListener !== 'function') return;
       nw.addEventListener('statechange', () => {
         if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-          showSwUpdateBanner(nw);
+          maybeShowSwUpdateBanner(nw);
         }
       });
     };
     const watchReg = reg => {
       if (!reg) return;
       if (reg.waiting && navigator.serviceWorker.controller) {
-        showSwUpdateBanner(reg.waiting);
+        maybeShowSwUpdateBanner(reg.waiting);
       }
       if (reg.installing) {
         watchWorker(reg.installing);
